@@ -1,0 +1,88 @@
+[
+  {
+    "wait": 1000
+  },
+  {
+    "keyboard_string": {
+      "text": "taskkill /F /T /IM \"gersang-traders.exe\"",
+      "interval_ms": 80,
+      "layout": "us"
+    }
+  },
+  {
+    "wait": 3000
+  },
+  {
+    "keyboard_string": {
+      "text": "taskkill /F /T /IM \"Gersang.exe\"",
+      "interval_ms": 80,
+      "layout": "us"
+    }
+  },
+  {
+    "wait": 8000
+  },
+  {
+    "goto": {
+      "x": 940,
+      "y": 1050
+    }
+  },
+  {
+    "wait": 200
+  },
+  {
+    "click": 1
+  },
+  {
+    "wait": 800
+  },
+  {
+    "goto": {
+      "x": 860,
+      "y": 700
+    }
+  },
+  {
+    "wait": 1000
+  },
+  {
+    "click": 1
+  },
+  {
+    "wait": 6000
+  },
+  {
+    "goto": {
+      "x": 190,
+      "y": 20
+    }
+  },
+  {
+    "wait": 500
+  },
+  {
+    "click": 1
+  },
+  {
+    "wait": 2000
+  },
+  {
+    "goto": {
+      "x": 120,
+      "y": 490
+    }
+  },
+  {
+    "wait": 300
+  },
+  {
+    "click": 1
+  },
+  {
+    "wait": 15000
+  },
+  {
+    "click": 1
+  }
+]

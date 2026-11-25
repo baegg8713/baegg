@@ -1,0 +1,20 @@
+# Local credentials and runtime input
+/api.txt
+.env
+.env.*
+!.env.example
+my_string.txt
+/pi/2차로그인.json
+
+# Captures, diagnostics, and archived files
+/temp/
+/packet_snapshots/
+logs/
+*.log
+/*.jpg
+
+# Local builds and Python caches
+__pycache__/
+*.py[cod]
+.venv/
+/pi/native/build/

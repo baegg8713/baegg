@@ -1,0 +1,217 @@
+#include <catch2/catch_test_macros.hpp>
+
+#include <string>
+
+#include <nlohmann/json.hpp>
+#include <opencv2/imgcodecs.hpp>
+
+#include "messages/common.hpp"
+#include "ui/battle_inputs_check.hpp"
+#include "ui/preview.hpp"
+#include "ui/sequence_editor_model.hpp"
+#include "ui/text.hpp"
+
+using nlohmann::json;
+using namespace pi::ui;
+
+namespace {
+
+std::string error_of(const auto& action) {
+    try {
+        action();
+    } catch (const std::exception& error) {
+        return error.what();
+    }
+    return "";
+}
+
+json default_battle_inputs() {
+    return json::parse(R"({"start": [{"keyboard": "q"}, {"wait": 10}, {"keyboard": "6"}, {"wait": 10}, {"goto": "inward"}, {"wait": 10}, {"click": 1}],
+      "targets": [
+        {"lead_px": 200, "pan_ms": 50, "attack": [{"wait": 35}, {"keyboard": "e"}, {"wait": 2000}], "return": [{"keyboard": "3"}, {"wait": 50}, {"keyboard": "3"}]},
+        {"lead_px": 200, "pan_ms": 50, "attack": [{"wait": 35}, {"keyboard": "e"}, {"wait": 2000}], "return": [{"keyboard": "3"}, {"wait": 50}, {"keyboard": "3"}]},
+        {"lead_px": 200, "pan_ms": 50, "attack": [{"wait": 35}, {"keyboard": "e"}, {"wait": 2000}], "return": [{"keyboard": "3"}, {"wait": 50}, {"keyboard": "3"}]}],
+      "retreat_gap_ms": 250,
+      "retreat": {"open": [{"keyboard": "esc"}], "click": [{"goto": {"x": 960, "y": 540}}, {"wait": 35}, {"click": 2}], "confirm": [{"keyboard": "enter"}]}})");
+}
+
+}  // namespace
+
+TEST_CASE("python_int accepts whitespace, sign and digit underscores like Python int") {
+    CHECK(python_int(" 7 ") == 7);
+    CHECK(python_int("-80") == -80);
+    CHECK(python_int("+5") == 5);
+    CHECK(python_int("1_000") == 1000);
+    CHECK(error_of([] { python_int("a"); }) == "invalid literal for int() with base 10: 'a'");
+    CHECK(error_of([] { python_int("1__0"); }) == "invalid literal for int() with base 10: '1__0'");
+    CHECK(error_of([] { python_int(""); }) == "invalid literal for int() with base 10: ''");
+    CHECK(error_of([] { python_int("1.5"); }) == "invalid literal for int() with base 10: '1.5'");
+}
+
+TEST_CASE("python_float parses like Python float and reports the Python message") {
+    CHECK(python_float(" -70 ") == -70.0);
+    CHECK(python_float("1e2") == 100.0);
+    CHECK(error_of([] { python_float("abc"); }) == "could not convert string to float: 'abc'");
+    CHECK(error_of([] { python_float("0x10"); }) == "could not convert string to float: '0x10'");
+}
+
+TEST_CASE("format_plus_g matches Python plus g formatting") {
+    CHECK(format_plus_g(-70.0) == "-70");
+    CHECK(format_plus_g(12.5) == "+12.5");
+}
+
+TEST_CASE("make_step converts editor arguments to the JSON value of each command") {
+    CHECK(make_step("goto", "960,540", "us", {}) == json{{"goto", {{"x", 960}, {"y", 540}}}});
+    CHECK(make_step("goto", "1, 2", "us", {}) == json{{"goto", {{"x", 1}, {"y", 2}}}});
+    CHECK(make_step("goto", "inward", "us", {"inward"}) == json{{"goto", "inward"}});
+    CHECK(make_step("wait", "100", "us", {}) == json{{"wait", 100}});
+    CHECK(make_step("click", "1", "us", {}) == json{{"click", 1}});
+    CHECK(make_step("keyboard", "ctrl+c", "us", {}) == json{{"keyboard", "ctrl+c"}});
+    CHECK(make_step("keyboard_string", "안녕", "ko_2set", {}) ==
+          json{{"keyboard_string", {{"text", "안녕"}, {"interval_ms", 80}, {"layout", "ko_2set"}}}});
+    CHECK(make_step("release", "anything", "us", {}) == json{{"release", nullptr}});
+}
+
+TEST_CASE("make_step reports goto argument errors with the Python messages") {
+    CHECK(error_of([] { make_step("goto", "a", "us", {}); }) == "invalid literal for int() with base 10: 'a'");
+    CHECK(error_of([] { make_step("goto", "1,2,3", "us", {}); }) == "too many values to unpack (expected 2)");
+    CHECK(error_of([] { make_step("goto", "5", "us", {}); }) == "not enough values to unpack (expected 2, got 1)");
+    CHECK(error_of([] { make_step("goto", "inward", "us", {}); }) == "invalid literal for int() with base 10: 'inward'");
+    CHECK(error_of([] { make_step("wait", "x", "us", {}); }) == "invalid literal for int() with base 10: 'x'");
+}
+
+TEST_CASE("SequenceEditorModel lists steps as numbered Python json dumps lines") {
+    SequenceEditorModel editor;
+    editor.add();
+    editor.command = "wait";
+    editor.argument = "50";
+    editor.add();
+    auto lines = editor.lines();
+    REQUIRE(lines.size() == 2);
+    CHECK(lines[0] == R"(1. {"goto": {"x": 960, "y": 540}})");
+    CHECK(lines[1] == R"(2. {"wait": 50})");
+}
+
+TEST_CASE("SequenceEditorModel select fills the inputs in the editing format") {
+    SequenceEditorModel editor;
+    editor.set_steps(json::parse(R"([{"goto": {"x": 10, "y": 20}}, {"keyboard_string": {"text": "abc", "interval_ms": 80, "layout": "ko_2set"}}, {"release": null}, {"click": 2}])"));
+    editor.select(0);
+    CHECK(editor.command == "goto");
+    CHECK(editor.argument == "10,20");
+    editor.select(1);
+    CHECK(editor.command == "keyboard_string");
+    CHECK(editor.argument == "abc");
+    CHECK(editor.layout == "ko_2set");
+    editor.select(2);
+    CHECK(editor.command == "release");
+    CHECK(editor.argument.empty());
+    editor.select(3);
+    CHECK(editor.argument == "2");
+}
+
+TEST_CASE("SequenceEditorModel replace changes the selected step and keeps the selection") {
+    SequenceEditorModel editor;
+    editor.add(true);
+    CHECK(editor.steps().empty());
+    editor.add();
+    CHECK(editor.selected() == -1);
+    editor.select(0);
+    editor.argument = "1,1";
+    editor.add(true);
+    CHECK(editor.steps()[0] == json{{"goto", {{"x", 1}, {"y", 1}}}});
+    CHECK(editor.selected() == 0);
+}
+
+TEST_CASE("SequenceEditorModel keeps steps unchanged when the argument is invalid") {
+    SequenceEditorModel editor;
+    editor.argument = "oops";
+    CHECK_THROWS_AS(editor.add(), InputError);
+    CHECK(editor.steps().empty());
+}
+
+TEST_CASE("SequenceEditorModel moves and removes the selected step") {
+    SequenceEditorModel editor;
+    editor.set_steps(json::parse(R"([{"wait": 1}, {"wait": 2}, {"wait": 3}])"));
+    editor.select(0);
+    editor.move(-1);
+    CHECK(editor.selected() == 0);
+    editor.move(1);
+    CHECK(editor.selected() == 1);
+    CHECK(editor.steps()[1] == json{{"wait", 1}});
+    editor.remove();
+    CHECK(editor.selected() == -1);
+    CHECK(editor.steps() == json::parse(R"([{"wait": 2}, {"wait": 3}])"));
+    editor.remove();
+    CHECK(editor.steps().size() == 2);
+}
+
+TEST_CASE("SequenceEditorModel default check requires a wait between actions") {
+    SequenceEditorModel editor;
+    editor.set_steps(json::parse(R"([{"goto": {"x": 1, "y": 1}}, {"click": 1}])"));
+    CHECK_THROWS(editor.checked());
+    editor.set_steps(json::parse(R"([{"goto": {"x": 1, "y": 1}}, {"wait": 35}, {"click": 1}])"));
+    CHECK_NOTHROW(editor.checked());
+}
+
+TEST_CASE("SequenceEditorModel replace_steps keeps the current steps when the new ones fail the check") {
+    SequenceEditorModel editor;
+    editor.set_steps(json::parse(R"([{"wait": 5}])"));
+    CHECK_THROWS(editor.replace_steps(json::parse(R"([{"goto": {"x": 5000, "y": 1}}])")));
+    CHECK(editor.steps() == json::parse(R"([{"wait": 5}])"));
+    editor.replace_steps(json::parse(R"([{"keyboard": "a"}])"));
+    CHECK(editor.steps() == json::parse(R"([{"keyboard": "a"}])"));
+}
+
+TEST_CASE("SequenceEditorModel help text names the extra goto points") {
+    SequenceEditorModel plain;
+    SequenceEditorModel named({}, {"inward"});
+    CHECK(plain.help_text().rfind("goto: x,y | wait: ms", 0) == 0);
+    CHECK(named.help_text().rfind("goto: x,y 또는 inward | wait: ms", 0) == 0);
+}
+
+TEST_CASE("validate_battle_inputs accepts the default settings and joined attack without waits") {
+    json data = default_battle_inputs();
+    CHECK_NOTHROW(validate_battle_inputs(data));
+    data["targets"][0]["attack"] = json::parse(R"([{"keyboard": "e"}])");
+    data["targets"][0]["return"] = json::parse(R"([{"keyboard": "3"}])");
+    CHECK_NOTHROW(validate_battle_inputs(data));
+}
+
+TEST_CASE("validate_battle_inputs reports the same messages as Python BattleInputs.validate") {
+    auto message = [](auto mutate) {
+        json data = default_battle_inputs();
+        mutate(data);
+        return error_of([&] { validate_battle_inputs(data); });
+    };
+    CHECK(message([](json& d) { d["targets"][1]["lead_px"] = 2201; }) == "2번째 대상 조준 거리은 0~2200 사이 정수여야 합니다.");
+    CHECK(message([](json& d) { d["targets"][0]["pan_ms"] = true; }) == "1번째 대상 화살표 시간은 1~3600000 사이 정수여야 합니다.");
+    CHECK(message([](json& d) { d["targets"][2]["attack"] = json::parse(R"([{"wait": 10}])"); }) ==
+          "3번째 대상의 공격 입력을 추가하세요.");
+    CHECK(message([](json& d) { d["retreat_gap_ms"] = -1; }) == "퇴각 확인 간격은 0~3600000ms 사이 정수여야 합니다.");
+    CHECK(message([](json& d) { d["targets"].erase(2); }) == "첫 번째부터 세 번째까지 대상 설정이 필요합니다.");
+    CHECK(message([](json& d) { d["start"].push_back(json{{"click", 1}}); }) ==
+          "step 7: explicit wait required between HID actions");
+}
+
+TEST_CASE("fit_within shrinks keeping the aspect ratio and never enlarges") {
+    CHECK(fit_within(1280, 720, 960, 540) == std::pair{960, 540});
+    CHECK(fit_within(640, 360, 960, 540) == std::pair{640, 360});
+    CHECK(fit_within(1280, 720, 400, 1000) == std::pair{400, 225});
+    CHECK(fit_within(0, 720, 400, 400) == std::pair{0, 0});
+}
+
+TEST_CASE("decode_jpeg_rgba decodes a JPEG to RGBA and rejects garbage") {
+    cv::Mat image(36, 64, CV_8UC3, cv::Scalar(0, 0, 255));
+    std::vector<std::uint8_t> encoded;
+    REQUIRE(cv::imencode(".jpg", image, encoded));
+    auto decoded = decode_jpeg_rgba(pi::msg::make_bytes(encoded));
+    REQUIRE(decoded);
+    CHECK(decoded->width == 64);
+    CHECK(decoded->height == 36);
+    REQUIRE(decoded->pixels.size() == 64u * 36u * 4u);
+    CHECK(decoded->pixels[0] > 200);   // R (BGR 의 빨강이 RGBA 첫 바이트로)
+    CHECK(decoded->pixels[2] < 50);    // B
+    CHECK(decoded->pixels[3] == 255);  // A
+    CHECK_FALSE(decode_jpeg_rgba(pi::msg::make_bytes({1, 2, 3})));
+    CHECK_FALSE(decode_jpeg_rgba(nullptr));
+}

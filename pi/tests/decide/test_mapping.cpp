@@ -1,0 +1,315 @@
+// 화면 매핑·좌상단 보정 테스트(legacy/tests/test_pi_app.py MappingTests, test_corner_calibration.py 를 옮긴 것).
+#include <catch2/catch_test_macros.hpp>
+
+#include "decide/corner_calibration.hpp"
+#include "decide/errors.hpp"
+#include "decide/screen_mapping.hpp"
+#include "helpers.hpp"
+
+using namespace pi;
+using namespace pi::decide;
+using namespace pi::decide::test;
+
+namespace {
+
+msg::PointI I(int x, int y) { return {x, y}; }
+
+std::string error_of(auto&& call) {
+    try {
+        call();
+    } catch (const DecisionError& error) {
+        return error.what();
+    }
+    return {};
+}
+
+ScreenMapping with_coeff(std::array<double, 3> x, std::array<double, 3> y, double y_offset = -80) {
+    ScreenMapping mapping;
+    mapping.x_coeff = x;
+    mapping.y_coeff = y;
+    mapping.y_offset = y_offset;
+    return mapping;
+}
+
+}  // namespace
+
+TEST_CASE("fitted affine mapping keeps the projection, y offset and viewport bounds") {
+    ScreenMapping m;
+    m.y_offset = 10;
+    m.samples = {{0, 0, 960, 540}, {10, 0, 1060, 540}, {0, 10, 960, 590}, {10, 10, 1060, 590}};
+    m.fit();
+    CHECK(m.project(100, 100, 110, 110) == I(1060, 590));
+    CHECK(m.click_target(100, 100, 110, 110) == I(1060, 600));
+    CHECK(*m.max_error < 1e-6);
+    m.viewport = {0, 0, 1000, 1080};
+    CHECK_THROWS_AS(m.project(100, 100, 110, 110), DecisionError);
+}
+
+TEST_CASE("collinear samples are rejected and leave the coefficients empty") {
+    ScreenMapping m;
+    m.samples = {{0, 0, 0, 0}, {1, 1, 5, 5}, {2, 2, 10, 10}};
+    CHECK(error_of([&] { m.fit(); }) == "기준점이 일직선입니다. 서로 다른 방향에서 3개 이상 지정하세요.");
+    CHECK_FALSE(m.x_coeff);
+    ScreenMapping few;
+    few.samples = {{0, 0, 0, 0}};
+    CHECK(error_of([&] { few.fit(); }) == "기준점이 3개 이상 필요합니다.");
+}
+
+TEST_CASE("player projects to the screen center and the y offset is added only to clicks") {
+    auto m = with_coeff({45, -45, 960}, {24.5, 24.5, 540}, 10);
+    // 예전 코드는 플레이어 자신을 (510,785)로 투영했다.
+    CHECK(m.project(100, 100, 100, 100) == I(960, 540));
+    CHECK(m.project(100, 100, 101, 100) == I(1005, 564));
+    CHECK(m.click_target(100, 100, 101, 100) == I(1005, 574));
+    m.y_offset = -10;
+    CHECK(m.project(100, 100, 100, 100) == I(960, 540));
+    CHECK(m.project(100, 100, 101, 100) == I(1005, 564));
+    CHECK(m.click_target(100, 100, 101, 100) == I(1005, 554));
+}
+
+TEST_CASE("anchor stays fixed even with a bad legacy intercept") {
+    const auto m = with_coeff({45, -45, 510}, {24.5, 24.5, 785});
+    CHECK(m.project(0, 0, 0, 0) == I(960, 540));
+}
+
+TEST_CASE("monster click bounds apply after the offset and include the endpoints") {
+    const auto m = with_coeff({1, 0, 0}, {0, 1, 0}, -10);
+    CHECK(m.click_target(0, 0, -710, -455) == I(250, 75));
+    CHECK(m.click_target(0, 0, 640, 360) == I(1600, 890));
+    for (const auto& [x, y] : {std::pair{-711, -455}, std::pair{-710, -456}, std::pair{641, 360}, std::pair{640, 361}})
+        CHECK(error_of([&] { m.click_target(0, 0, x, y); }) == "몬스터 클릭 범위 밖의 대상입니다.");
+    CHECK(m.project(0, 0, -711, -455) == I(249, 85));
+}
+
+TEST_CASE("mapping json round trip keeps fields and refits from samples") {
+    ScreenMapping m;
+    m.y_offset = -55.5;
+    m.samples = {{0, 0, 960, 540}, {1, 0, 1005, 564.5}, {0, 1, 915, 564.5}};
+    m.fit();
+    m.method = "corner_estimate";
+    const auto saved = m.to_json();
+    CHECK(saved["viewport"] == json::array({240, 0, 1680, 1080}));
+    CHECK(saved.begin().key() == "width");
+    const auto loaded = ScreenMapping::from_json(json::parse(saved.dump()));
+    CHECK(loaded.viewport == m.viewport);
+    CHECK(loaded.method == "corner_estimate");
+    CHECK(loaded.y_offset == -55.5);
+    CHECK(loaded.project(100, 100, 101, 100) == m.project(100, 100, 101, 100));
+    CHECK(error_of([] { ScreenMapping::from_json(json{{"zoom", 1}}); }) ==
+          "ScreenMapping.__init__() got an unexpected keyword argument 'zoom'");
+}
+
+namespace {
+
+// CornerFixture 는 Python CornerTests.setUp 과 같은 월드입니다(본캐 1 이 (100,100), 서버 'server').
+struct CornerFixture {
+    msg::StateSnapshot world;
+    CornerCalibration cal;
+
+    CornerFixture() {
+        world.player = 1;
+        world.server_ip = "server";
+        world.entities.push_back(entity(1, 100, 100, 100));
+    }
+    msg::EntitySnapshot& own() { return *find_entity(world, 1); }
+    void movement_packet(double stamp, const std::string& dst = "server") {
+        cal.observe(CornerObservation{msg::Direction::C2S, "client_movement_candidate", stamp, dst}, world, stamp);
+    }
+    void position(double stamp, int x, int y) {
+        own().x = x;
+        own().y = y;
+        own().seen = stamp;
+        cal.observe(CornerObservation{msg::Direction::S2C, "entity_position_updates", stamp, ""}, world, stamp);
+    }
+    void move(double stamp, std::pair<int, int> start) {
+        position(stamp, start.first, start.second);
+        cal.begin(world, stamp);
+        movement_packet(stamp + .1);
+        position(stamp + 1, start.first - 15, start.second - 5);
+        CHECK_FALSE(cal.tick(world, stamp + 2));
+        CHECK_FALSE(cal.tick(world, stamp + 3.6));
+        CHECK(cal.active());
+        CHECK(cal.finish(world, stamp + 3.6));
+        CHECK_FALSE(cal.active());
+    }
+    void set_records(const std::vector<std::pair<std::array<double, 2>, std::array<double, 2>>>& pairs) {
+        json records = json::array();
+        for (const auto& [start, end] : pairs)
+            records.push_back(json{{"start", start}, {"end", end}, {"screen_start", {960, 540}}, {"screen_target", {240, 0}}});
+        cal.load(records);
+    }
+};
+
+}  // namespace
+
+TEST_CASE("independent corner records are kept, never auto applied, and survive a save and load") {
+    CornerFixture f;
+    ScreenMapping mapping;
+    mapping.y_offset = 0;
+    for (const auto& [stamp, start] : {std::pair{100.0, std::pair{100, 100}}, std::pair{110.0, std::pair{250, 340}},
+                                       std::pair{120.0, std::pair{400, 250}}, std::pair{130.0, std::pair{200, 500}}}) {
+        f.movement_packet(stamp - 1);
+        f.move(stamp, start);
+    }
+    REQUIRE(f.cal.records.size() == 4);
+    CHECK(f.cal.records[1].raw["start"] == json::array({250, 340}));
+    CHECK(f.cal.records[1].raw["end"] == json::array({235, 335}));
+    CHECK_FALSE(mapping.x_coeff);  // 3개·4개가 되어도 자동 적용하지 않는다
+    f.cal.apply(mapping);
+    CHECK(mapping.project(100, 100, 85, 95) == I(240, 0));
+    CHECK(mapping.project(100, 100, 100, 100) == I(960, 540));
+    CHECK_THROWS_AS(mapping.project(100, 100, 80, 100), DecisionError);
+    const auto loaded = ScreenMapping::from_json(json::parse(mapping.to_json().dump()));
+    CHECK(loaded.viewport == std::array<double, 4>{240, 0, 1680, 1080});
+    CHECK(loaded.project(100, 100, 85, 95) == I(240, 0));
+    CornerCalibration restored;
+    restored.load(json::parse(f.cal.records_json().dump()));
+    CHECK(restored.records_json() == f.cal.records_json());
+}
+
+TEST_CASE("corner apply needs three records") {
+    CornerFixture f;
+    f.move(100, {100, 100});
+    f.move(110, {200, 200});
+    ScreenMapping mapping;
+    CHECK(error_of([&] { f.cal.apply(mapping); }) == "서로 다른 출발 위치에서 이동 기록을 3개 이상 수집하세요.");
+}
+
+TEST_CASE("moves before arming and packets to another server are ignored") {
+    CornerFixture f;
+    f.movement_packet(100);
+    f.position(101, 90, 90);
+    CHECK_FALSE(f.cal.tick(f.world, 105));
+    CHECK(f.cal.records.empty());
+    f.cal.begin(f.world, 105);
+    f.movement_packet(106, "other");
+    CHECK_FALSE(f.cal.pending()->clicked);
+}
+
+TEST_CASE("several movement markers do not cancel the record") {
+    CornerFixture f;
+    f.move(100, {100, 100});
+    f.position(110, 250, 250);
+    f.cal.begin(f.world, 110);
+    f.movement_packet(110.1);
+    f.movement_packet(111);
+    CHECK(f.cal.active());
+    CHECK(f.cal.records.size() == 1);
+}
+
+TEST_CASE("missing client marker still tracks my position and allows a manual finish") {
+    CornerFixture f;
+    f.cal.begin(f.world, 100);
+    f.position(101, 85, 95);
+    f.cal.tick(f.world, 105);
+    CHECK(f.cal.message.find("내 좌표 수신 1회") != std::string::npos);
+    CHECK(f.cal.message == "내 ID 1 · 출발 (100, 100) → 현재 (85,95) · 내 좌표 수신 1회 · 마지막 좌표 4.0초 전 · 도착했다면 이동 종료를 누르세요.");
+    CHECK(f.cal.finish(f.world, 105));
+    CHECK(f.cal.records.back().raw["end"] == json::array({85, 95}));
+    CHECK(f.cal.records.back().raw["finish_source"] == "manual");
+}
+
+TEST_CASE("manual finish rejects a stale or missing own position") {
+    CornerFixture f;
+    f.cal.begin(f.world, 100);
+    CHECK(error_of([&] { f.cal.finish(f.world, 110); }).find("새로 수신") != std::string::npos);
+    f.world.entities.clear();
+    f.cal.tick(f.world, 111);
+    CHECK(f.cal.message.find("찾지 못했습니다") != std::string::npos);
+    CHECK(error_of([&] { f.cal.finish(f.world, 111); }).find("찾지 못했습니다") != std::string::npos);
+    CHECK(f.cal.records.empty());
+}
+
+TEST_CASE("other entity updates do not count as my position") {
+    CornerFixture f;
+    f.cal.begin(f.world, 100);
+    f.world.entities.push_back(entity(2, 85, 95, 101));
+    f.cal.observe(CornerObservation{msg::Direction::S2C, "entity_position_updates", 101, ""}, f.world, 101);
+    CHECK(f.cal.pending()->updates == 0);
+    CHECK_THROWS_AS(f.cal.finish(f.world, 101), DecisionError);
+}
+
+TEST_CASE("no automatic finish or timeout and the latest position is saved") {
+    CornerFixture f;
+    f.cal.begin(f.world, 100);
+    f.position(101, 85, 95);
+    f.cal.tick(f.world, 200);
+    CHECK(f.cal.active());
+    CHECK(f.cal.records.empty());
+    f.position(201, 84, 94);
+    f.cal.finish(f.world, 202);
+    CHECK(f.cal.records.back().raw["end"] == json::array({84, 94}));
+}
+
+TEST_CASE("battle cancels only the running record and keeps the completed ones") {
+    CornerFixture f;
+    f.move(100, {100, 100});
+    f.position(110, 250, 250);
+    f.cal.begin(f.world, 110);
+    f.world.battle = true;
+    f.cal.tick(f.world, 111);
+    CHECK_FALSE(f.cal.active());
+    CHECK(f.cal.records.size() == 1);
+    CHECK(f.cal.message == "전투 신호로 현재 기록 취소 · 기존 기록 유지");
+}
+
+TEST_CASE("inconsistent corner records are rejected") {
+    CornerFixture f;
+    f.move(100, {100, 100});
+    f.move(110, {200, 200});
+    f.move(120, {300, 300});
+    f.cal.records.back().end[0] = 299;
+    f.cal.records.back().end[1] = 298;
+    ScreenMapping mapping;
+    CHECK(error_of([&] { f.cal.apply(mapping); }) == "기록별 이동량 차이가 큽니다. 벽/맵 경계에 막힌 기록을 삭제하세요.");
+}
+
+TEST_CASE("reversed world axes are measured instead of assumed") {
+    CornerFixture f;
+    f.set_records({{{100, 100}, {115, 105}}, {{100, 100}, {115, 105}}, {{100, 100}, {115, 105}}});
+    ScreenMapping m;
+    m.y_offset = 0;
+    f.cal.apply(m);
+    CHECK(m.project(100, 100, 115, 105) == I(240, 0));
+    CHECK(m.project(100, 100, 100, 100) == I(960, 540));
+}
+
+TEST_CASE("conflicting axis directions are rejected with a clear error") {
+    CornerFixture f;
+    f.set_records({{{100, 100}, {85, 95}}, {{100, 100}, {85, 95}}, {{100, 100}, {115, 105}}, {{100, 100}, {115, 105}}});
+    ScreenMapping mapping;
+    CHECK(error_of([&] { f.cal.apply(mapping); }).find("방향이 서로 반대") != std::string::npos);
+}
+
+TEST_CASE("y offset affects neither the records nor the calibration") {
+    CornerFixture f;
+    f.move(100, {100, 100});
+    f.move(110, {200, 200});
+    f.move(120, {300, 300});
+    const json before = f.cal.records_json();
+    ScreenMapping m1, m2;
+    m1.y_offset = -200;
+    m2.y_offset = 300;
+    f.cal.apply(m1);
+    f.cal.apply(m2);
+    CHECK(f.cal.records_json() == before);
+    CHECK(m1.x_coeff == m2.x_coeff);
+    CHECK(m1.y_coeff == m2.y_coeff);
+    CHECK(m1.project(100, 100, 100, 100) == I(960, 540));
+    CHECK(m1.project(100, 100, 100, 100) == m2.project(100, 100, 100, 100));
+    CHECK(m1.click_target(100, 100, 100, 100) == I(960, 340));
+    CHECK(m2.click_target(100, 100, 100, 100) == I(960, 840));
+}
+
+TEST_CASE("corner record loading rejects records from another screen layout") {
+    CornerCalibration cal;
+    CHECK(error_of([&] { cal.load(json::object()); }) == "이동 기록 파일 형식 오류");
+    CHECK(error_of([&] {
+              cal.load(json::array({json{{"start", {1, 2}}, {"end", {3, true}}, {"screen_start", {960, 540}},
+                                         {"screen_target", {240, 0}}}}));
+          }) == "이동 기록 좌표 형식 오류");
+    CHECK(error_of([&] {
+              cal.load(json::array({json{{"start", {1, 2}}, {"end", {3, 4}}, {"screen_start", {960, 540}}}}));
+          }) == "기록의 화면 좌표가 현재 설정과 다릅니다.");
+    CHECK(cal.records.empty());
+}

@@ -1,0 +1,37 @@
+// 화면 좌표계 상수입니다(수신 프레임·노트북 데스크톱·전투 영역·미니맵 시야 배율).
+// 해석 계층(화면 판독)과 판단 계층(조준 계산)이 같은 값을 써야 하는데 서로 include 할 수 없으므로 common 에 한 벌만 둡니다.
+// 원본: legacy/pi_app/battle_vision.py 상단 상수.
+#pragma once
+
+namespace pi::common {
+
+// kFrameWidth·kFrameHeight 는 노트북 송신기가 보내는 프레임 크기(픽셀)입니다.
+// 1920×1080 데스크톱을 1280×720 으로 줄여 보내는 것이 판독 기준이라, 다른 크기 프레임은 판독하지 않는다.
+inline constexpr int kFrameWidth = 1280;
+inline constexpr int kFrameHeight = 720;
+
+// kFrameCenterX·Y 는 프레임 중앙입니다. 미니맵 시야 중심이 화면 중앙에 대응한다는 가정의 기준점이다.
+inline constexpr double kFrameCenterX = 640;
+inline constexpr double kFrameCenterY = 360;
+
+// kDesktopFrameWidth·Height 는 노트북 데스크톱 크기입니다(HID 좌표 기준, common/sequence.hpp 의 kDesktopWidth 와 같다).
+inline constexpr int kDesktopFrameWidth = 1920;
+inline constexpr int kDesktopFrameHeight = 1080;
+
+// kPlayfield* 는 프레임 안의 전투 화면 영역(left, top, right, bottom; 오른쪽·아래 제외)입니다.
+// 좌우 레터박스와 하단 미니맵·UI 를 빼서, 체력바 판독과 조준점이 그 밖으로 나가지 않게 한다.
+inline constexpr int kPlayfieldLeft = 160;
+inline constexpr int kPlayfieldTop = 0;
+inline constexpr int kPlayfieldRight = 1120;
+inline constexpr int kPlayfieldBottom = 610;
+
+// kViewportScaleX·Y 는 미니맵 1픽셀이 프레임에서 몇 픽셀인지입니다(흰 시야 사각형 기준 실측값).
+// 미니맵 위 부대 점과 화면 위 체력바를 같은 좌표로 비교하는 데 쓴다.
+inline constexpr double kViewportScaleX = 15.5;
+inline constexpr double kViewportScaleY = 16.0;
+
+// kAssociationRadius 는 체력바를 미니맵 부대 점에 대응시킬 때 허용하는 거리(미니맵 픽셀)입니다.
+// 이보다 멀면 다른 부대의 바로 보고 조준에 쓰지 않는다.
+inline constexpr double kAssociationRadius = 8.0;
+
+}  // namespace pi::common

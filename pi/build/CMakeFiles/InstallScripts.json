@@ -1,0 +1,7 @@
+{
+	"InstallScripts" : 
+	[
+		"/home/ai-baegyounggeun/bom_builder_refactor/pi/build/cmake_install.cmake"
+	],
+	"Parallel" : false
+}

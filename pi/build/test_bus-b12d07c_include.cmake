@@ -1,0 +1,5 @@
+if(EXISTS "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/test_bus-b12d07c_tests.cmake")
+  include("/home/ai-baegyounggeun/bom_builder_refactor/pi/build/test_bus-b12d07c_tests.cmake")
+else()
+  add_test(test_bus_NOT_BUILT-b12d07c test_bus_NOT_BUILT-b12d07c)
+endif()

@@ -1,0 +1,438 @@
+// HID 시퀀스 실행 구현입니다(HidWorker).
+// 전용 스레드가 지정 CPU 에 고정된 채 대기·키 누름·마우스 이동/클릭·해제 보고서를 Transport 로 순서대로 보낸다.
+// 실행이 끝나면(완료·취소·실패·커서 미확인) 눌린 키와 버튼을 모두 해제하고, 보고서·단계·대기 기록을 담은 결과를 낸다.
+// verify_cursor 가 켜져 있으면 goto 뒤 첫 입력 전에 CursorCheckRequest 를 내보내 화면 adapter 의 확인을 기다린다.
+// 원본 legacy/native/hid_worker.cpp 의 execute 와 수치·순서·문장이 같다.
+#include "adapters/hid/hid_worker.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <random>
+#include <stdexcept>
+#include <system_error>
+#ifdef __linux__
+#include <pthread.h>
+#include <sched.h>
+#endif
+
+namespace pi::adapters {
+namespace {
+
+// Clock 은 대기·측정에 쓰는 단조 시계입니다.
+// 시스템 시각 변경(NTP 보정)에 대기 시간이 흔들리지 않게 하려고 steady_clock 을 쓴다(completed_mono 도 이 시계).
+using Clock = std::chrono::steady_clock;
+
+// 누름·해제 사이의 고정 시간(ms)입니다.
+// 너무 짧으면 Windows·게임이 누름을 놓치므로 keyboard 는 100ms, click 은 120ms 동안 누르고,
+// 해제 뒤 35ms 를 두어 연속 입력이 하나로 합쳐지지 않게 한다(common/sequence.hpp 와 같은 값).
+// kCursorSettleMs(40ms)는 커서 위치가 확인된 뒤 클릭·키 입력 전에 두는 여유다.
+constexpr int kKeyHoldMs = common::kKeyPulseMs;
+constexpr int kMouseHoldMs = common::kMousePulseMs;
+constexpr int kReleaseGapMs = common::kReleaseGapMs;
+constexpr int kCursorSettleMs = 40;
+
+// kCursorTimeout 은 커서 확인 답을 기다리는 최대 시간(1.2초)입니다.
+// 화면 판독이 멈춰도 시퀀스가 무한정 서지 않게 하고, 넘으면 cursor_unconfirmed 로 끝낸다.
+constexpr auto kCursorTimeout = std::chrono::milliseconds(1200);
+
+// Cancelled 는 cancel·소멸로 실행이 중단됐음을 알리는 예외입니다.
+// 대기 지점 어디서든 즉시 빠져나와 execute 의 catch 에서 status=cancelled 로 구분해 기록하려고 존재합니다.
+class Cancelled : public std::runtime_error {
+public:
+    Cancelled() : std::runtime_error("sequence cancelled") {}
+};
+
+// CursorUnconfirmed 는 goto 뒤 화면에서 커서 위치를 확인하지 못했음을 알리는 예외입니다.
+// 엉뚱한 위치를 클릭하기 전에 멈추고, 일반 실패와 구분해 판단 계층이 재시도를 정하게 하려는 것입니다.
+class CursorUnconfirmed : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
+// pin_thread 는 호출한 스레드를 논리 CPU 하나에 고정하고 그 번호를 돌려줍니다.
+// 입력 타이밍이 앱의 다른 스레드와 경합하지 않게 하려는 것입니다(reserve_input_cpu 가 그 CPU 를 앱에서 비운다).
+// selected<0 이면 지금 허용된 CPU 중 번호가 가장 큰 것을 고른다. 고정 후 native_cpu 로 실제 위치를 다시 확인하고,
+// 어느 단계든 실패하면 예외를 던져 HID 시작 자체를 실패시킨다(조용히 고정 없이 돌지 않게).
+int pin_thread(int selected) {
+#ifdef __linux__
+    if (selected < 0) {
+        cpu_set_t allowed;
+        const int error = pthread_getaffinity_np(pthread_self(), sizeof allowed, &allowed);
+        if (error) throw std::system_error(error, std::generic_category(), "read HID affinity");
+        for (int cpu = CPU_SETSIZE - 1; cpu >= 0; --cpu) {
+            if (CPU_ISSET(cpu, &allowed)) {
+                selected = cpu;
+                break;
+            }
+        }
+    }
+    if (selected < 0 || selected >= CPU_SETSIZE) throw std::invalid_argument("invalid HID CPU");
+    cpu_set_t target;
+    CPU_ZERO(&target);
+    CPU_SET(selected, &target);
+    // Linux 에서는 프로세스가 줄여 둔 affinity 밖의 CPU 로도 스레드 단위로 다시 넓힐 수 있다.
+    // 그래서 reserve_input_cpu 가 앱에서 뺀 CPU 에도 여기서 고정된다(cgroup cpuset 이 막지 않는 한).
+    const int error = pthread_setaffinity_np(pthread_self(), sizeof target, &target);
+    if (error)
+        throw std::system_error(error, std::generic_category(), "pin HID thread to CPU " + std::to_string(selected));
+#else
+    throw std::runtime_error("thread affinity is unavailable on this OS");
+#endif
+    // setaffinity 직후 스레드가 이미 대상 CPU 로 옮겨져 있어야 한다. 아니면 고정이 적용되지 않은 것으로 본다.
+    if (native_cpu() != selected) throw std::runtime_error("HID CPU pin verification failed");
+    return selected;
+}
+
+// elapsed_ms 는 start 부터 지금까지의 경과 시간을 밀리초(소수)로 돌려줍니다.
+// 결과 기록의 start_ms·end_ms·measured_ms 를 모두 같은 단조 시계·단위로 남기려는 것입니다.
+double elapsed_ms(Clock::time_point start) {
+    return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+}
+
+}  // namespace
+
+// native_cpu 는 현재 스레드가 실행 중인 논리 CPU 번호를 돌려줍니다.
+// 고정이 실제로 지켜지는지 보고서마다 기록하려는 것입니다. 지원하지 않는 OS 는 -1(pin_thread 검증이 실패한다).
+int native_cpu() {
+#ifdef __linux__
+    return sched_getcpu();
+#else
+    return -1;
+#endif
+}
+
+HidWorker::HidWorker(Transport& transport, int cpu, FinishedFn on_finished, CursorCheckFn on_cursor_check)
+    : transport_(transport), on_finished_(std::move(on_finished)), on_cursor_check_(std::move(on_cursor_check)) {
+    std::promise<int> ready;
+    auto result = ready.get_future();
+    thread_ = std::thread(&HidWorker::run, this, cpu, std::move(ready));
+    // 실패하면 이미 끝난 스레드를 join 한 뒤 다시 던진다(joinable 스레드가 남아 terminate 되지 않게).
+    try {
+        cpu_ = result.get();
+    } catch (...) {
+        thread_.join();
+        throw;
+    }
+}
+
+HidWorker::~HidWorker() {
+    {
+        std::lock_guard lock(mutex_);
+        stopping_ = cancelled_ = true;
+    }
+    wake_.notify_all();
+    thread_.join();
+}
+
+bool HidWorker::submit(HidJob job) {
+    {
+        std::lock_guard lock(mutex_);
+        if (active_) return false;
+        pending_ = Pending{std::move(job), Clock::now()};
+        active_ = true;
+        cancelled_ = false;
+    }
+    wake_.notify_one();
+    return true;
+}
+
+void HidWorker::cursor_result(std::int64_t id, int step, bool confirmed, std::string detail) {
+    {
+        std::lock_guard lock(mutex_);
+        if (!cursor_check_ || cursor_check_->id != id || cursor_check_->step != step) return;
+        cursor_check_->confirmed = confirmed;
+        cursor_check_->detail = std::move(detail);
+    }
+    wake_.notify_all();
+}
+
+void HidWorker::cancel() {
+    {
+        std::lock_guard lock(mutex_);
+        cancelled_ = true;
+    }
+    wake_.notify_all();
+}
+
+// run 은 실행 스레드 본체로, CPU 고정 결과를 생성자에 알린 뒤 작업을 하나씩 받아 실행합니다.
+// 고정을 이 스레드 안에서 해야 pthread_self 기준으로 실행 스레드만 고정되기 때문입니다.
+// stopping_ 이 서고 남은 작업이 없으면 끝난다. 남은 작업이 있으면 실행하되 cancelled_ 가 이미 true 라 곧 취소·해제된다
+// (그래서 소멸 직전에 받은 제출도 결과를 정확히 한 번 낸다).
+void HidWorker::run(int cpu, std::promise<int> ready) {
+    try {
+        ready.set_value(pin_thread(cpu));
+    } catch (...) {
+        ready.set_exception(std::current_exception());
+        return;
+    }
+    for (;;) {
+        std::unique_lock lock(mutex_);
+        wake_.wait(lock, [&] { return stopping_ || pending_.has_value(); });
+        if (!pending_) return;
+        auto pending = std::move(*pending_);
+        pending_.reset();
+        lock.unlock();
+        execute(pending);
+    }
+}
+
+// wait 는 주어진 밀리초 동안 자되, 취소되면 즉시 Cancelled 를 던집니다.
+// sleep 대신 조건 변수로 자는 이유는 cancel 이 긴 wait(최대 1시간) 중에도 바로 멈추게 하려는 것입니다.
+// milliseconds<=0 이면 취소 여부만 확인하는 검사 지점으로 쓰인다(execute 의 단계 시작마다 wait(0)).
+void HidWorker::wait(double milliseconds) {
+    std::unique_lock lock(mutex_);
+    if (cancelled_) throw Cancelled();
+    if (milliseconds <= 0) return;
+    auto deadline = Clock::now() + std::chrono::duration_cast<Clock::duration>(
+                                       std::chrono::duration<double, std::milli>(milliseconds));
+    if (wake_.wait_until(lock, deadline, [&] { return cancelled_; })) throw Cancelled();
+}
+
+// execute 는 시퀀스 하나를 실행하고, 끝나면 모든 입력을 해제한 뒤 결과를 한 번 냅니다.
+// 어떤 경로로 끝나도(완료·취소·커서 미확인·전송 실패) 키·버튼이 눌린 채 남지 않게 하려는 것이 핵심 제약입니다.
+// 결과 status: completed / cancelled / cursor_unconfirmed / failed. 해제 보고서가 실패하면 completed·cursor_unconfirmed 도
+// failed 로 바뀐다. 실행 스레드에서만 불린다.
+void HidWorker::execute(const Pending& pending) {
+    const auto& job = pending.job;
+    const auto started = Clock::now();
+    // 같은 seed 로 같은 지터를 재현할 수 있게 결과에 seed 를 남긴다.
+    std::mt19937_64 random(job.seed);
+    // 지터 계수 0.1~1.0 을 아래에서 /10 하므로, 대기는 기본값의 +1%~+10% 로 늘어난다(줄지는 않는다).
+    std::uniform_real_distribution<double> jitter_factor(.1, 1.0);
+    msg::SequenceResult result;
+    result.status = msg::SequenceStatus::Completed;
+    result.steps_total = static_cast<int>(job.steps.size());
+    result.seed = job.jitter ? job.seed : 0;
+    result.io_cpu = native_cpu();
+    result.queue_ms = elapsed_ms(pending.queued);
+    Json timings = Json::array(), waits = Json::array();
+    // 상대(노트북)가 지금 눌려 있다고 알고 있을 수 있는지다. 해제 보고서를 보낼지 판단하는 데 쓴다.
+    bool keyboard_held = false, mouse_held = false;
+    // keydown 으로 누른 채 유지 중인 modifier 와 키다. keyboard·keyboard_string 의 일시 입력은 여기에 더하지 않는다.
+    std::uint8_t modifiers = 0;
+    std::vector<std::uint8_t> held_keys;
+    // 마지막 절대좌표 보고서다. [0]=누른 채인 버튼 비트, [1..4]=현재 위치. 버튼 보고서는 이 위치를 그대로 싣는다.
+    Mouse mouse{};
+    // verify_cursor 일 때 goto 뒤 아직 화면으로 확인하지 못한 위치(데스크톱 픽셀)다.
+    std::optional<std::pair<int, int>> unconfirmed_cursor;
+    int completed = 0;
+
+    // report 는 보고서 하나를 보내고 시간·수락 여부·CPU 를 기록하며, 수락되지 않으면 예외로 실행을 멈춘다.
+    // step 은 실행 중인 단계 번호(failed_step 값)이고, 시퀀스가 끝난 뒤의 마지막 해제에서는 비어 있다(옛 JSON 의 null).
+    // accepted 는 로컬 D-Bus 가 신호를 받았다는 뜻이지 노트북이 입력을 받았다는 확인이 아니다.
+    auto report = [&](const char* channel, bool pressed, auto send) {
+        const auto start = elapsed_ms(started);
+        const bool accepted = send();
+        result.reports.push_back(msg::HidReport{result.failed_step, channel, pressed, start,
+                                                elapsed_ms(started), accepted, native_cpu()});
+        if (!accepted) throw std::runtime_error(std::string(channel) + " HID report not accepted by transport");
+    };
+    // keyboard_report 는 유지 중인 키·modifier 에 extra 를 더한 키보드 보고서를 만들어 보냅니다.
+    // 6키 롤오버 보고서라 합쳐서 7개 이상이면 보낼 수 없으므로 거부한다.
+    auto keyboard_report = [&](const common::KeyCombo& extra = {}) {
+        Keyboard bytes{};
+        bytes[0] = modifiers | extra.modifiers;
+        auto keys = held_keys;
+        for (auto key : extra.keys)
+            if (std::find(keys.begin(), keys.end(), key) == keys.end()) keys.push_back(key);
+        if (keys.size() > 6) throw std::invalid_argument("too many held keys");
+        // bytes[1] 은 예약 바이트라 0 으로 두고 키는 [2] 부터 채운다.
+        std::copy(keys.begin(), keys.end(), bytes.begin() + 2);
+        const bool pressed = bytes[0] || !keys.empty();
+        // 보내기 전에 먼저 held 로 표시한다. 전송이 실패해도 상대가 눌림을 받았을 수 있으므로 해제를 시도하게 한다.
+        keyboard_held |= pressed;
+        report("keyboard", pressed, [&] { return transport_.keyboard(bytes); });
+        keyboard_held = pressed;
+    };
+    // mouse_report 는 현재 위치에 주어진 버튼 비트를 실은 절대좌표 보고서를 보냅니다(held 처리는 keyboard_report 와 같다).
+    auto mouse_report = [&](std::uint8_t buttons) {
+        Mouse bytes = mouse;
+        bytes[0] = buttons;
+        mouse_held |= buttons != 0;
+        report("absolute mouse", buttons != 0, [&] { return transport_.mouse(bytes); });
+        mouse_held = buttons != 0;
+    };
+    // release 는 유지 상태를 비우고, 눌렸을 수 있는 채널에만 빈 보고서를 보냅니다.
+    // 해제 실패는 예외로 멈추지 않고 release_errors 에 모아, 키보드 해제가 실패해도 마우스 해제는 시도하게 한다.
+    auto release = [&] {
+        modifiers = 0;
+        held_keys.clear();
+        mouse[0] = 0;
+        if (keyboard_held) {
+            try {
+                keyboard_report();
+            } catch (const std::exception& error) {
+                result.release_errors.push_back(error.what());
+            }
+        }
+        if (mouse_held) {
+            try {
+                mouse_report(0);
+            } catch (const std::exception& error) {
+                result.release_errors.push_back(error.what());
+            }
+        }
+    };
+    // key 는 combo 를 kKeyHoldMs 동안 눌렀다 떼고 kReleaseGapMs 를 쉽니다(keyboard 단계와 글자 한 타건).
+    auto key = [&](const common::KeyCombo& combo) {
+        keyboard_report(combo);
+        wait(kKeyHoldMs);
+        keyboard_report();
+        wait(kReleaseGapMs);
+    };
+    // timed_wait 는 wait 단계·글자 사이 간격을 지터를 더해 기다리고 waits 에 기록합니다.
+    // actual_ms 는 요청한 대기, measured_ms 는 실제로 잰 대기다. char 는 keyboard_string 의 글자 인덱스(없으면 null).
+    auto timed_wait = [&](int base, Json character = nullptr) {
+        const auto factor = job.jitter ? jitter_factor(random) : 0.0;
+        const auto requested = base * (1.0 + factor / 10.0);
+        const auto before = Clock::now();
+        wait(requested);
+        waits.push_back({{"step", completed}, {"char", character}, {"base_ms", base},
+                         {"random_factor", factor}, {"actual_ms", requested},
+                         {"measured_ms", elapsed_ms(before)}});
+    };
+    // confirm_cursor 는 마지막 goto 위치를 CursorCheckRequest 로 묻고 답을 kCursorTimeout 까지 기다립니다.
+    // BLE 절대좌표가 Windows 커서에 실제로 반영됐는지 화면으로 확인한 뒤에만 클릭·키를 보내려는 것입니다.
+    // 확인되면 kCursorSettleMs 를 더 기다리고, 미확인·시간 초과면 CursorUnconfirmed, 취소면 Cancelled 를 던진다.
+    auto confirm_cursor = [&] {
+        const auto [x, y] = *unconfirmed_cursor;
+        const auto deadline = Clock::now() + kCursorTimeout;
+        {
+            std::lock_guard lock(mutex_);
+            if (cancelled_) throw Cancelled();
+            // 요청을 내기 전에 등록해야 답이 먼저 도착해도 버려지지 않는다.
+            cursor_check_ = CursorCheck{job.id, completed, std::nullopt, {}};
+        }
+        if (on_cursor_check_) {
+            const double deadline_mono = std::chrono::duration<double>(deadline.time_since_epoch()).count();
+            on_cursor_check_(msg::CursorCheckRequest{job.id, completed, msg::PointI{x, y}, deadline_mono});
+        }
+        {
+            std::unique_lock lock(mutex_);
+            wake_.wait_until(lock, deadline, [&] { return cancelled_ || cursor_check_->confirmed.has_value(); });
+            const bool confirmed = cursor_check_->confirmed.value_or(false);
+            const auto detail = cursor_check_->confirmed ? cursor_check_->detail : "cursor check timed out";
+            // 락 안에서 지워 이후 늦게 온 답이 cursor_result 에서 버려지게 한다.
+            cursor_check_.reset();
+            if (cancelled_) throw Cancelled();
+            if (!confirmed)
+                throw CursorUnconfirmed("desktop cursor not confirmed at (" + std::to_string(x) + "," +
+                                        std::to_string(y) + ") · " + detail);
+        }
+        unconfirmed_cursor.reset();
+        wait(kCursorSettleMs);
+    };
+
+    using common::StepKind;
+    try {
+        for (const auto& step : job.steps) {
+            // 단계마다 취소 검사 지점이다.
+            wait(0);
+            // 실행 중에는 failed_step 이 "지금 단계"를 가리키므로, 예외로 빠지면 그대로 실패 단계가 된다.
+            result.failed_step = completed;
+            const auto before = elapsed_ms(started);
+            // 노트북에 실제 입력(누름)을 일으키는 명령이다. 해제 계열(mouseup·keyup·release)과 이동·대기는
+            // 커서 위치와 무관하거나 해롭지 않으므로 확인을 요구하지 않는다.
+            const bool triggers_input = step.kind == StepKind::Click || step.kind == StepKind::MouseDown ||
+                                        step.kind == StepKind::Keyboard || step.kind == StepKind::KeyDown ||
+                                        step.kind == StepKind::KeyboardString;
+            const bool cursor_required = unconfirmed_cursor.has_value() && triggers_input;
+            if (cursor_required) confirm_cursor();
+            const auto action_started = elapsed_ms(started);
+            switch (step.kind) {
+            case StepKind::Goto: {
+                // 데스크톱 픽셀을 HID 절대좌표 0..32767 로 비례 변환해 little-endian uint16 으로 [1..2]=X, [3..4]=Y 에 넣는다.
+                const unsigned x = common::absolute_axis(step.x, common::kDesktopWidth);
+                const unsigned y = common::absolute_axis(step.y, common::kDesktopHeight);
+                mouse[1] = x & 255;
+                mouse[2] = x >> 8;
+                mouse[3] = y & 255;
+                mouse[4] = y >> 8;
+                // 누른 채인 버튼을 유지하며 이동한다(드래그).
+                mouse_report(mouse[0]);
+                if (job.verify_cursor) unconfirmed_cursor.emplace(step.x, step.y);
+                break;
+            }
+            case StepKind::Wait: timed_wait(step.wait_ms); break;
+            case StepKind::Click:
+                mouse_report(mouse[0] | step.button_bits);
+                wait(kMouseHoldMs);
+                mouse_report(mouse[0]);
+                wait(kReleaseGapMs);
+                break;
+            case StepKind::Keyboard: key(step.combo); break;
+            case StepKind::KeyboardString:
+                // 유지 중인 키가 있으면 글자 입력이 단축키로 바뀌므로 거부한다.
+                if (modifiers || !held_keys.empty()) throw std::invalid_argument("keyboard_string while keys held");
+                for (std::size_t index = 0; index < step.text.size(); ++index) {
+                    for (const auto& stroke : step.text[index]) key(stroke);
+                    // 글자 사이에만 간격을 둔다. 마지막 글자 뒤 간격은 다음 wait 단계가 맡는다.
+                    if (index + 1 < step.text.size()) timed_wait(step.interval_ms, index);
+                }
+                break;
+            case StepKind::KeyDown:
+                modifiers |= step.combo.modifiers;
+                for (auto usage : step.combo.keys)
+                    if (std::find(held_keys.begin(), held_keys.end(), usage) == held_keys.end())
+                        held_keys.push_back(usage);
+                keyboard_report();
+                break;
+            case StepKind::KeyUp:
+                modifiers &= ~step.combo.modifiers;
+                for (auto usage : step.combo.keys)
+                    held_keys.erase(std::remove(held_keys.begin(), held_keys.end(), usage), held_keys.end());
+                keyboard_report();
+                break;
+            case StepKind::MouseDown:
+                mouse[0] |= step.button_bits;
+                mouse_report(mouse[0]);
+                break;
+            case StepKind::MouseUp:
+                mouse[0] &= ~step.button_bits;
+                mouse_report(mouse[0]);
+                break;
+            case StepKind::Release:
+                release();
+                // 명시적 release 단계의 해제 실패는 그 단계의 실패로 본다.
+                if (!result.release_errors.empty()) throw std::runtime_error("HID release failed");
+                break;
+            }
+            timings.push_back({{"step", completed}, {"command", step.name}, {"start_ms", before},
+                               {"end_ms", elapsed_ms(started)}});
+            if (cursor_required) timings.back()["cursor_confirm_and_settle_ms"] = action_started - before;
+            ++completed;
+        }
+        result.failed_step.reset();
+    } catch (const Cancelled& error) {
+        result.status = msg::SequenceStatus::Cancelled;
+        result.error = error.what();
+    } catch (const CursorUnconfirmed& error) {
+        result.status = msg::SequenceStatus::CursorUnconfirmed;
+        result.error = error.what();
+    } catch (const std::exception& error) {
+        result.status = msg::SequenceStatus::Failed;
+        result.error = error.what();
+    }
+    // 어떤 경로로 끝났든 남은 입력을 해제한다. 정상 종료라면 held 가 모두 false 라 보고서를 보내지 않는다.
+    release();
+    // cancelled 는 해제 실패가 있어도 cancelled 로 둔다(옛 C++ 와 같다). failed 는 원래 오류를 유지한다.
+    if (!result.release_errors.empty() && (result.status == msg::SequenceStatus::Completed ||
+                                           result.status == msg::SequenceStatus::CursorUnconfirmed)) {
+        result.status = msg::SequenceStatus::Failed;
+        result.error = "HID release failed";
+    }
+    result.steps_completed = completed;
+    result.elapsed_ms = elapsed_ms(started);
+    // 단조 시계 기준 완료 시각(초)이다. 판단 계층이 다음 결정의 기준 시각으로 쓴다.
+    result.completed_mono = std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
+    result.step_timings = std::move(timings);
+    result.waits = std::move(waits);
+    {
+        // 결과를 내기 전에 active_ 를 내려, 결과를 받자마자 보낸 다음 제출이 busy 가 되지 않게 한다.
+        std::lock_guard lock(mutex_);
+        active_ = false;
+    }
+    if (on_finished_) on_finished_(msg::SequenceFinished{job.id, job.owner, std::move(result)});
+}
+
+}  // namespace pi::adapters

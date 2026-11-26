@@ -1,0 +1,718 @@
+#include <catch2/catch_test_macros.hpp>
+
+#include <string>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+
+#include "bus/bus.hpp"
+#include "messages/clock.hpp"
+#include "messages/frame.hpp"
+#include "messages/hid.hpp"
+#include "messages/state.hpp"
+#include "messages/storage.hpp"
+#include "messages/ui.hpp"
+#include "ui/inbox.hpp"
+#include "ui/model.hpp"
+
+using nlohmann::json;
+using namespace pi;
+using pi::bus::Recorder;
+using pi::ui::UiModel;
+
+namespace {
+
+UiModel make_model(bus::Bus& bus) {
+    return UiModel(bus, "/seq", [] { return std::string("12:00:00"); });
+}
+
+void pump(bus::Bus& bus, ui::Inbox& inbox, UiModel& model) {
+    for (int round = 0; round < 10; round++) {
+        bus.dispatch();
+        auto items = inbox.drain();
+        if (items.empty()) return;
+        for (const auto& item : items) model.apply(item);
+    }
+}
+
+msg::UiView basic_view() {
+    msg::UiView view;
+    view.stage = "전투 가능";
+    view.reason = "필드";
+    view.header = "캐릭터 1 | 위치 (1, 2)";
+    view.click_offset = -80;
+    return view;
+}
+
+json default_battle_inputs() {
+    json target = json::parse(
+        R"({"lead_px": 200, "pan_ms": 50, "attack": [{"wait": 35}, {"keyboard": "e"}, {"wait": 2000}], "return": [{"keyboard": "3"}, {"wait": 50}, {"keyboard": "3"}]})");
+    return json{{"start", json::parse(R"([{"keyboard": "q"}, {"wait": 10}, {"goto": "inward"}, {"wait": 10}, {"click": 1}])")},
+                {"targets", json::array({target, target, target})},
+                {"retreat_gap_ms", 250},
+                {"retreat", json::parse(R"({"open": [{"keyboard": "esc"}], "click": [{"goto": {"x": 960, "y": 540}}, {"wait": 35}, {"click": 2}], "confirm": [{"keyboard": "enter"}]})")}};
+}
+
+}  // namespace
+
+TEST_CASE("Inbox copies UI messages in order and skips unrelated configs") {
+    bus::Bus bus;
+    ui::Inbox inbox(bus);
+    bus.publish(msg::LogLine{"a", ""});
+    bus.publish(msg::ConfigLoaded{msg::ConfigName::Mapping, true, json::object(), ""});
+    bus.publish(msg::ConfigLoaded{msg::ConfigName::SequenceButtons, true, json::array(), ""});
+    bus.publish(msg::Shutdown{});
+    bus.dispatch();
+    auto items = inbox.drain();
+    REQUIRE(items.size() == 3);
+    CHECK(std::holds_alternative<msg::LogLine>(items[0]));
+    CHECK(std::holds_alternative<msg::ConfigLoaded>(items[1]));
+    CHECK(std::holds_alternative<msg::Shutdown>(items[2]));
+    CHECK(inbox.drain().empty());
+}
+
+TEST_CASE("start asks for interfaces and announces the initial video mode") {
+    bus::Bus bus;
+    Recorder<msg::ListInterfaces> lists(bus);
+    Recorder<msg::SetVideoMode> modes(bus);
+    UiModel model = make_model(bus);
+    model.start();
+    bus.dispatch();
+    CHECK(lists.size() == 1);
+    REQUIRE(modes.size() == 1);
+    CHECK(modes.last().mode == "자동");
+    CHECK(modes.last().shot == 0);
+}
+
+TEST_CASE("toggle_hunt sends StartHunting with the minimum satiety and logs on success") {
+    bus::Bus bus;
+    ui::Inbox inbox(bus);
+    Recorder<msg::StartHunting> starts(bus);
+    UiModel model = make_model(bus);
+    model.satiety_text = " 30 ";
+    model.toggle_hunt();
+    pump(bus, inbox, model);
+    REQUIRE(starts.size() == 1);
+    CHECK(starts.last().min_satiety == 30);
+    bus.publish(msg::CommandReply{starts.last().request_id, true, "", ""});
+    pump(bus, inbox, model);
+    REQUIRE_FALSE(model.log_lines.empty());
+    CHECK(model.log_lines.back() == "12:00:00 자동 우클릭 켜짐 · 전투 종료 후에도 유지");
+}
+
+TEST_CASE("toggle_hunt shows an error and sends nothing when the satiety is not a number") {
+    bus::Bus bus;
+    ui::Inbox inbox(bus);
+    Recorder<msg::StartHunting> starts(bus);
+    UiModel model = make_model(bus);
+    model.satiety_text = "abc";
+    model.toggle_hunt();
+    pump(bus, inbox, model);
+    CHECK(starts.empty());
+    REQUIRE(model.popups.size() == 1);
+    CHECK(model.popups.front().title == "오류");
+    CHECK(model.popups.front().text == "invalid literal for int() with base 10: 'abc'");
+    CHECK(model.log_lines.back() == "12:00:00 invalid literal for int() with base 10: 'abc'");
+}
+
+TEST_CASE("toggle_hunt stops inputs while hunting") {
+    bus::Bus bus;
+    Recorder<msg::StopInputs> stops(bus);
+    Recorder<msg::StartHunting> starts(bus);
+    UiModel model = make_model(bus);
+    msg::UiView view = basic_view();
+    view.hunting = true;
+    view.hunting_reason = "사냥 중";
+    model.apply(view);
+    CHECK(model.toggle_text() == "자동 우클릭 끄기");
+    CHECK(model.reason_text == "사냥 중");
+    model.toggle_hunt();
+    bus.dispatch();
+    CHECK(stops.size() == 1);
+    CHECK(starts.empty());
+    CHECK(model.reason_text == "입력 중단");
+}
+
+TEST_CASE("a failed CommandReply logs the error and opens a popup with the command title") {
+    bus::Bus bus;
+    ui::Inbox inbox(bus);
+    Recorder<msg::CornerBegin> begins(bus);
+    UiModel model = make_model(bus);
+    model.corner_begin();
+    pump(bus, inbox, model);
+    REQUIRE(begins.size() == 1);
+    bus.publish(msg::CommandReply{begins.last().request_id, false, "캡처를 먼저 시작하세요.", ""});
+    pump(bus, inbox, model);
+    REQUIRE(model.popups.size() == 1);
+    CHECK(model.popups.front().title == "오류");
+    CHECK(model.popups.front().text == "캡처를 먼저 시작하세요.");
+    CHECK(model.log_lines.back() == "12:00:00 캡처를 먼저 시작하세요.");
+}
+
+TEST_CASE("CommandReply for an unknown request is ignored") {
+    bus::Bus bus;
+    UiModel model = make_model(bus);
+    model.apply(msg::CommandReply{12345, false, "남의 명령", ""});
+    CHECK(model.popups.empty());
+}
+
+TEST_CASE("InterfacesListed selects the eth0 interface first") {
+    bus::Bus bus;
+    UiModel model = make_model(bus);
+    model.apply(msg::InterfacesListed{{"wlan0", "eth0", "lo"}, {"", "노트북", ""}, ""});
+    CHECK(model.selected_interface == "eth0");
+    REQUIRE(model.interfaces.size() == 3);
+    CHECK(model.interfaces[1].label == "eth0 (노트북)");
+    model.selected_interface = "lo";
+    model.apply(msg::InterfacesListed{{"wlan0", "eth0", "lo"}, {}, ""});
+    CHECK(model.selected_interface == "lo");
+    model.apply(msg::InterfacesListed{{"wlan0"}, {}, ""});
+    CHECK(model.selected_interface == "wlan0");
+}
+
+TEST_CASE("start_capture requires an adapter and sends the trimmed server address") {
+    bus::Bus bus;
+    Recorder<msg::StartCapture> starts(bus);
+    UiModel model = make_model(bus);
+    model.start_capture();
+    bus.dispatch();
+    CHECK(starts.empty());
+    REQUIRE(model.popups.size() == 1);
+    CHECK(model.popups.front().text == "어댑터를 선택하세요.");
+    model.selected_interface = "eth0";
+    model.server_text = " 10.0.0.1 ";
+    model.start_capture();
+    bus.dispatch();
+    REQUIRE(starts.size() == 1);
+    CHECK(starts.last().interface_name == "eth0");
+    CHECK(starts.last().server == "10.0.0.1");
+}
+
+TEST_CASE("stop_capture cancels the corner record, stops inputs and stops the capture in that order") {
+    bus::Bus bus;
+    std::vector<std::string> order;
+    bus.subscribe<msg::CornerCancel>([&](const msg::CornerCancel&) { order.push_back("cancel"); });
+    bus.subscribe<msg::StopInputs>([&](const msg::StopInputs&) { order.push_back("stop_inputs"); });
+    bus.subscribe<msg::StopCapture>([&](const msg::StopCapture&) { order.push_back("stop_capture"); });
+    UiModel model = make_model(bus);
+    model.stop_capture();
+    bus.dispatch();
+    CHECK(order == std::vector<std::string>{"cancel", "stop_inputs", "stop_capture"});
+}
+
+TEST_CASE("ble_disconnect stops inputs and stops the HID service") {
+    bus::Bus bus;
+    Recorder<msg::StopInputs> stops(bus);
+    Recorder<msg::HidControl> controls(bus);
+    UiModel model = make_model(bus);
+    model.ble_start();
+    model.ble_disconnect();
+    bus.dispatch();
+    CHECK(stops.size() == 1);
+    REQUIRE(controls.size() == 2);
+    CHECK(controls.messages[0].action == msg::HidControl::Action::Start);
+    CHECK(controls.messages[1].action == msg::HidControl::Action::Stop);
+}
+
+TEST_CASE("test_mouse runs a single goto to the screen center") {
+    bus::Bus bus;
+    Recorder<msg::RunSequence> runs(bus);
+    UiModel model = make_model(bus);
+    model.test_mouse();
+    bus.dispatch();
+    REQUIRE(runs.size() == 1);
+    CHECK(runs.last().steps == json::parse(R"([{"goto": {"x": 960, "y": 540}}])"));
+}
+
+TEST_CASE("video mode is published only when it changes and a shot request bumps the counter") {
+    bus::Bus bus;
+    Recorder<msg::SetVideoMode> modes(bus);
+    UiModel model = make_model(bus);
+    model.set_video_mode("자동");
+    model.set_video_mode("20 FPS");
+    model.request_shot();
+    model.request_shot();
+    bus.dispatch();
+    REQUIRE(modes.size() == 3);
+    CHECK(modes.messages[0].mode == "20 FPS");
+    CHECK(modes.messages[1].mode == "사진 한 장");
+    CHECK(modes.messages[1].shot == 1);
+    CHECK(modes.messages[2].shot == 2);
+}
+
+TEST_CASE("show_frame asks to wait until a preview arrives") {
+    bus::Bus bus;
+    UiModel model = make_model(bus);
+    model.show_frame();
+    REQUIRE(model.popups.size() == 1);
+    CHECK(model.popups.front().text == "수신 화면을 기다려 주세요.");
+    CHECK_FALSE(model.show_frame_window);
+    model.apply(msg::LatestPreview{msg::make_bytes({0xFF, 0xD8}), 7});
+    model.show_frame();
+    CHECK(model.show_frame_window);
+    CHECK(model.preview_frame_id == 7);
+    CHECK(model.preview_serial == 1);
+}
+
+TEST_CASE("status line joins stage, rejection tag, reason and header like Python") {
+    bus::Bus bus;
+    UiModel model = make_model(bus);
+    CHECK(model.status_text() == "엔진 상태 대기 중");
+    msg::UiView view = basic_view();
+    view.rejection_tag = "[전투 거부(1,2)]";
+    model.apply(view);
+    CHECK(model.status_text() == "[전투 가능] [전투 거부(1,2)] 필드 | 캐릭터 1 | 위치 (1, 2)");
+}
+
+TEST_CASE("a stage change is not logged again by the ui because the decision layer logs it") {
+    bus::Bus bus;
+    Recorder<msg::LogLine> logs(bus);
+    UiModel model = make_model(bus);
+    model.apply(basic_view());
+    msg::UiView battle = basic_view();
+    battle.stage = "전투";
+    battle.reason = "";
+    model.apply(battle);
+    bus.dispatch();
+    CHECK(logs.empty());
+}
+
+TEST_CASE("rejection pause overrides the reason line") {
+    bus::Bus bus;
+    UiModel model = make_model(bus);
+    msg::UiView view = basic_view();
+    view.rejection_paused = true;
+    view.hunting = true;
+    view.hunting_reason = "사냥 중";
+    model.apply(view);
+    CHECK(model.reason_text == "전투 거절 14 · 게임에서 직접 확인한 뒤 자동 우클릭을 다시 켜세요.");
+}
+
+TEST_CASE("the hunting reason stays visible when hunting stops by itself") {
+    bus::Bus bus;
+    UiModel model = make_model(bus);
+    msg::UiView view = basic_view();
+    view.hunting = true;
+    view.hunting_reason = "사냥 중";
+    model.apply(view);
+    view.hunting = false;
+    view.hunting_reason = "포만감 부족으로 자동 우클릭 중지";
+    model.apply(view);
+    CHECK(model.reason_text == "포만감 부족으로 자동 우클릭 중지");
+    view.hunting_reason = "다른 문구";
+    model.apply(view);
+    CHECK(model.reason_text == "포만감 부족으로 자동 우클릭 중지");
+}
+
+TEST_CASE("BLE line uses HidStatus with Python bool words and waits for the CPU") {
+    bus::Bus bus;
+    UiModel model = make_model(bus);
+    CHECK(model.ble_text() == "BLE 꺼짐");
+    msg::HidStatus status;
+    status.running = true;
+    status.keyboard = true;
+    model.apply(status);
+    CHECK(model.ble_text() == "광고 True · 마우스 False · 키보드 True · 입력 CPU 대기");
+    status.io_cpu = 3;
+    model.apply(status);
+    CHECK(model.ble_text() == "광고 True · 마우스 False · 키보드 True · 입력 CPU 3");
+}
+
+TEST_CASE("screen detail shows the feed text and the requested rate") {
+    bus::Bus bus;
+    UiModel model = make_model(bus);
+    msg::UiView view = basic_view();
+    view.frame_rate = 20;
+    model.apply(view);
+    model.apply(msg::FeedStatus{true, "연결됨"});
+    CHECK(model.screen_detail_text() == "영상 · 연결됨 | 요청 · 20");
+    view.frame_rate = 1;
+    model.apply(view);
+    CHECK(model.screen_detail_text() == "영상 · 연결됨 | 요청 · 한 장");
+    view.frame_rate = 0;
+    model.apply(view);
+    CHECK(model.screen_detail_text() == "영상 · 연결됨 | 요청 · 무시");
+}
+
+TEST_CASE("mapping and corner lines follow the view") {
+    bus::Bus bus;
+    UiModel model = make_model(bus);
+    CHECK(model.mapping_info_text() == "보정 필요");
+    CHECK(model.corner_info_text() == "저장된 이동 기록 0개");
+    msg::UiView view = basic_view();
+    view.mapping_ready = true;
+    view.mapping_method = "corner_estimate";
+    view.corner_records = {{"(1, 2) → (3, 4) · (2, 2)"}, {"b"}};
+    model.apply(view);
+    CHECK(model.mapping_info_text() == "보정 완료 · 좌상단 이동 기반 추정");
+    CHECK(model.corner_info_text() == "저장된 이동 기록 2개");
+    view.mapping_method = "manual";
+    view.corner_message = "기록 중";
+    model.apply(view);
+    CHECK(model.mapping_info_text() == "보정 완료");
+    CHECK(model.corner_info_text() == "기록 중");
+}
+
+TEST_CASE("click offset is validated, sent and logged with a signed value") {
+    bus::Bus bus;
+    ui::Inbox inbox(bus);
+    Recorder<msg::SetClickOffset> offsets(bus);
+    UiModel model = make_model(bus);
+    model.apply(basic_view());
+    CHECK(model.offset_text == "-80.0");
+    model.offset_text = "nan";
+    model.save_click_offset();
+    pump(bus, inbox, model);
+    CHECK(offsets.empty());
+    REQUIRE(model.popups.size() == 1);
+    CHECK(model.popups.front().text == "Y 보정은 유한한 숫자여야 합니다.");
+    model.offset_text = "-70";
+    model.save_click_offset();
+    pump(bus, inbox, model);
+    REQUIRE(offsets.size() == 1);
+    CHECK(offsets.last().offset == -70.0);
+    bus.publish(msg::CommandReply{offsets.last().request_id, true, "", ""});
+    pump(bus, inbox, model);
+    CHECK(model.log_lines.back() == "12:00:00 우클릭 출력 Y 보정 -70픽셀 저장 · 매핑 계수는 변경하지 않음");
+}
+
+TEST_CASE("reset_mapping sends ResetMapping and restores the default offset text") {
+    bus::Bus bus;
+    Recorder<msg::ResetMapping> resets(bus);
+    UiModel model = make_model(bus);
+    model.offset_text = "-100";
+    model.reset_mapping();
+    bus.dispatch();
+    CHECK(resets.size() == 1);
+    CHECK(model.offset_text == "-80");
+}
+
+TEST_CASE("preview needs a selected entity and the selection clears when the entity disappears") {
+    bus::Bus bus;
+    Recorder<msg::PreviewTarget> previews(bus);
+    UiModel model = make_model(bus);
+    model.preview_selected();
+    REQUIRE(model.popups.size() == 1);
+    CHECK(model.popups.front().text == "객체를 먼저 선택하세요.");
+    msg::UiView view = basic_view();
+    view.entities = {msg::EntityRow{0x1234, "몬스터", "", "", "", "", ""}};
+    model.apply(view);
+    model.selected_entity = 0x1234;
+    model.preview_selected();
+    bus.dispatch();
+    REQUIRE(previews.size() == 1);
+    CHECK(previews.last().entity_id == 0x1234);
+    view.entities.clear();
+    model.apply(view);
+    CHECK_FALSE(model.selected_entity.has_value());
+}
+
+TEST_CASE("corner record deletion uses the selected index and clearing cancels first") {
+    bus::Bus bus;
+    std::vector<std::string> order;
+    bus.subscribe<msg::CornerDeleteRecord>(
+        [&](const msg::CornerDeleteRecord& m) { order.push_back("delete " + std::to_string(m.index)); });
+    bus.subscribe<msg::CornerCancel>([&](const msg::CornerCancel&) { order.push_back("cancel"); });
+    bus.subscribe<msg::CornerClearRecords>([&](const msg::CornerClearRecords&) { order.push_back("clear"); });
+    UiModel model = make_model(bus);
+    msg::UiView view = basic_view();
+    view.corner_records = {{"a"}, {"b"}};
+    model.apply(view);
+    model.corner_delete_selected();
+    model.selected_corner_record = 1;
+    model.corner_delete_selected();
+    model.corner_clear();
+    bus.dispatch();
+    CHECK(order == std::vector<std::string>{"delete 1", "cancel", "clear"});
+}
+
+TEST_CASE("manual flag buttons toggle without a value") {
+    bus::Bus bus;
+    Recorder<msg::SetManualFlag> flags(bus);
+    UiModel model = make_model(bus);
+    model.toggle_flag(msg::SetManualFlag::Flag::Dead);
+    model.toggle_flag(msg::SetManualFlag::Flag::CheckingWhisper);
+    bus.dispatch();
+    REQUIRE(flags.size() == 2);
+    CHECK(flags.messages[0].flag == msg::SetManualFlag::Flag::Dead);
+    CHECK_FALSE(flags.messages[0].value.has_value());
+    CHECK(flags.messages[1].flag == msg::SetManualFlag::Flag::CheckingWhisper);
+}
+
+TEST_CASE("log window keeps at most 600 lines by dropping the oldest 99") {
+    bus::Bus bus;
+    UiModel model = make_model(bus);
+    for (int i = 0; i < 601; i++) model.apply(msg::LogLine{std::to_string(i), ""});
+    REQUIRE(model.log_lines.size() == 502);
+    CHECK(model.log_lines.front() == "12:00:00 99");
+    CHECK(model.log_lines.back() == "12:00:00 600");
+}
+
+TEST_CASE("request_close publishes Shutdown once") {
+    bus::Bus bus;
+    Recorder<msg::Shutdown> shutdowns(bus);
+    UiModel model = make_model(bus);
+    model.request_close();
+    model.request_close();
+    bus.dispatch();
+    CHECK(shutdowns.size() == 1);
+}
+
+TEST_CASE("sequence buttons load valid lists and reject the whole file on one bad item") {
+    bus::Bus bus;
+    UiModel model = make_model(bus);
+    CHECK(model.sequence_buttons_message() == "버튼 목록 읽는 중…");
+    model.apply(msg::ConfigLoaded{msg::ConfigName::SequenceButtons, true,
+                                  json::parse(R"([{"name": "거상", "steps": [{"keyboard": "a"}]}])"), ""});
+    REQUIRE(model.buttons.size() == 1);
+    CHECK(model.buttons[0].name == "거상");
+    CHECK(model.sequence_buttons_message().empty());
+    model.apply(msg::ConfigLoaded{msg::ConfigName::SequenceButtons, true,
+                                  json::parse(R"([{"name": "a", "steps": [{"keyboard": "a"}]}, {"name": " ", "steps": []}])"), ""});
+    CHECK(model.buttons.empty());
+    CHECK(model.sequence_buttons_message() == "버튼 JSON 읽기 실패 · 버튼 이름이 비어 있습니다.");
+    model.apply(msg::ConfigLoaded{msg::ConfigName::SequenceButtons, true, json::object(), ""});
+    CHECK(model.sequence_buttons_message() == "버튼 JSON 읽기 실패 · 시퀀스 버튼 목록 형식 오류");
+    model.apply(msg::ConfigLoaded{msg::ConfigName::SequenceButtons, true, json::parse(R"([{"steps": []}])"), ""});
+    CHECK(model.sequence_buttons_message() == "버튼 JSON 읽기 실패 · 'name'");
+    model.apply(msg::ConfigLoaded{msg::ConfigName::SequenceButtons, false, nullptr, ""});
+    CHECK(model.buttons.empty());
+    CHECK(model.sequence_buttons_message().empty());
+}
+
+TEST_CASE("add_button is refused while the button file is broken or not yet read") {
+    bus::Bus bus;
+    UiModel model = make_model(bus);
+    model.add_button();
+    CHECK_FALSE(model.button_session.has_value());
+    REQUIRE(model.popups.size() == 1);
+    CHECK(model.popups.front().title == "버튼 추가");
+    model.apply(msg::ConfigLoaded{msg::ConfigName::SequenceButtons, true, json(), "JSON 오류"});
+    model.add_button();
+    CHECK_FALSE(model.button_session.has_value());
+    REQUIRE(model.popups.size() == 2);
+    CHECK(model.popups.back().text == "저장된 버튼 JSON을 확인한 뒤 앱을 다시 열어 주세요.");
+}
+
+TEST_CASE("a new button is saved through SaveConfig and appears after ConfigSaved") {
+    bus::Bus bus;
+    ui::Inbox inbox(bus);
+    Recorder<msg::SaveConfig> saves(bus);
+    UiModel model = make_model(bus);
+    model.apply(msg::ConfigLoaded{msg::ConfigName::SequenceButtons, true,
+                                  json::parse(R"([{"name": "기존", "steps": [{"keyboard": "a"}]}])"), ""});
+    model.add_button();
+    REQUIRE(model.button_session.has_value());
+    CHECK(model.button_session->name == "시퀀스 2");
+    CHECK(model.session_open());
+    model.button_session->name = " 새 버튼 ";
+    model.button_session->editor.add();
+    model.save_button_edit();
+    pump(bus, inbox, model);
+    REQUIRE(saves.size() == 1);
+    CHECK(saves.last().name == msg::ConfigName::SequenceButtons);
+    CHECK(saves.last().data == json::parse(R"([{"name": "기존", "steps": [{"keyboard": "a"}]},
+                                              {"name": "새 버튼", "steps": [{"goto": {"x": 960, "y": 540}}]}])"));
+    CHECK(model.buttons.size() == 1);
+    bus.publish(msg::ConfigSaved{msg::ConfigName::SequenceButtons, saves.last().request_id, true, ""});
+    pump(bus, inbox, model);
+    CHECK_FALSE(model.button_session.has_value());
+    REQUIRE(model.buttons.size() == 2);
+    CHECK(model.buttons[1].name == "새 버튼");
+}
+
+TEST_CASE("a failed button save keeps the edit window open and shows the error") {
+    bus::Bus bus;
+    Recorder<msg::SaveConfig> saves(bus);
+    UiModel model = make_model(bus);
+    model.apply(msg::ConfigLoaded{msg::ConfigName::SequenceButtons, false, nullptr, ""});
+    model.edit_button(0);
+    model.button_session->name = "";
+    model.save_button_edit();
+    REQUIRE(model.popups.size() == 1);
+    CHECK(model.popups.back().title == "버튼 저장 오류");
+    CHECK(model.popups.back().text == "버튼 이름을 입력하세요.");
+    model.button_session->name = "x";
+    model.button_session->editor.add();
+    model.save_button_edit();
+    bus.dispatch();
+    REQUIRE(saves.size() == 1);
+    model.apply(msg::ConfigSaved{msg::ConfigName::SequenceButtons, saves.last().request_id, false, "디스크 가득 참"});
+    CHECK(model.button_session.has_value());
+    CHECK(model.popups.back().text == "디스크 가득 참");
+    CHECK(model.buttons.empty());
+}
+
+TEST_CASE("pressing a sequence button runs its steps") {
+    bus::Bus bus;
+    Recorder<msg::RunSequence> runs(bus);
+    UiModel model = make_model(bus);
+    model.apply(msg::ConfigLoaded{msg::ConfigName::SequenceButtons, true,
+                                  json::parse(R"([{"name": "a", "steps": [{"keyboard": "a"}]}])"), ""});
+    model.run_button(0);
+    model.run_button(5);
+    bus.dispatch();
+    REQUIRE(runs.size() == 1);
+    CHECK(runs.last().steps == json::parse(R"([{"keyboard": "a"}])"));
+}
+
+TEST_CASE("battle number fields show the first two targets and save keeps the third") {
+    bus::Bus bus;
+    ui::Inbox inbox(bus);
+    Recorder<msg::SaveBattleInputs> saves(bus);
+    UiModel model = make_model(bus);
+    model.apply(msg::BattleInputsView{default_battle_inputs()});
+    REQUIRE(model.battle_targets.size() == 2);
+    CHECK(model.battle_targets[0].lead_px == "200");
+    CHECK(model.retreat_gap_text == "250");
+    model.battle_targets[1].lead_px = "300";
+    model.battle_targets[1].pan_ms = "70";
+    model.retreat_gap_text = "100";
+    model.save_battle_numbers();
+    pump(bus, inbox, model);
+    REQUIRE(saves.size() == 1);
+    CHECK(saves.last().data["targets"][1]["lead_px"] == 300);
+    CHECK(saves.last().data["targets"][1]["pan_ms"] == 70);
+    CHECK(saves.last().data["targets"][2]["lead_px"] == 200);
+    CHECK(saves.last().data["retreat_gap_ms"] == 100);
+    bus.publish(msg::CommandReply{saves.last().request_id, true, "", ""});
+    pump(bus, inbox, model);
+    CHECK(model.log_lines.back() == "12:00:00 전투 거리·시간 저장");
+}
+
+TEST_CASE("battle number save shows the validation message and sends nothing") {
+    bus::Bus bus;
+    Recorder<msg::SaveBattleInputs> saves(bus);
+    UiModel model = make_model(bus);
+    model.apply(msg::BattleInputsView{default_battle_inputs()});
+    model.battle_targets[0].lead_px = "5000";
+    model.save_battle_numbers();
+    model.battle_targets[0].lead_px = "x";
+    model.save_battle_numbers();
+    bus.dispatch();
+    CHECK(saves.empty());
+    REQUIRE(model.popups.size() == 2);
+    CHECK(model.popups[0].title == "전투 설정 저장");
+    CHECK(model.popups[0].text == "1번째 대상 조준 거리은 0~2200 사이 정수여야 합니다.");
+    CHECK(model.popups[1].text == "invalid literal for int() with base 10: 'x'");
+}
+
+TEST_CASE("the start sequence editor accepts inward and saves the whole settings") {
+    bus::Bus bus;
+    ui::Inbox inbox(bus);
+    Recorder<msg::SaveBattleInputs> saves(bus);
+    UiModel model = make_model(bus);
+    model.apply(msg::BattleInputsView{default_battle_inputs()});
+    model.open_battle_edit("시작", "/start");
+    REQUIRE(model.battle_session.has_value());
+    auto& editor = model.battle_session->editor;
+    CHECK(editor.steps() == default_battle_inputs()["start"]);
+    CHECK_NOTHROW(editor.checked());
+    editor.command = "goto";
+    editor.argument = "inward";
+    editor.select(0);
+    editor.command = "keyboard";
+    editor.argument = "w";
+    editor.add(true);
+    model.save_battle_edit();
+    pump(bus, inbox, model);
+    REQUIRE(saves.size() == 1);
+    CHECK(saves.last().data["start"][0] == json{{"keyboard", "w"}});
+    CHECK(saves.last().data["targets"] == default_battle_inputs()["targets"]);
+    bus.publish(msg::CommandReply{saves.last().request_id, true, "", ""});
+    pump(bus, inbox, model);
+    CHECK_FALSE(model.battle_session.has_value());
+    CHECK(model.log_lines.back() == "12:00:00 전투 시퀀스 저장 · 시작");
+}
+
+TEST_CASE("the attack editor checks the attack joined with aim and return") {
+    bus::Bus bus;
+    UiModel model = make_model(bus);
+    model.apply(msg::BattleInputsView{default_battle_inputs()});
+    model.open_battle_edit("1번째 대상 · 공격 시퀀스", "/targets/0/attack");
+    REQUIRE(model.battle_session.has_value());
+    CHECK(model.battle_session->attack_note);
+    model.battle_session->editor.set_steps(json::parse(R"([{"wait": 10}])"));
+    model.editor_validate(model.battle_session->editor);
+    REQUIRE(model.popups.size() == 1);
+    CHECK(model.popups.back().title == "시퀀스 오류");
+    CHECK(model.popups.back().text == "1번째 대상의 공격 입력을 추가하세요.");
+    model.save_battle_edit();
+    CHECK(model.popups.back().title == "전투 시퀀스 저장");
+    CHECK(model.battle_session.has_value());
+}
+
+TEST_CASE("editor open reads the resolved path and replaces the steps only when they pass the check") {
+    bus::Bus bus;
+    Recorder<msg::ReadJsonFile> reads(bus);
+    UiModel model = make_model(bus);
+    CHECK(model.free_editor.path == "/seq/");
+    model.editor_open(model.free_editor);
+    bus.dispatch();
+    CHECK(reads.empty());
+    model.free_editor.path = "포만감";
+    model.editor_open(model.free_editor);
+    bus.dispatch();
+    REQUIRE(reads.size() == 1);
+    CHECK(reads.last().path == "/seq/포만감.json");
+    model.apply(msg::JsonFileRead{reads.last().request_id, reads.last().path, true,
+                                  json::parse(R"([{"goto": {"x": 1, "y": 1}}, {"click": 1}])"), ""});
+    CHECK(model.free_editor.steps().empty());
+    REQUIRE(model.popups.size() == 1);
+    CHECK(model.popups.back().title == "읽기 오류");
+    model.free_editor.path = "/tmp/a.json";
+    model.editor_open(model.free_editor);
+    bus.dispatch();
+    CHECK(reads.last().path == "/tmp/a.json");
+    model.apply(msg::JsonFileRead{reads.last().request_id, reads.last().path, true,
+                                  json::parse(R"([{"keyboard": "a"}])"), ""});
+    CHECK(model.free_editor.steps() == json::parse(R"([{"keyboard": "a"}])"));
+    model.apply(msg::JsonFileRead{reads.last().request_id, reads.last().path, true, json::array(), ""});
+    CHECK(model.free_editor.steps().size() == 1);
+}
+
+TEST_CASE("editor save checks first and reports write failures") {
+    bus::Bus bus;
+    Recorder<msg::WriteJsonFile> writes(bus);
+    UiModel model = make_model(bus);
+    model.free_editor.path = "out";
+    model.editor_save(model.free_editor);
+    REQUIRE(model.popups.size() == 1);
+    CHECK(model.popups.back().title == "저장 오류");
+    model.free_editor.add();
+    model.editor_save(model.free_editor);
+    bus.dispatch();
+    REQUIRE(writes.size() == 1);
+    CHECK(writes.last().path == "/seq/out.json");
+    CHECK(writes.last().data == json::parse(R"([{"goto": {"x": 960, "y": 540}}])"));
+    model.apply(msg::JsonFileWritten{writes.last().request_id, writes.last().path, false, "권한 없음"});
+    CHECK(model.popups.back().text == "권한 없음");
+}
+
+TEST_CASE("editor run sends the checked steps and shows run errors") {
+    bus::Bus bus;
+    ui::Inbox inbox(bus);
+    Recorder<msg::RunSequence> runs(bus);
+    UiModel model = make_model(bus);
+    model.editor_run(model.free_editor);
+    CHECK(model.popups.back().title == "실행 오류");
+    model.free_editor.add();
+    model.editor_run(model.free_editor);
+    pump(bus, inbox, model);
+    REQUIRE(runs.size() == 1);
+    bus.publish(msg::CommandReply{runs.last().request_id, false, "자동 입력 중", ""});
+    pump(bus, inbox, model);
+    CHECK(model.popups.back().title == "실행 오류");
+    CHECK(model.popups.back().text == "자동 입력 중");
+}
+
+TEST_CASE("editor validate reports success as an information popup") {
+    bus::Bus bus;
+    UiModel model = make_model(bus);
+    model.free_editor.add();
+    model.editor_validate(model.free_editor);
+    REQUIRE(model.popups.size() == 1);
+    CHECK(model.popups.back().title == "검사");
+    CHECK(model.popups.back().text == "시퀀스 형식이 올바릅니다.");
+    CHECK_FALSE(model.popups.back().error);
+}

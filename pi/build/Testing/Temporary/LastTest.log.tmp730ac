@@ -1,0 +1,382 @@
+Start testing: Nov 26 13:42 KST
+----------------------------------------------------------
+21/181 Testing: decode matches the Python golden results for every opcode and length branch
+21/181 Test: decode matches the Python golden results for every opcode and length branch
+Command: "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/test_interpret" "decode matches the Python golden results for every opcode and length branch"
+Directory: /home/ai-baegyounggeun/bom_builder_refactor/pi/build
+"decode matches the Python golden results for every opcode and length branch" start time: Nov 26 13:42 KST
+Output:
+----------------------------------------------------------
+Filters: "decode matches the Python golden results for every opcode and length branch"
+Randomness seeded to: 3241379067
+===============================================================================
+All tests passed (1321 assertions in 1 test case)
+
+<end of output>
+Test time =   0.34 sec
+----------------------------------------------------------
+Test Passed.
+"decode matches the Python golden results for every opcode and length branch" end time: Nov 26 13:42 KST
+"decode matches the Python golden results for every opcode and length branch" time elapsed: 00:00:00
+----------------------------------------------------------
+
+22/181 Testing: MonitorDecoder emits the same records as Python for reordered, duplicated and wrapped TCP streams
+22/181 Test: MonitorDecoder emits the same records as Python for reordered, duplicated and wrapped TCP streams
+Command: "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/test_interpret" "MonitorDecoder emits the same records as Python for reordered\, duplicated and wrapped TCP streams"
+Directory: /home/ai-baegyounggeun/bom_builder_refactor/pi/build
+"MonitorDecoder emits the same records as Python for reordered, duplicated and wrapped TCP streams" start time: Nov 26 13:42 KST
+Output:
+----------------------------------------------------------
+Filters: "MonitorDecoder emits the same records as Python for reordered\, duplicated and wrapped TCP streams"
+Randomness seeded to: 3587358961
+===============================================================================
+All tests passed (32 assertions in 1 test case)
+
+<end of output>
+Test time =   0.18 sec
+----------------------------------------------------------
+Test Passed.
+"MonitorDecoder emits the same records as Python for reordered, duplicated and wrapped TCP streams" end time: Nov 26 13:42 KST
+"MonitorDecoder emits the same records as Python for reordered, duplicated and wrapped TCP streams" time elapsed: 00:00:00
+----------------------------------------------------------
+
+23/181 Testing: read_pcapng parses the golden capture like the Python reader
+23/181 Test: read_pcapng parses the golden capture like the Python reader
+Command: "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/test_interpret" "read_pcapng parses the golden capture like the Python reader"
+Directory: /home/ai-baegyounggeun/bom_builder_refactor/pi/build
+"read_pcapng parses the golden capture like the Python reader" start time: Nov 26 13:42 KST
+Output:
+----------------------------------------------------------
+Filters: "read_pcapng parses the golden capture like the Python reader"
+Randomness seeded to: 3934914163
+===============================================================================
+All tests passed (47 assertions in 1 test case)
+
+<end of output>
+Test time =   0.11 sec
+----------------------------------------------------------
+Test Passed.
+"read_pcapng parses the golden capture like the Python reader" end time: Nov 26 13:42 KST
+"read_pcapng parses the golden capture like the Python reader" time elapsed: 00:00:00
+----------------------------------------------------------
+
+24/181 Testing: MonitorDecoder offline mode decodes the golden pcapng like Python
+24/181 Test: MonitorDecoder offline mode decodes the golden pcapng like Python
+Command: "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/test_interpret" "MonitorDecoder offline mode decodes the golden pcapng like Python"
+Directory: /home/ai-baegyounggeun/bom_builder_refactor/pi/build
+"MonitorDecoder offline mode decodes the golden pcapng like Python" start time: Nov 26 13:42 KST
+Output:
+----------------------------------------------------------
+Filters: "MonitorDecoder offline mode decodes the golden pcapng like Python"
+Randomness seeded to: 2254352564
+===============================================================================
+All tests passed (2 assertions in 1 test case)
+
+<end of output>
+Test time =   0.12 sec
+----------------------------------------------------------
+Test Passed.
+"MonitorDecoder offline mode decodes the golden pcapng like Python" end time: Nov 26 13:42 KST
+"MonitorDecoder offline mode decodes the golden pcapng like Python" time elapsed: 00:00:00
+----------------------------------------------------------
+
+25/181 Testing: read_pcapng rejects a truncated block
+25/181 Test: read_pcapng rejects a truncated block
+Command: "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/test_interpret" "read_pcapng rejects a truncated block"
+Directory: /home/ai-baegyounggeun/bom_builder_refactor/pi/build
+"read_pcapng rejects a truncated block" start time: Nov 26 13:42 KST
+Output:
+----------------------------------------------------------
+Filters: "read_pcapng rejects a truncated block"
+Randomness seeded to: 2811043671
+===============================================================================
+All tests passed (1 assertion in 1 test case)
+
+<end of output>
+Test time =   0.29 sec
+----------------------------------------------------------
+Test Passed.
+"read_pcapng rejects a truncated block" end time: Nov 26 13:42 KST
+"read_pcapng rejects a truncated block" time elapsed: 00:00:00
+----------------------------------------------------------
+
+26/181 Testing: local_time formats milliseconds and the fixed offset like Python
+26/181 Test: local_time formats milliseconds and the fixed offset like Python
+Command: "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/test_interpret" "local_time formats milliseconds and the fixed offset like Python"
+Directory: /home/ai-baegyounggeun/bom_builder_refactor/pi/build
+"local_time formats milliseconds and the fixed offset like Python" start time: Nov 26 13:42 KST
+Output:
+----------------------------------------------------------
+Filters: "local_time formats milliseconds and the fixed offset like Python"
+Randomness seeded to: 2931785648
+===============================================================================
+All tests passed (3 assertions in 1 test case)
+
+<end of output>
+Test time =   0.15 sec
+----------------------------------------------------------
+Test Passed.
+"local_time formats milliseconds and the fixed offset like Python" end time: Nov 26 13:42 KST
+"local_time formats milliseconds and the fixed offset like Python" time elapsed: 00:00:00
+----------------------------------------------------------
+
+27/181 Testing: Client battle rejection notice decodes the two masked values
+27/181 Test: Client battle rejection notice decodes the two masked values
+Command: "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/test_interpret" "Client battle rejection notice decodes the two masked values"
+Directory: /home/ai-baegyounggeun/bom_builder_refactor/pi/build
+"Client battle rejection notice decodes the two masked values" start time: Nov 26 13:42 KST
+Output:
+----------------------------------------------------------
+Filters: "Client battle rejection notice decodes the two masked values"
+Randomness seeded to: 649547076
+===============================================================================
+All tests passed (21 assertions in 1 test case)
+
+<end of output>
+Test time =   0.23 sec
+----------------------------------------------------------
+Test Passed.
+"Client battle rejection notice decodes the two masked values" end time: Nov 26 13:42 KST
+"Client battle rejection notice decodes the two masked values" time elapsed: 00:00:00
+----------------------------------------------------------
+
+28/181 Testing: Client rejection notice requires the captured direction port and message size
+28/181 Test: Client rejection notice requires the captured direction port and message size
+Command: "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/test_interpret" "Client rejection notice requires the captured direction port and message size"
+Directory: /home/ai-baegyounggeun/bom_builder_refactor/pi/build
+"Client rejection notice requires the captured direction port and message size" start time: Nov 26 13:42 KST
+Output:
+----------------------------------------------------------
+Filters: "Client rejection notice requires the captured direction port and message size"
+Randomness seeded to: 3571191113
+===============================================================================
+All tests passed (8 assertions in 1 test case)
+
+<end of output>
+Test time =   0.49 sec
+----------------------------------------------------------
+Test Passed.
+"Client rejection notice requires the captured direction port and message size" end time: Nov 26 13:42 KST
+"Client rejection notice requires the captured direction port and message size" time elapsed: 00:00:00
+----------------------------------------------------------
+
+29/181 Testing: Battle result snapshot compact entries next to the player record are recovered in offset order
+29/181 Test: Battle result snapshot compact entries next to the player record are recovered in offset order
+Command: "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/test_interpret" "Battle result snapshot compact entries next to the player record are recovered in offset order"
+Directory: /home/ai-baegyounggeun/bom_builder_refactor/pi/build
+"Battle result snapshot compact entries next to the player record are recovered in offset order" start time: Nov 26 13:42 KST
+Output:
+----------------------------------------------------------
+Filters: "Battle result snapshot compact entries next to the player record are recovered in offset order"
+Randomness seeded to: 1087937281
+===============================================================================
+All tests passed (5 assertions in 1 test case)
+
+<end of output>
+Test time =   0.19 sec
+----------------------------------------------------------
+Test Passed.
+"Battle result snapshot compact entries next to the player record are recovered in offset order" end time: Nov 26 13:42 KST
+"Battle result snapshot compact entries next to the player record are recovered in offset order" time elapsed: 00:00:00
+----------------------------------------------------------
+
+30/181 Testing: Speech with an empty text never crashes and is reported as a format error
+30/181 Test: Speech with an empty text never crashes and is reported as a format error
+Command: "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/test_interpret" "Speech with an empty text never crashes and is reported as a format error"
+Directory: /home/ai-baegyounggeun/bom_builder_refactor/pi/build
+"Speech with an empty text never crashes and is reported as a format error" start time: Nov 26 13:42 KST
+Output:
+----------------------------------------------------------
+Filters: "Speech with an empty text never crashes and is reported as a format error"
+Randomness seeded to: 1139542674
+===============================================================================
+All tests passed (2 assertions in 1 test case)
+
+<end of output>
+Test time =   0.20 sec
+----------------------------------------------------------
+Test Passed.
+"Speech with an empty text never crashes and is reported as a format error" end time: Nov 26 13:42 KST
+"Speech with an empty text never crashes and is reported as a format error" time elapsed: 00:00:00
+----------------------------------------------------------
+
+31/181 Testing: PacketInterpreter publishes typed packet events with the first segment's capture time
+31/181 Test: PacketInterpreter publishes typed packet events with the first segment's capture time
+Command: "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/test_interpret" "PacketInterpreter publishes typed packet events with the first segment's capture time"
+Directory: /home/ai-baegyounggeun/bom_builder_refactor/pi/build
+"PacketInterpreter publishes typed packet events with the first segment's capture time" start time: Nov 26 13:42 KST
+Output:
+----------------------------------------------------------
+Filters: "PacketInterpreter publishes typed packet events with the first segment's capture time"
+Randomness seeded to: 1381717792
+===============================================================================
+All tests passed (13 assertions in 1 test case)
+
+<end of output>
+Test time =   0.40 sec
+----------------------------------------------------------
+Test Passed.
+"PacketInterpreter publishes typed packet events with the first segment's capture time" end time: Nov 26 13:42 KST
+"PacketInterpreter publishes typed packet events with the first segment's capture time" time elapsed: 00:00:00
+----------------------------------------------------------
+
+32/181 Testing: PacketInterpreter reports a server FIN or RST on port 8000 as ConnectionClosed
+32/181 Test: PacketInterpreter reports a server FIN or RST on port 8000 as ConnectionClosed
+Command: "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/test_interpret" "PacketInterpreter reports a server FIN or RST on port 8000 as ConnectionClosed"
+Directory: /home/ai-baegyounggeun/bom_builder_refactor/pi/build
+"PacketInterpreter reports a server FIN or RST on port 8000 as ConnectionClosed" start time: Nov 26 13:42 KST
+Output:
+----------------------------------------------------------
+Filters: "PacketInterpreter reports a server FIN or RST on port 8000 as ConnectionClosed"
+Randomness seeded to: 4106384838
+===============================================================================
+All tests passed (6 assertions in 1 test case)
+
+<end of output>
+Test time =   0.19 sec
+----------------------------------------------------------
+Test Passed.
+"PacketInterpreter reports a server FIN or RST on port 8000 as ConnectionClosed" end time: Nov 26 13:42 KST
+"PacketInterpreter reports a server FIN or RST on port 8000 as ConnectionClosed" time elapsed: 00:00:00
+----------------------------------------------------------
+
+33/181 Testing: PacketInterpreter ignores packets of an older capture
+33/181 Test: PacketInterpreter ignores packets of an older capture
+Command: "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/test_interpret" "PacketInterpreter ignores packets of an older capture"
+Directory: /home/ai-baegyounggeun/bom_builder_refactor/pi/build
+"PacketInterpreter ignores packets of an older capture" start time: Nov 26 13:42 KST
+Output:
+----------------------------------------------------------
+Filters: "PacketInterpreter ignores packets of an older capture"
+Randomness seeded to: 2606582139
+===============================================================================
+All tests passed (2 assertions in 1 test case)
+
+<end of output>
+Test time =   0.17 sec
+----------------------------------------------------------
+Test Passed.
+"PacketInterpreter ignores packets of an older capture" end time: Nov 26 13:42 KST
+"PacketInterpreter ignores packets of an older capture" time elapsed: 00:00:00
+----------------------------------------------------------
+
+34/181 Testing: PacketInterpreter flushes an unfinished message as a tcp fragment when the capture ends
+34/181 Test: PacketInterpreter flushes an unfinished message as a tcp fragment when the capture ends
+Command: "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/test_interpret" "PacketInterpreter flushes an unfinished message as a tcp fragment when the capture ends"
+Directory: /home/ai-baegyounggeun/bom_builder_refactor/pi/build
+"PacketInterpreter flushes an unfinished message as a tcp fragment when the capture ends" start time: Nov 26 13:42 KST
+Output:
+----------------------------------------------------------
+Filters: "PacketInterpreter flushes an unfinished message as a tcp fragment when the capture ends"
+Randomness seeded to: 1792661396
+===============================================================================
+All tests passed (5 assertions in 1 test case)
+
+<end of output>
+Test time =   0.33 sec
+----------------------------------------------------------
+Test Passed.
+"PacketInterpreter flushes an unfinished message as a tcp fragment when the capture ends" end time: Nov 26 13:42 KST
+"PacketInterpreter flushes an unfinished message as a tcp fragment when the capture ends" time elapsed: 00:00:00
+----------------------------------------------------------
+
+35/181 Testing: PacketInterpreter does not interpret a live stream whose SYN was missed
+35/181 Test: PacketInterpreter does not interpret a live stream whose SYN was missed
+Command: "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/test_interpret" "PacketInterpreter does not interpret a live stream whose SYN was missed"
+Directory: /home/ai-baegyounggeun/bom_builder_refactor/pi/build
+"PacketInterpreter does not interpret a live stream whose SYN was missed" start time: Nov 26 13:42 KST
+Output:
+----------------------------------------------------------
+Filters: "PacketInterpreter does not interpret a live stream whose SYN was missed"
+Randomness seeded to: 1155420058
+===============================================================================
+All tests passed (3 assertions in 1 test case)
+
+<end of output>
+Test time =   0.20 sec
+----------------------------------------------------------
+Test Passed.
+"PacketInterpreter does not interpret a live stream whose SYN was missed" end time: Nov 26 13:42 KST
+"PacketInterpreter does not interpret a live stream whose SYN was missed" time elapsed: 00:00:00
+----------------------------------------------------------
+
+36/181 Testing: PacketInterpreter turns a field event followed by response 14 into a battle rejection
+36/181 Test: PacketInterpreter turns a field event followed by response 14 into a battle rejection
+Command: "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/test_interpret" "PacketInterpreter turns a field event followed by response 14 into a battle rejection"
+Directory: /home/ai-baegyounggeun/bom_builder_refactor/pi/build
+"PacketInterpreter turns a field event followed by response 14 into a battle rejection" start time: Nov 26 13:42 KST
+Output:
+----------------------------------------------------------
+Filters: "PacketInterpreter turns a field event followed by response 14 into a battle rejection"
+Randomness seeded to: 3814049215
+===============================================================================
+All tests passed (9 assertions in 1 test case)
+
+<end of output>
+Test time =   0.46 sec
+----------------------------------------------------------
+Test Passed.
+"PacketInterpreter turns a field event followed by response 14 into a battle rejection" end time: Nov 26 13:42 KST
+"PacketInterpreter turns a field event followed by response 14 into a battle rejection" time elapsed: 00:00:00
+----------------------------------------------------------
+
+37/181 Testing: PacketInterpreter reports an interpretation crash once and ignores the rest of that capture
+37/181 Test: PacketInterpreter reports an interpretation crash once and ignores the rest of that capture
+Command: "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/test_interpret" "PacketInterpreter reports an interpretation crash once and ignores the rest of that capture"
+Directory: /home/ai-baegyounggeun/bom_builder_refactor/pi/build
+"PacketInterpreter reports an interpretation crash once and ignores the rest of that capture" start time: Nov 26 13:42 KST
+Output:
+----------------------------------------------------------
+Filters: "PacketInterpreter reports an interpretation crash once and ignores the rest of that capture"
+Randomness seeded to: 4291556237
+===============================================================================
+All tests passed (5 assertions in 1 test case)
+
+<end of output>
+Test time =   0.22 sec
+----------------------------------------------------------
+Test Passed.
+"PacketInterpreter reports an interpretation crash once and ignores the rest of that capture" end time: Nov 26 13:42 KST
+"PacketInterpreter reports an interpretation crash once and ignores the rest of that capture" time elapsed: 00:00:00
+----------------------------------------------------------
+
+38/181 Testing: PacketInterpreter logs when the lookup table cannot be read
+38/181 Test: PacketInterpreter logs when the lookup table cannot be read
+Command: "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/test_interpret" "PacketInterpreter logs when the lookup table cannot be read"
+Directory: /home/ai-baegyounggeun/bom_builder_refactor/pi/build
+"PacketInterpreter logs when the lookup table cannot be read" start time: Nov 26 13:42 KST
+Output:
+----------------------------------------------------------
+Filters: "PacketInterpreter logs when the lookup table cannot be read"
+Randomness seeded to: 3804191005
+===============================================================================
+All tests passed (2 assertions in 1 test case)
+
+<end of output>
+Test time =   0.35 sec
+----------------------------------------------------------
+Test Passed.
+"PacketInterpreter logs when the lookup table cannot be read" end time: Nov 26 13:42 KST
+"PacketInterpreter logs when the lookup table cannot be read" time elapsed: 00:00:00
+----------------------------------------------------------
+
+41/181 Testing: Opening pattern keeps a compact merged ally group
+41/181 Test: Opening pattern keeps a compact merged ally group
+Command: "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/test_interpret" "Opening pattern keeps a compact merged ally group"
+Directory: /home/ai-baegyounggeun/bom_builder_refactor/pi/build
+"Opening pattern keeps a compact merged ally group" start time: Nov 26 13:42 KST
+Output:
+----------------------------------------------------------
+Filters: "Opening pattern keeps a compact merged ally group"
+Randomness seeded to: 4140579002
+===============================================================================
+All tests passed (11 assertions in 1 test case)
+
+<end of output>
+Test time =   0.21 sec
+----------------------------------------------------------
+Test Passed.
+"Opening pattern keeps a compact merged ally group" end time: Nov 26 13:42 KST
+"Opening pattern keeps a compact merged ally group" time elapsed: 00:00:00
+----------------------------------------------------------
+

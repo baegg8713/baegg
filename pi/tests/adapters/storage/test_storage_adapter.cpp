@@ -1,4 +1,15 @@
 // 저장 adapter 버스 종단 테스트: 임시 디렉터리에 설정·진단·영상 기록·거절 사진을 쓰고 파일 내용을 확인한다.
+/*
+ * [파일 개요] tests/adapters/storage/test_storage_adapter.cpp
+ * (앱으로서 설명) 저장 adapter 는 앱의 파일 경계다. 설정 파일(mapping·corner_records·battle_inputs·sequence_buttons) 읽기/쓰기,
+ *   포만감.json 변경 감시, application.log, 전투 진단 기록(trace.jsonl + JPEG), 녹화 프레임 보관, 거절 14 사진(PNG)과 외부 후처리
+ *   프로세스 실행을 맡는다. 다른 계층은 파일을 직접 만지지 않고 SaveConfig·TraceEvent 같은 메시지만 보낸다.
+ * (개발지식을 위한 설명) StoragePaths 로 모든 경로를 임시 디렉터리 안으로 바꿔 실제 홈 디렉터리를 건드리지 않는다(경로 주입).
+ *   외부 후처리 명령도 /bin/sh -c "exit 0", "sleep" 등으로 바꿔 타임아웃·종료 코드·실행 실패를 재현한다.
+ *   "원자적 저장"(임시 파일에 쓰고 rename)은 쓰는 도중 전원이 꺼져도 옛 파일이나 새 파일 둘 중 하나만 남게 하는 기법이다.
+ *   real_jpeg() 는 OpenCV 로 진짜 JPEG 를 만들어 디코딩 경로까지 시험한다.
+ * (언어/문법 설명) Harness 의 publish(auto message) 는 C++20 축약 함수 템플릿이다. 어떤 메시지 타입이든 받는다.
+ */
 #include <unistd.h>
 
 #include <chrono>
@@ -64,11 +75,13 @@ std::string slurp(const fs::path& path) {
 std::vector<std::string> lines_of(const fs::path& path) {
     std::vector<std::string> lines;
     std::ifstream in(path);
+    // (언어/문법 설명) for 의 초기화 부분에 변수를 선언하고 getline 의 결과(스트림의 참/거짓)를 조건으로 쓰는 관용구.
     for (std::string line; std::getline(in, line);) lines.push_back(line);
     return lines;
 }
 
 Bytes real_jpeg() {
+    // (언어/문법 설명) cv::Mat(행, 열, CV_8UC3, 색) 은 8비트 3채널(BGR) 이미지를 만든다. imencode 로 메모리 안에서 JPEG 로 인코딩한다.
     cv::Mat image(8, 12, CV_8UC3, cv::Scalar(10, 200, 30));
     std::vector<std::uint8_t> out;
     cv::imencode(".jpg", image, out);
@@ -101,6 +114,7 @@ struct Harness {
     }
     bool has_log_prefix(const std::string& text) {
         for (const auto& line : logs.messages)
+            // (언어/문법 설명) rfind(text, 0) == 0 은 "text 로 시작하는가"를 검사하는 관용구다(C++20 이후는 starts_with 도 있다).
             if (line.text.rfind(text, 0) == 0) return true;
         return false;
     }
@@ -118,6 +132,7 @@ struct Harness {
 
 }  // namespace
 
+// (앱으로서 설명) 저장한 설정을 다시 읽으면 같은 값이고, 파일은 Python 과 같은 들여쓰기 형식이다(두 판이 서로의 파일을 읽는다).
 TEST_CASE("Saved configs round trip through reload in Python indent format", "[storage]") {
     Harness h;
     msg::Json mapping = {{"viewport", {240, 0, 1680, 1080}}, {"y_offset", -80}, {"samples", msg::Json::array()},
@@ -147,6 +162,7 @@ TEST_CASE("Saved configs round trip through reload in Python indent format", "[s
     }
 }
 
+// (앱으로서 설명) JSON 출력 형식이 Python json.dumps(indent=2) 와 같다.
 TEST_CASE("Python indent dump matches json.dumps indent 2", "[storage]") {
     nlohmann::ordered_json value = nlohmann::ordered_json::parse(R"({"b": [1, {"c": []}], "a": {}, "s": "한글\n"})");
     CHECK(common::py_dumps(value, 2) ==
@@ -154,6 +170,7 @@ TEST_CASE("Python indent dump matches json.dumps indent 2", "[storage]") {
     CHECK(common::py_dumps(value) == "{\"b\": [1, {\"c\": []}], \"a\": {}, \"s\": \"한글\\n\"}");
 }
 
+// (앱으로서 설명) 전투 입력 설정은 끝에 줄바꿈을 붙이고, null 을 저장하면 파일을 지운다(기본값으로 되돌리기).
 TEST_CASE("Battle inputs get a trailing newline and null data deletes the file", "[storage]") {
     Harness h;
     msg::Json inputs = {{"start", msg::Json::array()}};
@@ -171,6 +188,7 @@ TEST_CASE("Battle inputs get a trailing newline and null data deletes the file",
     CHECK(h.saved.last().ok);
 }
 
+// (앱으로서 설명) 원자적 저장: 성공하면 옛 파일을 바꾸고, 실패하면 옛 파일을 그대로 둔다.
 TEST_CASE("Atomic save replaces the old file and failures keep it", "[storage]") {
     Harness h;
     fs::path file = fs::path(h.paths.config_dir) / "corner_records.json";
@@ -191,6 +209,7 @@ TEST_CASE("Atomic save replaces the old file and failures keep it", "[storage]")
     CHECK(h.saved.size() == 2);
 }
 
+// (앱으로서 설명) 포만감.json 은 읽기만 하고, BOM 이 있어도 읽으며, 바뀌면 다시 읽어 ConfigLoaded 를 낸다.
 TEST_CASE("Satiety sequence is read only, BOM tolerant and reloaded when it changes", "[storage]") {
     Harness h;
     std::ofstream(h.paths.satiety_sequence) << "\xEF\xBB\xBF[{\"wait\": 100}]";
@@ -221,6 +240,7 @@ TEST_CASE("Satiety sequence is read only, BOM tolerant and reloaded when it chan
     CHECK_FALSE(h.loaded.last().exists);
 }
 
+// (앱으로서 설명) 시퀀스 편집기가 쓰는 임의 JSON 파일 읽기/쓰기도 원자적이다.
 TEST_CASE("Arbitrary JSON files are read and written atomically", "[storage]") {
     Harness h;
     bus::Recorder<msg::JsonFileRead> read(h.bus);
@@ -241,6 +261,7 @@ TEST_CASE("Arbitrary JSON files are read and written atomically", "[storage]") {
     CHECK(read.last().error.rfind("[Errno 2] No such file or directory: '", 0) == 0);
 }
 
+// (앱으로서 설명) 전투 진단 기록이 start·frame·end 줄을 Python 과 같은 필드 순서로 쓴다.
 TEST_CASE("Trace writes start, frame and end lines with Python field order", "[storage]") {
     Harness h;
     h.publish(msg::TraceOpen{1, 7});
@@ -275,6 +296,7 @@ TEST_CASE("Trace writes start, frame and end lines with Python field order", "[s
     CHECK(nlohmann::json::parse(lines[2])["stage"] == "앱 종료");
 }
 
+// (앱으로서 설명) 진단 폴더 하나에 이름 없는 이미지는 최대 240장만 둔다(디스크 보호).
 TEST_CASE("Trace keeps at most 240 unnamed images per folder", "[storage]") {
     Harness h;
     h.publish(msg::TraceOpen{1, 1});
@@ -299,6 +321,7 @@ TEST_CASE("Trace keeps at most 240 unnamed images per folder", "[storage]") {
     CHECK(h.stats.last().dropped == 0);
 }
 
+// (앱으로서 설명) 기록 큐가 넘치면 버리고 버린 개수를 TraceStats 로 알린다(엔진이 디스크를 기다리지 않게).
 TEST_CASE("Trace queue overflow drops entries and reports the count", "[storage]") {
     Harness h;
     h.publish(msg::TraceOpen{1, 1});
@@ -310,6 +333,7 @@ TEST_CASE("Trace queue overflow drops entries and reports the count", "[storage]
     CHECK(h.stats.last().dropped == h.stats.size() - 1);
 }
 
+// (앱으로서 설명) 녹화 프레임은 sequence·송신 시각 이름으로 저장하고 sha256 을 frames.jsonl 에 남긴다(노트북 쪽 사본과 대조용).
 TEST_CASE("Recording frames are archived with sequence and sender time names and sha256", "[storage]") {
     Harness h;
     Bytes jpeg{0xFF, 0xD8, 1, 2, 0xFF, 0xD9};
@@ -343,6 +367,7 @@ TEST_CASE("Recording frames are archived with sequence and sender time names and
     CHECK(line.rfind("{\"event\": \"received\", \"time\": ", 0) == 0);
 }
 
+// (앱으로서 설명) 자체 구현 sha256 이 Python hashlib 결과와 같다.
 TEST_CASE("Sha256 matches hashlib", "[storage]") {
     using adapters::storage_detail::sha256_hex;
     std::string abc = "abc";
@@ -353,6 +378,7 @@ TEST_CASE("Sha256 matches hashlib", "[storage]") {
           "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3");
 }
 
+// (앱으로서 설명) 거절 14 원인 사진을 PNG 로 저장하고 후처리 프로세스를 실행한다.
 TEST_CASE("Reason frame is saved as PNG and the post process runs", "[storage]") {
     Harness h;
     msg::FrameReceived frame;
@@ -370,6 +396,7 @@ TEST_CASE("Reason frame is saved as PNG and the post process runs", "[storage]")
     CHECK_FALSE(fs::exists(fs::path(h.paths.log_dir) / "video_rx"));
 }
 
+// (앱으로서 설명) 멈춘 후처리 프로세스는 제한 시간 뒤 강제 종료한다.
 TEST_CASE("A hanging post process is killed after the timeout", "[storage]") {
     Harness h({"/bin/sh", "-c", "sleep 5"}, 0.3);
     msg::FrameReceived frame;
@@ -381,6 +408,7 @@ TEST_CASE("A hanging post process is killed after the timeout", "[storage]") {
     CHECK(mono() - started < 2.0);
 }
 
+// (앱으로서 설명) 후처리 종료 코드와 실행 실패를 로그로 남긴다.
 TEST_CASE("Post process exit code and spawn failure are logged", "[storage]") {
     {
         Harness h({"/bin/sh", "-c", "exit 3"});
@@ -403,6 +431,7 @@ TEST_CASE("Post process exit code and spawn failure are logged", "[storage]") {
     }
 }
 
+// (앱으로서 설명) 디코딩할 수 없는 원인 사진은 저장하지도 후처리하지도 않는다.
 TEST_CASE("An undecodable reason frame is not saved and runs nothing", "[storage]") {
     Harness h;
     msg::FrameReceived frame;
@@ -415,6 +444,7 @@ TEST_CASE("An undecodable reason frame is not saved and runs nothing", "[storage
     CHECK_FALSE(h.has_log("전투 거절 14 사진 후처리 완료"));
 }
 
+// (앱으로서 설명) 로그 줄은 지역 시각을 붙여 application.log 에 덧붙인다.
 TEST_CASE("Log lines are appended to application.log with the local clock", "[storage]") {
     Harness h;
     h.publish(msg::LogLine{"캡처 종료", "ui"});
@@ -426,6 +456,7 @@ TEST_CASE("Log lines are appended to application.log with the local clock", "[st
     CHECK(std::regex_match(lines[1], std::regex(R"(\d\d:\d\d:\d\d 두 번째)")));
 }
 
+// (앱으로서 설명) 종료 때 큐에 남은 진단 기록을 모두 쓰고, 그 뒤에 온 것은 무시한다.
 TEST_CASE("Shutdown flushes queued trace entries and ignores later ones", "[storage]") {
     Harness h;
     h.publish(msg::TraceOpen{1, 2});

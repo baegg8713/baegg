@@ -1,4 +1,13 @@
 // DecisionEngine 의 명령·설정·영상 요청·화면 모델·진단 기록 테스트(legacy decision.py·ui.py 의 판단 부분).
+/*
+ * [파일 개요] tests/decide/test_engine.cpp
+ * (앱으로서 설명) DecisionEngine 전체를 UI 명령·설정·영상 요청 관점에서 시험한다.
+ *   사냥 시작 전제 조건, 수동 시퀀스 거부 규칙(한 번에 입력 하나), 보정 저장, 미리보기, 표시 단계 문구,
+ *   객체 목록의 "왜 클릭 후보가 아닌가" 열, 전투 진단 기록, 10Hz UiView 를 다룬다.
+ * (개발지식을 위한 설명) UI 가 할 일을 f.command(msg::Xxx{...}) 로 대신 보내고 CommandReply 의 ok·error 를 본다.
+ *   즉 UI 화면 없이 "버튼을 누른 결과"를 시험한다. 저장은 SaveConfig 메시지가 나갔는지만 보고 실제 파일은 쓰지 않는다
+ *   (파일 쓰기는 storage adapter 테스트의 몫이다). 계층마다 자기 책임만 시험하는 구조를 눈여겨본다.
+ */
 #include <catch2/catch_test_macros.hpp>
 
 #include "decide/status_view.hpp"
@@ -12,6 +21,7 @@ namespace {
 
 json goto_json(int x, int y) { return json{{"goto", {{"x", x}, {"y", y}}}}; }
 
+// (앱으로서 설명) calibrate 는 좌표 보정이 끝난 것처럼 변환 계수를 직접 넣는다(사냥 시작의 전제 조건).
 void calibrate(EngineFixture& f) {
     f.engine.mapping().x_coeff = std::array<double, 3>{10, 0, 0};
     f.engine.mapping().y_coeff = std::array<double, 3>{0, 5, 0};
@@ -19,6 +29,7 @@ void calibrate(EngineFixture& f) {
 
 }  // namespace
 
+// (앱으로서 설명) 사냥 시작은 Python 판과 같은 순서로 전제 조건(캡처·BLE·보정 등)을 확인하고 같은 문구로 거부한다.
 TEST_CASE("start hunting checks its preconditions in the Python order with the same messages") {
     EngineFixture f;
     f.state.capturing = false;
@@ -41,6 +52,7 @@ TEST_CASE("start hunting checks its preconditions in the Python order with the s
     CHECK(f.engine.hunter().min_satiety == 300);
 }
 
+// (앱으로서 설명) 다른 입력(사냥·다른 수동 시퀀스·전투)이 HID 를 쓰는 동안 수동 시퀀스는 거부된다(입력은 한 번에 하나).
 TEST_CASE("manual sequences are refused while other inputs own the HID") {
     EngineFixture f;
     const json keys = json::array({json{{"keyboard", "e"}}});
@@ -71,6 +83,7 @@ TEST_CASE("manual sequences are refused while other inputs own the HID") {
     CHECK(f.command(msg::RunSequence{0, keys}).ok);
 }
 
+// (앱으로서 설명) 전투 중 수동 시퀀스는 지터(무작위 대기 늘림) 없이 보낸다.
 TEST_CASE("manual sequences during a battle run without jitter") {
     EngineFixture f;
     f.hid(true, true, true);
@@ -81,6 +94,7 @@ TEST_CASE("manual sequences during a battle run without jitter") {
     CHECK_FALSE(f.submits.last().jitter);
 }
 
+// (앱으로서 설명) 옛 전체 화면 보정 파일은 버리고 Y 클릭 보정 값만 이어받는다.
 TEST_CASE("old full screen calibration is dropped on load but the click offset is kept") {
     EngineFixture f;
     json old = ScreenMapping().to_json();
@@ -105,6 +119,7 @@ TEST_CASE("old full screen calibration is dropped on load but the click offset i
     CHECK(f.logged("좌표 설정 읽기 실패: ScreenMapping.__init__() got an unexpected keyword argument 'zoom'"));
 }
 
+// (앱으로서 설명) 깨진 전투 입력 설정 파일이 와도 앱은 기본값으로 계속 동작하고 로그만 남긴다.
 TEST_CASE("broken battle input settings fall back to the defaults with a log line") {
     EngineFixture f;
     bus::Recorder<msg::BattleInputsView> views(f.bus);
@@ -124,6 +139,7 @@ TEST_CASE("broken battle input settings fall back to the defaults with a log lin
     CHECK(f.engine.battle_inputs().data["retreat_gap_ms"] == 100);
 }
 
+// (앱으로서 설명) 보정 관련 변경은 판단 계층이 직접 파일을 쓰지 않고 SaveConfig 메시지로 저장 adapter 에 맡긴다.
 TEST_CASE("click offset, reset and corner records are saved through the storage adapter") {
     EngineFixture f;
     calibrate(f);
@@ -140,6 +156,7 @@ TEST_CASE("click offset, reset and corner records are saved through the storage 
     CHECK(f.command(msg::CornerDeleteRecord{0, 0}).error == "pop index out of range");
 }
 
+// (앱으로서 설명) UI 명령으로 보정 기록 한 회를 진행하고 Python 판과 같은 안내 문구를 낸다.
 TEST_CASE("corner recording through commands saves a record and reports it like Python") {
     EngineFixture f;
     f.tick(1, 200);
@@ -160,6 +177,7 @@ TEST_CASE("corner recording through commands saves a record and reports it like 
     CHECK(f.saves.last().data.empty());
 }
 
+// (앱으로서 설명) 캐릭터나 맵이 바뀌면 진행 중인 보정 기록만 취소한다.
 TEST_CASE("character or map change cancels only the running corner record") {
     EngineFixture f;
     REQUIRE(f.command(msg::CornerBegin{}).ok);
@@ -169,6 +187,7 @@ TEST_CASE("character or map change cancels only the running corner record") {
     CHECK(f.logged("캐릭터/맵 변경으로 현재 기록만 취소 · 기존 기록 유지"));
 }
 
+// (앱으로서 설명) 캡처 중지는 보정 기록과 사냥을 멈추고 답(CommandReply)은 캡처 adapter 가 하므로 여기서는 하지 않는다.
 TEST_CASE("stop capture cancels the corner record and the hunter without replying") {
     EngineFixture f;
     f.engine.hunter().enabled = true;
@@ -181,6 +200,7 @@ TEST_CASE("stop capture cancels the corner record and the hunter without replyin
     CHECK(f.replies.size() == replies);
 }
 
+// (앱으로서 설명) 미리보기는 대상 위치로 커서만 옮기고 클릭하지 않는다(보정이 맞는지 눈으로 확인하는 기능).
 TEST_CASE("preview moves the cursor to the projected entity without clicking") {
     EngineFixture f;
     f.hid(true, true, true);
@@ -194,6 +214,7 @@ TEST_CASE("preview moves the cursor to the projected entity without clicking") {
     CHECK(f.command(msg::PreviewTarget{0, 9}).error == "선택 객체가 제거되었거나 현재 좌표가 없습니다.");
 }
 
+// (앱으로서 설명) '자동' 영상 모드에서 요청 FPS 는 표시 단계를 따르고, 전투 중에는 판독 종류를 함께 요청한다(VideoPolicy).
 TEST_CASE("automatic video rate follows the display stage and battles request readings") {
     EngineFixture f;
     f.state.capturing = false;
@@ -227,6 +248,7 @@ TEST_CASE("automatic video rate follows the display stage and battles request re
     CHECK(f.engine.frame_policy().key.battle_number == 1);
 }
 
+// (앱으로서 설명) '사진 한 장' 모드는 버튼을 다시 눌러 번호가 바뀔 때만 새 요청을 낸다.
 TEST_CASE("single shot mode keeps its request key until the shot number changes") {
     EngineFixture f;
     REQUIRE(f.command(msg::SetVideoMode{0, "사진 한 장", 1}).ok);
@@ -243,6 +265,7 @@ TEST_CASE("single shot mode keeps its request key until the shot number changes"
     CHECK(f.engine.frame_policy().key.shot == 2);
 }
 
+// (앱으로서 설명) 화면 상단의 상태 문구가 Python 판 문구와 같은지 확인한다(문구를 바꾸면 이 테스트도 고친다).
 TEST_CASE("display stages use the Python texts") {
     auto s = ready_state();
     CHECK(display(s, std::nullopt, 0).text() == "전투 가능");
@@ -279,6 +302,7 @@ TEST_CASE("display stages use the Python texts") {
     CHECK(rejection_notice_tag(s, 10).empty());
 }
 
+// (앱으로서 설명) 객체 목록의 판정 열이 각 객체가 왜 클릭 후보인지/아닌지(유저, 교전 중, 무이동 등)를 설명한다.
 TEST_CASE("entity rows explain why each object is or is not a click candidate") {
     EngineFixture f;
     f.engine.mapping().x_coeff = std::array<double, 3>{10, 0, 500};
@@ -311,6 +335,7 @@ TEST_CASE("entity rows explain why each object is or is not a click candidate") 
     CHECK(raw[1].screen == "화면 밖 / 미보정");
 }
 
+// (앱으로서 설명) 전투 프레임이 오면 진단 기록(trace.jsonl)을 열고 전투를 벗어나면 닫는다(TraceOpen/TraceClose 메시지).
 TEST_CASE("battle frames open a diagnostic trace and leaving the battle closes it") {
     EngineFixture f;
     bus::Recorder<msg::TraceOpen> opened(f.bus);
@@ -354,6 +379,7 @@ TEST_CASE("battle frames open a diagnostic trace and leaving the battle closes i
     CHECK(f.traces.last().fields["stage"] == "전투 가능");
 }
 
+// (앱으로서 설명) 사용자가 전투 중 입력을 멈추면 그 전투에는 자동 입력을 다시 붙이지 않는다.
 TEST_CASE("stopping inputs during a battle keeps automatic battle input off for that battle") {
     EngineFixture f;
     f.hid(true, true, true);
@@ -374,6 +400,7 @@ TEST_CASE("stopping inputs during a battle keeps automatic battle input off for 
     CHECK(battle_input);
 }
 
+// (앱으로서 설명) UI 에 보내는 UiView 는 10Hz 로 나가고 상태 머리글·입력 실행 여부를 담는다.
 TEST_CASE("ui view carries the status header and input state at ten hertz") {
     EngineFixture f;
     f.publish_state();

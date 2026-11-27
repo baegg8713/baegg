@@ -1,9 +1,19 @@
+/*
+ * [파일 개요] src/decide/decision_engine.cpp
+ * (앱으로서 설명) DecisionEngine 구현. 파일은 구분선 주석(-----)으로 나뉜다:
+ *   InputPort(Hunter 의 제출 통로) → 생성·구독(모든 메시지 handler 등록) → 도움 함수 → 상태·사건(StateChanged, 미룬 사건)
+ *   → 영상(FrameReading) → HID(SequenceFinished) → 설정(ConfigLoaded) → 명령(UI 버튼 처리) → 주기(on_tick/advance/advance_video/update_battle_camera)
+ *   → 화면 모델(UiView 발행).
+ *   처음 읽을 때는 생성자(구독 목록) → on_tick → advance → advance_video → update_battle_camera 순으로 따라가면 앱 흐름이 보인다.
+ * (개발지식을 위한 설명) 이벤트 구동(event-driven) + 주기(tick) 구동의 혼합. 메시지가 오면 상태만 갱신해 두고,
+ *   실제 판단·입력 제출은 10ms Tick 에서 한 번에 한다. 그래서 판단이 한 곳(advance 계열)에 모이고 "한 틱에 입력 하나" 규칙을 지키기 쉽다.
+ */
 // 판단 계층 버스 연결부 구현입니다(decision_engine.hpp 설명 참고).
 #include "decide/decision_engine.hpp"
 
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
+#include <cstdio>  // (언어/문법 설명) <cstdio>: std::snprintf(C 스타일 서식 문자열) 를 쓴다.
 
 #include "common/py_json.hpp"
 #include "common/sequence.hpp"
@@ -13,12 +23,13 @@
 namespace pi::decide {
 
 using nlohmann::json;
-using nlohmann::ordered_json;
+using nlohmann::ordered_json;  // (언어/문법 설명) ordered_json: 키를 넣은 순서대로 유지하는 nlohmann json 변형(기본 json 은 키를 이름순 정렬).
 
 namespace {
 
 // result_dict 는 SequenceResult 를 Python SequenceResult.to_dict() 와 같은 키 순서의 JSON 으로 바꿉니다.
 // 수동 시퀀스 결과 로그와 전투 진단의 input_result 를 Python 판과 같은 모양으로 남기려고 둡니다.
+// (개발지식을 위한 설명) Python 판과 로그를 글자 단위로 비교할 수 있게 키 순서를 고정한 JSON 직렬화. 결과 로그·진단 기록의 호환성 유지 목적.
 ordered_json result_dict(const msg::SequenceResult& r) {
     ordered_json out;
     out["status"] = msg::status_text(r.status);
@@ -26,7 +37,7 @@ ordered_json result_dict(const msg::SequenceResult& r) {
     out["steps_completed"] = r.steps_completed;
     out["elapsed_ms"] = r.elapsed_ms;
     out["seed"] = r.seed;
-    out["error"] = r.error.empty() ? ordered_json() : ordered_json(r.error);
+    out["error"] = r.error.empty() ? ordered_json() : ordered_json(r.error);  // (언어/문법 설명) 빈 문자열이면 JSON null, 아니면 문자열. 삼항 연산자의 두 가지가 같은 타입(ordered_json)이어야 한다.
     out["failed_step"] = r.failed_step ? ordered_json(*r.failed_step) : ordered_json();
     out["waits"] = r.waits;
     out["step_timings"] = r.step_timings;
@@ -67,7 +78,7 @@ std::string list_text(const json& values) {
 // kDefaultSnapshot 은 아직 상태를 받지 못했을 때 쓰는 빈 상태입니다(Python 새 CharacterState).
 // 첫 StateChanged 전에도 판단·화면이 null 검사 없이 돌게, 캡처 전 상태를 하나 만들어 둔다.
 std::shared_ptr<const msg::StateSnapshot> default_snapshot() {
-    auto snapshot = std::make_shared<msg::StateSnapshot>();
+    auto snapshot = std::make_shared<msg::StateSnapshot>();  // (언어/문법 설명) std::make_shared<T>(): 객체와 참조 카운트를 한 번에 할당하는 shared_ptr 생성 함수. shared_ptr<T> 는 shared_ptr<const T> 로 변환된다.
     snapshot->login_step = "접속 확인 중";
     return snapshot;
 }
@@ -76,6 +87,12 @@ std::shared_ptr<const msg::StateSnapshot> default_snapshot() {
 
 // ---------------------------------------------------------------- InputPort
 
+/*
+ * (앱으로서 설명) Hunter 가 우클릭·포만감 시퀀스를 제출할 때 여기로 온다. 시퀀스를 먼저 검증하고(실패면 아무것도 안 보냄),
+ *   새 id 를 받아 SubmitSequence 를 버스에 발행한다. HID adapter 가 받아 블루투스로 실행한다.
+ * (언어/문법 설명) DecisionEngine::EnginePort::submit — 중첩 클래스 멤버 함수의 정의는 바깥::안쪽::함수 로 쓴다.
+ *   중첩 클래스는 바깥 클래스의 private 멤버(engine_.arbiter_, engine_.bus_)에 접근할 수 있다.
+ */
 std::int64_t DecisionEngine::EnginePort::submit(msg::InputOwner owner, const json& steps, bool jitter) {
     try {
         common::validate_sequence(steps, common::kDesktopWidth, common::kDesktopHeight);
@@ -83,7 +100,7 @@ std::int64_t DecisionEngine::EnginePort::submit(msg::InputOwner owner, const jso
         throw DecisionError(error.what());
     }
     const std::int64_t id = engine_.arbiter_.next_id();
-    engine_.bus_.publish(msg::SubmitSequence{id, owner, steps, jitter});
+    engine_.bus_.publish(msg::SubmitSequence{id, owner, steps, jitter});  // (언어/문법 설명) 집합 초기화 msg::SubmitSequence{id, owner, steps, jitter}: 메시지 struct 멤버 순서대로 값을 넣는다.
     return id;
 }
 
@@ -91,6 +108,17 @@ void DecisionEngine::EnginePort::cancel() { engine_.bus_.publish(msg::CancelSequ
 
 // ---------------------------------------------------------------- 생성·구독
 
+/*
+ * (앱으로서 설명) 생성자: 부품을 만들고, 판단 계층이 받는 모든 메시지를 버스에 등록한다. 이 목록이 곧 "판단 계층이 반응하는 사건 목록"이다.
+ *   - 시스템 사건(Tick, StateChanged, FrameReading, SequenceFinished, HidStatus, ConfigLoaded, Shutdown, StopCapture)
+ *   - 미룰 사건(BattleEnded, BattleRejected, RejectionNoticeSeen → deferred_ 에 쌓기만 함)
+ *   - UI 명령(StartHunting, StopInputs, Corner*, SetClickOffset, ResetMapping, PreviewTarget, RunSequence, SetVideoMode, SaveBattleInputs → reply 로 감쌈)
+ * (개발지식을 위한 설명) Random 이 null 이면 기본 구현(MersenneRandom)을 만든다. 테스트는 고정 난수를 넣어 결과를 재현한다.
+ *   TraceSink 는 진단 기록기(BattleTraceRecorder)에 콜백 세 개(열기·기록·닫기)를 넘겨, 기록기가 버스를 모르게 한다(콜백 주입).
+ * (언어/문법 설명) 멤버 초기화 목록은 헤더의 멤버 선언 순서대로 실행된다(목록에 쓴 순서가 아니라).
+ *   std::move(random): shared_ptr 를 복사 대신 이동해 참조 카운트 증감을 피한다.
+ *   [this](...) { ... }: this 포인터를 캡처한 람다. 엔진 객체가 버스보다 오래 살아야 하는 이유가 이것이다.
+ */
 DecisionEngine::DecisionEngine(bus::Bus& bus, std::shared_ptr<Random> random)
     : bus_(bus),
       random_(random ? std::move(random) : std::make_shared<MersenneRandom>()),
@@ -103,10 +131,10 @@ DecisionEngine::DecisionEngine(bus::Bus& bus, std::shared_ptr<Random> random)
               bus_.publish(msg::TraceEvent{id, event, std::move(fields), nullptr});
           },
           [this](std::uint64_t id) { bus_.publish(msg::TraceClose{id}); }}) {
-    bus_.subscribe<msg::Tick>([this](const msg::Tick& m) { on_tick(m); });
+    bus_.subscribe<msg::Tick>([this](const msg::Tick& m) { on_tick(m); });  // (언어/문법 설명) subscribe<msg::Tick>(람다): 템플릿 인자로 메시지 타입을 고르고, 그 타입이 publish 될 때 람다가 엔진 스레드에서 불린다.
     bus_.subscribe<msg::StateChanged>([this](const msg::StateChanged& m) { on_state_changed(m); });
     bus_.subscribe<msg::CharacterOrMapChanged>([this](const msg::CharacterOrMapChanged& m) { on_character_or_map_changed(m); });
-    bus_.subscribe<msg::BattleEnded>([this](const msg::BattleEnded& m) { deferred_.push_back(m); });
+    bus_.subscribe<msg::BattleEnded>([this](const msg::BattleEnded& m) { deferred_.push_back(m); });  // (개발지식을 위한 설명) 바로 처리하지 않고 deferred_ 에 쌓는다. variant 로 암시적 변환되어 들어간다.
     bus_.subscribe<msg::BattleRejected>([this](const msg::BattleRejected& m) { deferred_.push_back(m); });
     bus_.subscribe<msg::RejectionNoticeSeen>([this](const msg::RejectionNoticeSeen& m) { deferred_.push_back(m); });
     bus_.subscribe<msg::FrameReading>([this](const msg::FrameReading& m) { on_frame_reading(m); });
@@ -122,6 +150,12 @@ DecisionEngine::DecisionEngine(bus::Bus& bus, std::shared_ptr<Random> random)
     bus_.subscribe<msg::Shutdown>([this](const msg::Shutdown&) { on_shutdown(); });
     bus_.subscribe<msg::StopCapture>([this](const msg::StopCapture&) { on_stop_capture(); });
 
+    /*
+     * (앱으로서 설명) 이하 UI 명령 handler 는 모두 같은 모양이다: reply(요청 id, 람다). 람다가 성공하면 ok=true(+문구),
+     *   DecisionError 를 던지면 그 문구가 UI 오류로 표시된다.
+     * (언어/문법 설명) [&] 는 바깥 변수(m 등)를 참조로 캡처. 람다가 reply 안에서 즉시 실행되고 끝나므로 참조가 안전하다.
+     *   return std::string(); 은 "성공, 별도 문구 없음".
+     */
     bus_.subscribe<msg::StartHunting>([this](const msg::StartHunting& m) {
         reply(m.request_id, [&] {
             start_hunting(m.min_satiety);
@@ -147,7 +181,7 @@ DecisionEngine::DecisionEngine(bus::Bus& bus, std::shared_ptr<Random> random)
             corner_message_ = corner_.message;
             const auto& item = corner_.records.back().raw;
             const auto& player = snapshot_->player;
-            return "이동 종료 · 내 ID " + py_str_int(player ? std::optional<long long>(*player) : std::nullopt) + " · " +
+            return "이동 종료 · 내 ID " + py_str_int(player ? std::optional<long long>(*player) : std::nullopt) + " · " +  // (언어/문법 설명) std::optional<long long>(*player): optional<int64_t> 를 optional<long long> 으로 바꿔 넘긴다. 삼항의 두 결과 타입을 맞추기 위함.
                    list_text(item.at("start")) + " → " + list_text(item.at("end")) + " 저장 (" +
                    std::to_string(corner_.records.size()) + "개)";
         });
@@ -169,9 +203,9 @@ DecisionEngine::DecisionEngine(bus::Bus& bus, std::shared_ptr<Random> random)
         reply(m.request_id, [&] {
             long long index = m.index;
             const long long size = static_cast<long long>(corner_.records.size());
-            if (index < 0) index += size;
+            if (index < 0) index += size;  // (개발지식을 위한 설명) Python list.pop(-1) 처럼 음수 인덱스를 뒤에서부터 세는 동작을 흉내 낸다.
             if (index < 0 || index >= size) throw DecisionError("pop index out of range");
-            corner_.records.erase(corner_.records.begin() + index);
+            corner_.records.erase(corner_.records.begin() + index);  // (언어/문법 설명) vector::erase(반복자): 그 위치 요소를 지우고 뒤 요소를 당긴다. begin() + index 로 위치를 만든다.
             save_corner_records();
             corner_message_ = "저장된 이동 기록 " + std::to_string(corner_.records.size()) + "개";
             return std::string();
@@ -188,7 +222,7 @@ DecisionEngine::DecisionEngine(bus::Bus& bus, std::shared_ptr<Random> random)
     });
     bus_.subscribe<msg::SetClickOffset>([this](const msg::SetClickOffset& m) {
         reply(m.request_id, [&] {
-            if (!std::isfinite(m.offset)) throw DecisionError("Y 보정은 유한한 숫자여야 합니다.");
+            if (!std::isfinite(m.offset)) throw DecisionError("Y 보정은 유한한 숫자여야 합니다.");  // (언어/문법 설명) std::isfinite: NaN·무한대가 아닌지 검사(<cmath>).
             set_click_offset(m.offset);
             return std::string();
         });
@@ -222,6 +256,7 @@ DecisionEngine::DecisionEngine(bus::Bus& bus, std::shared_ptr<Random> random)
     });
     bus_.subscribe<msg::SaveBattleInputs>([this](const msg::SaveBattleInputs& m) {
         reply(m.request_id, [&] {
+            // (앱으로서 설명) 전투 입력 저장: 실행 형태로 검증 → 저장 adapter 에 SaveConfig(request_id 0 = 답 없음) → 메모리 설정 교체 → UI 에 새 설정 전송.
             validate_battle_inputs(m.data);
             bus_.publish(msg::SaveConfig{msg::ConfigName::BattleInputs, m.data, 0});
             battle_inputs_.data = m.data;
@@ -231,6 +266,11 @@ DecisionEngine::DecisionEngine(bus::Bus& bus, std::shared_ptr<Random> random)
     });
 }
 
+/*
+ * (언어/문법 설명) 템플릿 멤버 함수의 정의. F&& 는 전달 참조(forwarding reference)라 어떤 람다든 받는다.
+ *   템플릿이지만 이 .cpp 안에서만 쓰이므로 헤더가 아니라 여기 정의해도 된다(같은 번역 단위에서 인스턴스화됨).
+ * (개발지식을 위한 설명) 예외를 메시지(CommandReply)로 바꿔 계층 경계를 넘기지 않는 "오류 경계(error boundary)".
+ */
 template <class F>
 void DecisionEngine::reply(std::uint64_t request_id, F&& action) {
     msg::CommandReply out;
@@ -239,21 +279,24 @@ void DecisionEngine::reply(std::uint64_t request_id, F&& action) {
         // 성공 문구는 UI 가 로그로 남긴다(UI 가 스스로 아는 문구는 UI 가, 판단 결과에 달린 문구만 message 로 준다).
         out.message = action();
         out.ok = true;
-    } catch (const std::exception& error) {
+    } catch (const std::exception& error) {  // (언어/문법 설명) const std::exception&: 모든 표준 예외의 부모로 잡는다. DecisionError 도 여기서 잡힌다. 참조로 잡아야 잘림(slicing)이 없다.
         out.ok = false;
         out.error = error.what();
     }
     bus_.publish(out);
 }
 
+// (앱으로서 설명) 판단 계층의 로그 한 줄. 저장 adapter 가 logs/application.log 에, UI 가 로그 창에 쓴다. "decide" 는 출처 표시.
 void DecisionEngine::log(const std::string& text) { bus_.publish(msg::LogLine{text, "decide"}); }
 
 // ---------------------------------------------------------------- 도움 함수
 
+// (앱으로서 설명) 지금 스냅숏으로 전투 키(캡처 세대, 세션, 전투 번호)를 만든다. 전투가 바뀌었는지 비교하는 기준이다.
 BattleKey DecisionEngine::battle_key() const {
     return BattleKey{snapshot_->capture_epoch, snapshot_->session, snapshot_->battle_number};
 }
 
+// (앱으로서 설명) 배치 문구(예: "6시 vs 3·9시")는 판단 계층이 영상 판독으로 정해 들고 있다. 다른 전투가 되면 지운다.
 const std::optional<std::string>& DecisionEngine::current_pattern() {
     // 배치는 판단 계층 소유다. 전투가 끝났거나 다른 전투(진입·세션 변화)면 지운다(Python 상태가 pattern=None 으로 돌리던 시점).
     if (pattern_ && (!snapshot_->battle || !(pattern_key_ == battle_key()))) pattern_.reset();
@@ -262,6 +305,10 @@ const std::optional<std::string>& DecisionEngine::current_pattern() {
 
 std::string DecisionEngine::pattern_text() const { return pattern_ ? *pattern_ : std::string("None"); }
 
+/*
+ * (앱으로서 설명) 화면 판독 결과(FrameReading)의 미니맵 부분을 BattleCamera 가 쓰는 Observation 으로 바꾼다.
+ *   stamp 는 그 프레임을 "요청한" 시각이다(입력 뒤에 요청된 프레임인지 판단하는 기준).
+ */
 std::optional<Observation> DecisionEngine::observation_of(const msg::FrameReading& frame) const {
     if (!frame.camera) return std::nullopt;
     Observation observation;
@@ -273,9 +320,15 @@ std::optional<Observation> DecisionEngine::observation_of(const msg::FrameReadin
 
 // ---------------------------------------------------------------- 상태·사건
 
+/*
+ * (앱으로서 설명) 상태 계층이 패킷 하나·캡처 시작/종료·연결 종료마다 보내는 새 스냅숏을 받는다.
+ *   cause(무엇 때문에 바뀌었나)를 보고: 새 캡처면 거절 기록 초기화, 캡처 종료·게임 연결 종료면 보정·입력 중단,
+ *   캐릭터 선택·맵 이동 패킷이면 배치 지움. 그 뒤 미룬 사건을 처리하고, 패킷이면 좌표 보정(CornerCalibration)에 관측을 넘긴다.
+ * (개발지식을 위한 설명) 불변 스냅숏: 상태 계층이 만든 StateSnapshot 은 바뀌지 않으므로 shared_ptr 로 그대로 보관해도 안전하다.
+ */
 void DecisionEngine::on_state_changed(const msg::StateChanged& message) {
     if (!message.snapshot) return;
-    const auto previous = snapshot_;
+    const auto previous = snapshot_;  // (언어/문법 설명) const auto previous = snapshot_; shared_ptr 복사(참조 카운트 +1)로 이전 스냅숏을 비교용으로 잡아 둔다.
     snapshot_ = message.snapshot;
     const auto& cause = snapshot_->cause;
     if (cause.source == msg::StateCause::Source::Capture) {
@@ -311,6 +364,12 @@ void DecisionEngine::on_character_or_map_changed(const msg::CharacterOrMapChange
     }
 }
 
+/*
+ * (앱으로서 설명) 미뤄 둔 사건을 "거절 14 → 0x30DE 거절 공지 → 전투 종료" 순서로 처리한다(Python 판 순서).
+ * (언어/문법 설명) auto events = std::move(deferred_); 로 목록을 통째로 넘겨받는다. 처리 중 새 사건이 deferred_ 에 쌓여도 섞이지 않게 한다.
+ *   이동 후의 객체 상태는 "유효하지만 미정"이라 clear() 로 확실히 비운다.
+ *   std::get_if<T>(&variant): 지금 담긴 타입이 T 면 그 포인터, 아니면 nullptr. if 의 초기화문에서 선언과 검사를 함께 한다.
+ */
 void DecisionEngine::flush_deferred() {
     if (deferred_.empty()) return;
     auto events = std::move(deferred_);
@@ -324,6 +383,12 @@ void DecisionEngine::flush_deferred() {
         if (auto* m = std::get_if<msg::BattleEnded>(&event)) handle_battle_ended(*m);
 }
 
+/*
+ * (앱으로서 설명) 서버가 전투 거절 코드 14 를 보냈을 때. 이것은 게임 쪽 이상 신호(예: 자동 입력 의심)일 수 있으므로
+ *   증거 화면 한 장을 요청(RequestReasonFrame → logs/14/reason.png)하고, 모든 자동 입력을 멈춘다(rejection_paused_).
+ *   사용자가 게임에서 직접 확인하고 "자동 우클릭" 을 다시 켜야(start_hunting) 풀린다.
+ * (개발지식을 위한 설명) 안전 정지(fail-safe): 예상 밖 신호가 오면 자동화를 멈추고 사람의 확인을 요구한다.
+ */
 void DecisionEngine::handle_rejected(const msg::BattleRejected& message) {
     // 서버가 현재 세션에서 전투 거절 14 를 보내면 화면 한 장을 요청하고 모든 입력을 멈춘다.
     if (message.code != 14) return;
@@ -335,6 +400,7 @@ void DecisionEngine::handle_rejected(const msg::BattleRejected& message) {
     }
 }
 
+// (앱으로서 설명) C2S 0x30DE(전투 불가 공지) 를 보면 20초 동안 20 FPS 로 화면을 요청해 영상으로 저장하게 한다(logs/video_rx/rejection_<ID>/). 기록 ID 는 지금 시각(ns).
 void DecisionEngine::handle_rejection_notice(const msg::RejectionNoticeSeen&) {
     // 진행 중인 구간에 온 신호는 같은 기록에 포함한다.
     const double now = now_mono();
@@ -347,8 +413,9 @@ void DecisionEngine::handle_rejection_notice(const msg::RejectionNoticeSeen&) {
     }
 }
 
+// (앱으로서 설명) 전투 종료 판정 로그를 남기고, 지금 진단 기록 중인 전투면 trace.jsonl 에 battle_end_packet 을 기록한다.
 void DecisionEngine::handle_battle_ended(const msg::BattleEnded& message) {
-    char opcode[16] = "";
+    char opcode[16] = "";  // (언어/문법 설명) char 배열을 snprintf 로 채우는 C 스타일 서식. sizeof opcode 는 배열 크기(16)로, 넘침을 막는다. %04X 는 4자리 대문자 16진수.
     if (message.opcode) std::snprintf(opcode, sizeof opcode, "0x%04X", *message.opcode);
     const std::string evidence = message.opcode ? std::string(opcode) : message.source;
     const std::string detail =
@@ -366,6 +433,10 @@ void DecisionEngine::handle_battle_ended(const msg::BattleEnded& message) {
 
 // ---------------------------------------------------------------- 영상
 
+/*
+ * (앱으로서 설명) 화면 판독 결과를 받는다. 지금 영상 요청 조건(policy_id)과 다르거나 오래된 연결의 것이면 버린다(세대 번호로 늦은 결과 버리기).
+ *   전투 판독 모드면 최근 8개까지 pending_frames_ 에 모아 두었다가 다음 Tick 의 advance_video 에서 순서대로 반영한다.
+ */
 void DecisionEngine::on_frame_reading(const msg::FrameReading& reading) {
     // 지금 요청 조건이 아닌 프레임, 끝난 연결의 프레임, 판독을 건너뛴 프레임은 쓰지 않는다
     // (Python 은 요청·연결이 바뀐 프레임을 latest 로 두지 않았다).
@@ -377,10 +448,11 @@ void DecisionEngine::on_frame_reading(const msg::FrameReading& reading) {
     if (video_.current().mode != msg::ReadingMode::None) {
         pending_frames_.push_back(reading);
         // 판단 주기 사이 전투 판독을 최근 8개까지 모아 둔다(10 FPS 에서 약 0.8초분, Python deque(maxlen=8)).
-        while (pending_frames_.size() > 8) pending_frames_.pop_front();
+        while (pending_frames_.size() > 8) pending_frames_.pop_front();  // (언어/문법 설명) deque 를 크기 상한 링 버퍼처럼 쓴다: 8개를 넘으면 가장 오래된 것(앞)을 버린다.
     }
 }
 
+// (앱으로서 설명) 노트북 화면 송신기 연결 상태 변화. 연결이 끊기면 지난 판독 결과를 버려 오래된 화면으로 판단하지 않게 한다.
 void DecisionEngine::on_feed_status(const msg::FeedStatus& status) {
     feed_status_ = status.text;
     feed_connection_ = std::max(feed_connection_, status.connection);
@@ -393,6 +465,13 @@ void DecisionEngine::on_feed_status(const msg::FeedStatus& status) {
 
 // ---------------------------------------------------------------- HID
 
+/*
+ * (앱으로서 설명) HID 가 시퀀스 실행을 끝냈다는 알림. 같은 id 를 가진 주인에게 결과를 배달한다:
+ *   InputArbiter(수동/전투 manual 칸), Hunter(사냥 제출), BattleCamera(지금 전투 입력). id 가 안 맞는 쪽은 무시한다.
+ *   전투 입력이면 진단 기록(trace.jsonl)에 input_result 를 남긴다.
+ * (개발지식을 위한 설명) 요청-응답 짝짓기(correlation id). 결과는 여기서 바로 처리하지 않고 저장만 하고, 다음 Tick 에 각 부품이 거둔다.
+ * (언어/문법 설명) if (auto it = ...; cond) 는 C++17 의 if 초기화문: it 의 범위가 if 블록 안으로 제한된다.
+ */
 void DecisionEngine::on_sequence_finished(const msg::SequenceFinished& finished) {
     arbiter_.deliver(finished.id, finished.result);
     hunter_.deliver(finished.id, finished.result);
@@ -417,9 +496,10 @@ void DecisionEngine::on_sequence_finished(const msg::SequenceFinished& finished)
         trace_.record_to(*submission->trace_id, "input_result",
                          json{{"input_id", submission->input_id},
                               {"completed_at", completed_at},
-                              {"result", json::parse(result_dict(finished.result).dump())}});
+                              {"result", json::parse(result_dict(finished.result).dump())}});  // (언어/문법 설명) ordered_json → 문자열 → json 으로 다시 파싱해 타입을 바꾼다(두 json 타입은 직접 대입되지 않는다).
 }
 
+// (앱으로서 설명) HID adapter 가 0.5초마다 보내는 블루투스 상태(서비스 실행·키보드/마우스 구독·HID 전용 CPU)를 저장해 둔다.
 void DecisionEngine::on_hid_status(const msg::HidStatus& status) {
     ble_.running = status.running;
     ble_.keyboard = status.keyboard;
@@ -429,6 +509,12 @@ void DecisionEngine::on_hid_status(const msg::HidStatus& status) {
 
 // ---------------------------------------------------------------- 설정
 
+/*
+ * (앱으로서 설명) 저장 adapter 가 읽어 준 설정 파일을 반영한다. 읽기 실패·형식 오류여도 앱은 기본값으로 계속 돈다(로그만 남김).
+ *   Mapping(좌표 보정 결과), CornerRecords(보정용 이동 기록), BattleInputs(전투 입력), SatietySequence(포만감.json 시퀀스).
+ *   SequenceButtons 는 UI 만 쓰므로 무시한다.
+ * (언어/문법 설명) case 안에서 지역 변수를 선언하려면 { } 블록으로 감싸야 한다(점프가 초기화를 건너뛰지 않게).
+ */
 void DecisionEngine::on_config_loaded(const msg::ConfigLoaded& config) {
     switch (config.name) {
         case msg::ConfigName::Mapping: {
@@ -491,6 +577,7 @@ void DecisionEngine::on_config_loaded(const msg::ConfigLoaded& config) {
     }
 }
 
+// (앱으로서 설명) 저장은 직접 파일을 쓰지 않고 SaveConfig 메시지로 저장 adapter 에 맡긴다(판단 계층은 파일 I/O 금지 규칙). 마지막 0 은 답 필요 없음.
 void DecisionEngine::save_mapping() {
     bus_.publish(msg::SaveConfig{msg::ConfigName::Mapping, json::parse(mapping_.to_json().dump()), 0});
 }
@@ -501,6 +588,10 @@ void DecisionEngine::save_corner_records() {
 
 // ---------------------------------------------------------------- 명령
 
+/*
+ * (앱으로서 설명) UI 의 "자동 우클릭 켜기". 캡처 중·보정 안 하는 중·BLE 마우스 연결·좌표 보정 완료·수동 시퀀스 없음을 확인한 뒤
+ *   Hunter 를 켠다. 거절 14 로 멈춘 상태였다면 여기서 풀고 상태 계층에 AcknowledgeRejection 을 보낸다.
+ */
 void DecisionEngine::start_hunting(int min_satiety) {
     if (closing_ || !snapshot_->capturing) throw DecisionError("캡처를 먼저 시작하세요.");
     if (corner_.active()) throw DecisionError("좌상단 보정을 완료하거나 취소하세요.");
@@ -518,6 +609,10 @@ void DecisionEngine::start_hunting(int min_satiety) {
     hunting_reason_ = hunter_.reason;
 }
 
+/*
+ * (앱으로서 설명) 모든 자동 입력을 멈춘다(Hunter 끔 + 실행 중 시퀀스 취소는 hunter_.stop 이 처리).
+ *   전투 중이었다면 그 전투를 battle_handled_ 로 표시해 같은 전투에 자동 전투 입력이 다시 붙지 않게 한다.
+ */
 void DecisionEngine::stop_inputs() {
     // 전투 중에 멈추면 그 전투를 처리 완료로 표시해 사용자가 멈춘 전투에 자동 입력이 다시 붙지 않게 한다.
     if (snapshot_->battle) {
@@ -537,12 +632,14 @@ void DecisionEngine::cancel_corner() {
     corner_message_ = corner_.message;
 }
 
+// (앱으로서 설명) 사용자가 캡처를 멈추면 낡은 좌표로 클릭하지 않도록 보정·입력을 멈춘다.
 void DecisionEngine::on_stop_capture() {
     // 캡처가 멈추면 이후 자동 입력은 낡은 좌표를 쓰게 되므로 보정 기록과 입력부터 멈춘다(응답은 캡처 adapter 가 한다).
     cancel_corner();
     stop_inputs_from_ui();
 }
 
+// (앱으로서 설명) 앱 종료(창 닫기·시그널): closing_ 을 세워 이후 모든 명령을 거부하고, 입력을 멈추고 진단 기록을 닫는다.
 void DecisionEngine::on_shutdown() {
     closing_ = true;
     cancel_corner();
@@ -550,6 +647,10 @@ void DecisionEngine::on_shutdown() {
     trace_.end("앱 종료");
 }
 
+/*
+ * (앱으로서 설명) 좌표 보정(좌상단 보정) 흐름: start_corner(기록 시작, 지금 캐릭터 게임 좌표 저장) → 사용자가 화면 (240,0) 을 직접 우클릭해 이동
+ *   → finish_corner(도착 좌표 저장) 를 여러 번 → apply_corner(기록들로 ScreenMapping 계산·저장). 자세한 수학은 corner_calibration.cpp.
+ */
 void DecisionEngine::start_corner() {
     if (!snapshot_->capturing) throw DecisionError("실시간 캡처를 먼저 시작하세요.");
     if (arbiter_.manual_running()) throw DecisionError("시퀀스를 먼저 중단하세요.");
@@ -584,6 +685,7 @@ void DecisionEngine::reset_mapping() {
     bus_.publish(msg::SaveConfig{msg::ConfigName::Mapping, json(), 0});
 }
 
+// (앱으로서 설명) 객체 목록에서 고른 몬스터 위치로 마우스만 옮겨 보는 "이동 미리보기". 보정이 맞는지 눈으로 확인하는 용도다.
 void DecisionEngine::preview_target(std::uint16_t ident) {
     const auto* own = snapshot_->own();
     const auto* entity = snapshot_->find(ident);
@@ -600,6 +702,11 @@ void DecisionEngine::preview_target(std::uint16_t ident) {
         py_fixed(std::max(0.0, now_wall() - seen), 1) + "초 전");
 }
 
+/*
+ * (앱으로서 설명) 수동 시퀀스(battle=false)나 전투 입력(battle=true)을 HID 에 제출하는 유일한 경로.
+ *   InputArbiter::check_run 으로 지금 실행해도 되는지·시퀀스가 유효한지 확인 → 새 id → SubmitSequence 발행 → manual 칸 차지.
+ * (개발지식을 위한 설명) 단일 진입점(single entry point): 입력 제출 조건 검사를 한 곳에 모아 우회 경로가 생기지 않게 한다.
+ */
 void DecisionEngine::run_sequence(const json& steps, bool battle) {
     RunConditions conditions;
     conditions.closing = closing_;
@@ -619,6 +726,12 @@ void DecisionEngine::run_sequence(const json& steps, bool battle) {
 
 // ---------------------------------------------------------------- 주기
 
+/*
+ * (앱으로서 설명) 10ms 마다 오는 Tick. 판단 주기 전체의 시작점이다:
+ *   미룬 사건 처리 → advance(보정·사냥) → advance_video(영상 정책·전투) → 상태 문구가 바뀌면 로그 → 0.1초마다 UiView 발행.
+ * (개발지식을 위한 설명) 시간은 Tick 에 실린 값(tick_.now_mono/now_wall)만 쓴다. 판단 계층이 시계를 직접 읽지 않으므로
+ *   테스트가 Tick 을 원하는 시각으로 만들어 넣어 시간을 "빨리 감기" 할 수 있다(시계 주입).
+ */
 void DecisionEngine::on_tick(const msg::Tick& tick) {
     tick_ = tick;
     flush_deferred();
@@ -637,6 +750,11 @@ void DecisionEngine::on_tick(const msg::Tick& tick) {
     }
 }
 
+/*
+ * (앱으로서 설명) 보정 기록 진행, 끝난 전투(키 변화·캡처 중지·연결 종료·전투 아님)의 남은 입력 취소와 계획 폐기,
+ *   끝난 수동 시퀀스 결과를 로그로 남기고 칸 비우기, 그리고 manual 칸이 비어 있을 때만 Hunter::tick(필드 자동 사냥)을 진행한다.
+ *   Hunter 에서 예외가 나면 사냥을 끄고 로그만 남긴다(엔진 루프는 계속).
+ */
 void DecisionEngine::advance() {
     const bool corner_was_active = corner_.active();
     if (corner_.active()) corner_.tick(*snapshot_, now_wall());
@@ -672,6 +790,15 @@ void DecisionEngine::advance() {
         hunting_reason_ = hunter_.reason;
 }
 
+/*
+ * (앱으로서 설명) 영상과 전투 진행. 단계:
+ *   1) 지금 화면 단계(display)·전투 키로 VideoInput 을 만들고 VideoPolicy 가 조건이 바뀌었다고 하면 새 FramePolicy 발행
+ *      (노트북에 몇 FPS 로, 어떤 판독으로 프레임을 요청할지).
+ *   2) 전투 중인데 BattleCamera 가 없거나 다른 전투면 새로 만든다.
+ *   3) 지난 Tick 이후 모인 판독 프레임을 순서대로: 진단 기록 → 배치(pattern)가 처음 확정되면 set_pattern(상대가 2부대가 아니면 퇴각 사유)
+ *      → 아니면 observe 로 부대 추적.
+ *   4) 화면 표시 단계 갱신 → 전투 중이면 update_battle_camera.
+ */
 void DecisionEngine::advance_video() {
     const auto& state = *snapshot_;
     const auto& pattern = current_pattern();
@@ -694,12 +821,12 @@ void DecisionEngine::advance_video() {
                     !(battle_handled_ && *battle_handled_ == key);
     input.recording = rejection_recording_;
     input.record_until = rejection_record_until_;
-    if (auto policy = video_.update(input)) {
+    if (auto policy = video_.update(input)) {  // (언어/문법 설명) if (auto policy = f()) — optional 을 받아 값이 있을 때만 블록 실행. 조건이 안 바뀌었으면 nullopt 가 와서 아무것도 안 보낸다.
         // 조건이 바뀌면 이전 조건의 판독 결과는 버린다(Python FrameInterpretation.configure).
         latest_.reset();
         pending_frames_.clear();
         // 연결 문제 문구(연결 대기·수신 시작 실패)가 아니면 상태 문구를 '노트북 연결됨' 으로 되돌린다(Python 과 같다).
-        if (feed_status_ != "노트북 연결 대기" && feed_status_.rfind("영상 수신 시작 실패", 0) != 0)
+        if (feed_status_ != "노트북 연결 대기" && feed_status_.rfind("영상 수신 시작 실패", 0) != 0)  // (언어/문법 설명) s.rfind(prefix, 0) == 0 은 "s 가 prefix 로 시작하는가" 관용구(C++20 starts_with 이전 방식).
             feed_status_ = "노트북 연결됨";
         bus_.publish(*policy);
     }
@@ -709,11 +836,11 @@ void DecisionEngine::advance_video() {
     battle_feed_status_ = feed_status_;
     const std::string detail = latest_ ? latest_->detail : std::string();
     if (battle_active && (!battle_camera_ || !(battle_camera_->key == key)))
-        battle_camera_ = std::make_unique<BattleCamera>(key, now, battle_inputs_, state.battle_entered_mono);
+        battle_camera_ = std::make_unique<BattleCamera>(key, now, battle_inputs_, state.battle_entered_mono);  // (언어/문법 설명) std::make_unique<T>(...): unique_ptr 생성. 이전 BattleCamera 는 대입 때 자동으로 지워진다.
     // 지난 주기 이후 판독된 전투 프레임을 순서대로 모두 반영한다(없으면 최신 하나).
     std::vector<const msg::FrameReading*> batch;
     for (const auto& frame : frames) batch.push_back(&frame);
-    if (batch.empty()) batch.push_back(latest_ ? &*latest_ : nullptr);
+    if (batch.empty()) batch.push_back(latest_ ? &*latest_ : nullptr);  // (언어/문법 설명) &*latest_: optional 안 값의 주소. optional 자체가 아니라 그 안의 FrameReading 을 가리킨다.
     for (const auto* frame : batch) {
         const bool has_pattern = pattern_.has_value() && !pattern_->empty();
         const std::string trace_stage =
@@ -722,7 +849,7 @@ void DecisionEngine::advance_video() {
         if (trace_.frame(key, trace_stage, battle_stage, frame, battle_feed_status_, battle_inputs_.data, now)) {
             // 경로 로그는 저장 adapter 가 TraceOpened 로 알려 줄 때 남긴다.
         }
-        if (!battle_active || !frame || !frame_key_matches(frame->key, key)) continue;
+        if (!battle_active || !frame || !frame_key_matches(frame->key, key)) continue;  // (앱으로서 설명) frame_key_matches: 프레임이 지금 전투(캡처 세대·세션·전투 번호)에서 요청된 것인지 확인. 이전 전투의 늦은 프레임을 버린다.
         BattleCamera& plan = *battle_camera_;
         if (plan.finished || plan.timeout_reason) continue;
         const auto observation = observation_of(*frame);
@@ -762,6 +889,18 @@ void DecisionEngine::advance_video() {
     if (battle_active) update_battle_camera(key);
 }
 
+/*
+ * (앱으로서 설명) 전투 입력 한 주기. 위에서부터 걸리면 반환한다:
+ *   - 전투가 없거나 다른 전투·사용자가 멈춘 전투·종료 중·거절 14 → 아무것도 안 함
+ *   - 퇴각 실패로 끝난 전투는 16초 재시도 시각까지 대기
+ *   - 감시(retreat_trigger)가 처음 걸리면 로그·진단 기록 후 실행 중인 모든 입력을 CancelSequence 로 취소
+ *   - 전투 입력이 실행 중이면 대기(본캐 사망이면 공격 입력 취소)
+ *   - 수동/사냥/보정이 HID 를 쓰는 중이면 busy, BLE 키보드 미연결이면 ble_wait
+ *   - 그 외: 지금 전투의 최신 판독으로 BattleCamera::next_sequence 를 부르고, 시퀀스가 나오면 run_sequence(battle=true) 로 제출
+ *   모든 판단은 진단 기록(trace_.decision: input/wait/busy/ble_wait/watchdog/error)으로 남아 전투를 사후 분석할 수 있다.
+ * (개발지식을 위한 설명) 관측 가능성(observability): 자동화가 왜 그렇게 행동했는지를 매 결정마다 구조화된 기록(JSONL)으로 남긴다.
+ *   같은 판단이 반복되면 기록·로그를 줄여(2초마다) 로그 폭주를 막는다.
+ */
 void DecisionEngine::update_battle_camera(const BattleKey& key) {
     BattleCamera* plan = battle_camera_.get();
     if (!plan || !(plan->key == key) || (battle_handled_ && *battle_handled_ == key) || closing_ || rejection_paused_)
@@ -822,7 +961,7 @@ void DecisionEngine::update_battle_camera(const BattleKey& key) {
         if (plan->input_active()) {
             // HID 가 알려 준 실제 완료 시각을 우선 쓴다.
             completed_at = plan->input_finished_at ? *plan->input_finished_at : now;
-            trace_.post_at = std::make_pair(completed_at, trace_.trace_input);
+            trace_.post_at = std::make_pair(completed_at, trace_.trace_input);  // (언어/문법 설명) std::make_pair: 두 값으로 pair 를 만든다(타입 추론).
         }
         const auto sequence =
             plan->next_sequence(observation, now, mouse_ready, keys_ready, retreat_view, scene);
@@ -834,7 +973,7 @@ void DecisionEngine::update_battle_camera(const BattleKey& key) {
         }
         // 다음 부대로 넘어갔으면 복귀 결과 확인을 예약한다.
         if (attack_center && plan->index > attack_index)
-            plan->return_check = BattleCamera::ReturnCheck{trace_.trace_input, completed_at, *attack_center};
+            plan->return_check = BattleCamera::ReturnCheck{trace_.trace_input, completed_at, *attack_center};  // (언어/문법 설명) BattleCamera::ReturnCheck{...}: 중첩 struct 를 바깥 클래스 이름으로 한정해 집합 초기화한다.
         // 복귀 입력이 끝난 뒤 요청한 프레임에서 중심이 얼마나 움직였는지 기록한다.
         if (plan->return_check && observation) {
             const auto check = *plan->return_check;
@@ -862,7 +1001,7 @@ void DecisionEngine::update_battle_camera(const BattleKey& key) {
             plan->input_submitted(arbiter_.manual->id);
             trace_.trace_input += 1;
             trace_.decision(*plan, "input", latest, sequence, battle_feed_status_, now, tick_.now_wall_ns);
-            battle_submissions_[arbiter_.manual->id] = BattleSubmission{trace_.trace_id(), trace_.trace_input};
+            battle_submissions_[arbiter_.manual->id] = BattleSubmission{trace_.trace_id(), trace_.trace_input};  // (언어/문법 설명) map[key] = 값: 키가 없으면 새로 만들고 값을 대입한다.
             log(plan->detail);
             battle_wait_.reset();
         } else if (!plan->finished || plan->retreat_stage != RetreatStage::Failed) {
@@ -891,6 +1030,11 @@ void DecisionEngine::update_battle_camera(const BattleKey& key) {
 
 // ---------------------------------------------------------------- 화면 모델
 
+/*
+ * (앱으로서 설명) UI 가 그릴 화면 모델(UiView)을 만들어 보낸다(10Hz). 상태 문구·영상 상태·사냥/BLE/보정 상태·객체 목록(entity_rows) 등.
+ *   UI 는 이 메시지만 보고 그린다 — 판단 계층의 객체를 직접 읽지 않는다.
+ * (개발지식을 위한 설명) View Model 패턴: 표시용 데이터를 판단 쪽에서 완성해 보내고, UI 는 그리기만 한다.
+ */
 void DecisionEngine::publish_view() {
     const auto& state = *snapshot_;
     msg::UiView view;
@@ -917,7 +1061,7 @@ void DecisionEngine::publish_view() {
     for (const auto& record : corner_.records) {
         const json& start = record.raw.contains("start") ? record.raw["start"] : json::array();
         const json& end = record.raw.contains("end") ? record.raw["end"] : json::array();
-        auto tuple_text = [](const json& values) {
+        auto tuple_text = [](const json& values) {  // (언어/문법 설명) 지역 람다를 변수에 담아 같은 함수 안에서 재사용한다(Python 튜플 str() 흉내).
             std::string out = "(";
             bool first = true;
             for (const auto& v : values) {
@@ -929,7 +1073,7 @@ void DecisionEngine::publish_view() {
         };
         const double dx = record.end[0] - record.start[0], dy = record.end[1] - record.start[1];
         auto number = [](double v) {
-            return v == std::floor(v) && std::fabs(v) < 1e15 ? std::to_string(static_cast<long long>(v)) : py_repr(v);
+            return v == std::floor(v) && std::fabs(v) < 1e15 ? std::to_string(static_cast<long long>(v)) : py_repr(v);  // (언어/문법 설명) 정수로 표현 가능한 실수는 정수 문자열로, 아니면 Python repr 형식으로. 1e15 미만 제한은 long long 변환 안전 범위 확보.
         };
         view.corner_records.push_back(
             {tuple_text(start) + " → " + tuple_text(end) + " · (" + number(dx) + ", " + number(dy) + ")"});

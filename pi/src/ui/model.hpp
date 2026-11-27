@@ -1,3 +1,15 @@
+/*
+ * [파일 개요] ui/model.hpp
+ * (앱으로서 설명) 메인 창에 보이는 모든 값과 모든 버튼 동작을 가진 UiModel 의 선언. 탭 구성은 대략:
+ *   상단(상태 줄·자동 우클릭 켜기/끄기·전체 입력 중단) / 연결 탭(캡처 어댑터·블루투스 HID·영상 모드·수신 화면 보기) /
+ *   보정 탭(좌상단 기록으로 화면 좌표 보정·Y 보정·객체 목록 미리보기) / 전투 탭(전투 입력 거리·시간·시퀀스 편집, 귓속말·사망 표시) /
+ *   시퀀스 탭(사용자 시퀀스 버튼 실행·편집, 자유 편집기) / 아래 로그 창.
+ * (개발지식을 위한 설명) 들어오는 쪽: apply(메시지) 오버로드들이 엔진이 보낸 사실(UiView 10Hz, CommandReply, LogLine ...)을 반영.
+ *   나가는 쪽: 버튼 메서드들이 명령 메시지에 request_id 를 붙여 publish(send) 하고, 답(CommandReply)을 id 로 짝지어
+ *   실패면 오류 창, 성공이면 on_ok 콜백을 실행한다. 이것이 비동기 요청-응답(correlation id) 패턴이다.
+ *   상태의 '주인'은 UI 가 아니다: 보정·사냥 여부는 판단 계층, 사망·귓속말 표시는 상태 계층이 가진다. UI 는 명령만 보내고
+ *   결과를 UiView 로 다시 받아 보여 준다(단방향 데이터 흐름). 그래서 UI 가 꺼져도 엔진 상태는 일관된다.
+ */
 // 메인 창의 화면 모델입니다(Python ui.Application·SequenceButtons·BattleInputEditor 의 ImGui 없는 부분).
 // 받은 메시지로 표시 값을 만들고 버튼 동작을 명령 메시지로 바꾸는 일을 그리기 코드와 떼어, ImGui·SDL 없이 버스만으로 테스트하려고 둡니다.
 // 메인(렌더) 스레드 전용이다. 메시지는 Inbox 가 엔진 스레드에서 복사해 두고 렌더 루프가 apply 로 넘긴다.
@@ -28,6 +40,7 @@ namespace pi::ui {
 
 // kVideoModes 는 영상 요청 모드 선택 목록입니다(Python Combobox values 와 같은 순서·문구).
 // 판단 계층이 이 문구 그대로 FPS 정책을 정하므로 문구를 바꾸면 안 된다.
+// (언어/문법 설명) vector 는 constexpr 로 만들 수 없어(동적 할당) inline const 로 둔다. inline 이라 헤더에 정의해도 링크 충돌이 없다.
 inline const std::vector<std::string> kVideoModes = {"자동", "20 FPS", "사진 한 장", "무시"};
 
 // kLogLimit·kLogTrim 은 로그 창 줄 수 한계와 넘었을 때 앞에서 지우는 줄 수입니다.
@@ -40,6 +53,7 @@ inline constexpr std::size_t kLogTrim = 99;
 inline constexpr std::size_t kPendingLimit = 1000;
 
 // Popup 은 사용자에게 띄울 알림 창 하나입니다(Python messagebox.showerror/showinfo 대신).
+// (앱으로서 설명) 오류/안내 대화상자 하나. popups 큐에 쌓여 views.cpp 가 하나씩 모달 창으로 보여 준다.
 struct Popup {
     std::string title;
     std::string text;
@@ -60,6 +74,7 @@ struct SequenceButton {
 
 // ButtonEditSession 은 시퀀스 버튼 편집 창 하나의 상태입니다(Python SequenceButtons.edit 의 Toplevel).
 // index 가 목록 길이와 같으면 새 버튼이다. 저장 요청을 보낸 뒤 ConfigSaved 가 올 때까지 save_request 를 기억한다.
+// (개발지식을 위한 설명) 편집 '세션'을 값으로 표현해 std::optional 에 담는다. 값이 있으면 창이 열린 것, 없으면 닫힌 것 — 창 열림 상태와 데이터가 따로 놀 수 없다.
 struct ButtonEditSession {
     int index = 0;
     std::string name;
@@ -72,7 +87,7 @@ struct ButtonEditSession {
 // pointer 는 설정 안의 시퀀스 위치(예: /targets/0/attack)다.
 struct BattleEditSession {
     std::string title;
-    nlohmann::json::json_pointer pointer;
+    nlohmann::json::json_pointer pointer;  // (언어/문법 설명) JSON Pointer(RFC 6901): "/targets/0/attack" 같은 경로로 JSON 안의 한 위치를 가리키는 표준 표기.
     bool attack_note = false;
     SequenceEditorModel editor;
     std::uint64_t save_request = 0;
@@ -86,10 +101,17 @@ struct BattleTargetFields {
 
 // UiModel 은 메인 창 전체의 화면 모델입니다.
 // 표시 값은 public 필드와 *_text() 함수로 보이고, 버튼은 같은 이름의 메서드를 부른다. 명령은 모두 버스로 보낸다.
+/*
+ * (앱으로서 설명) 화면의 단일 진실 원천(single source of truth). views.cpp 는 이 객체의 public 필드를 읽고 쓰며 메서드를 부를 뿐이다.
+ * (개발지식을 위한 설명) 스레드: 메인(렌더) 스레드 전용이라 락이 없다. 엔진 스레드 메시지는 Inbox 를 거쳐서만 들어온다.
+ *   테스트(tests/ui/test_ui_model.cpp)는 Bus 와 UiModel 만 만들어 apply 로 메시지를 넣고, bus::Recorder 로 나간 명령을 확인한다.
+ * (언어/문법 설명) apply 를 메시지 타입별로 여러 개 선언한 것은 함수 오버로딩(overloading): 인자 타입으로 어느 함수가 불릴지 컴파일러가 고른다.
+ *   apply(const InboxItem&) 는 std::visit 으로 variant 안의 실제 타입에 맞는 오버로드로 넘긴다.
+ */
 class UiModel {
 public:
     // ClockText 는 로그 줄 앞에 붙일 시각 문자열을 만드는 함수입니다(테스트가 고정값을 넣는다).
-    using ClockText = std::function<std::string()>;
+    using ClockText = std::function<std::string()>;  // (개발지식을 위한 설명) 시계를 주입 가능하게 해 테스트가 고정 시각을 넣는다(결정적 테스트). 실제로는 local_clock_text.
 
     // 생성자는 명령을 보낼 버스와 시퀀스 파일 기본 폴더(pi/)를 받습니다.
     // sequence_dir 은 편집기 경로 입력칸의 기본값이자 상대 경로의 기준이다.
@@ -102,6 +124,7 @@ public:
     // apply 는 받은 메시지 하나를 화면 모델에 반영합니다(우편함에서 꺼낸 순서대로 렌더 스레드가 부른다).
     // 메시지 종류마다 오버로드를 두어, 테스트가 Inbox 없이 메시지를 바로 넣어 볼 수 있게 한다.
     // UiView 는 안내 문구·선택 상태를 맞춘다('캐릭터 상태 →' 로그는 판단 계층이 남긴다).
+    // (앱으로서 설명) 아래 13개 apply 가 Inbox 의 13종 메시지와 1:1 이다.
     void apply(const InboxItem& item);
     void apply(const msg::UiView& view);
     void apply(const msg::LogLine& line);
@@ -133,6 +156,7 @@ public:
 
     // toggle_hunt 는 '자동 우클릭 켜기/끄기' 입니다: 사냥 중이면 StopInputs, 아니면 최소 포만감을 읽어 StartHunting.
     // 켤 수 있는지(캡처·BLE·보정)는 판단 계층이 정하고, 실패 사유는 CommandReply 로 받아 오류 창에 보인다.
+    // (앱으로서 설명) '자동 우클릭' = 필드 자동 사냥(decide/hunter.cpp). 화면의 몬스터를 골라 HID 우클릭을 보낸다.
     void toggle_hunt();
     // stop_inputs 는 '전체 입력 중단' 입니다(StopInputs, 안내 문구 '입력 중단').
     // 캡처 중지·블루투스 해제·실행 중단 버튼이 모두 이 한 경로로 입력을 멈춘다(Python 과 같다).
@@ -165,6 +189,7 @@ public:
     // corner_* 는 보정 탭 좌상단 기록 버튼입니다(Corner* 명령). 성공하면 Python 과 같은 안내 로그를 남긴다.
     // 보정 상태의 주인은 판단 계층이라 UI 는 명령만 보내고, 결과는 UiView 의 corner_* 로 다시 받는다.
     // corner_delete_selected 는 표에서 고른 기록 번호를, corner_clear 는 진행 중 기록 취소 뒤 전체 삭제를 보낸다.
+    // (앱으로서 설명) 좌표 보정: 캐릭터를 게임 화면 좌상단(240,0)으로 직접 우클릭해 이동시키고, 패킷의 게임 좌표 변화로 '게임 타일 → 화면 픽셀' 변환을 맞춘다(ARCHITECTURE §9.2).
     void corner_begin();
     void corner_finish();
     void corner_apply();
@@ -185,6 +210,7 @@ public:
 
     // save_battle_numbers 는 '거리·시간 저장' 입니다: 앞 두 대상의 거리·시간과 퇴각 간격을 정수로 읽어 SaveBattleInputs.
     // 사본을 고쳐 화면 쪽 검사를 먼저 하고 보내므로, 실패해도 받은 설정(battle_data)은 그대로다. 세 번째 대상은 기존 값을 둔다.
+    // (앱으로서 설명) 전투 탭: 전투 중 화면을 판독(미니맵·체력바)해 적 부대를 조준·공격·퇴각하는 자동 입력(decide/battle_camera.cpp)의 설정을 고친다.
     void save_battle_numbers();
     // open_battle_edit 는 전투 시퀀스 편집 창을 엽니다. pointer 예: "/start", "/targets/0/attack", "/retreat/open".
     // 편집기 검사는 그 자리에 끼운 전체 설정을 검사해, 시퀀스만 보면 맞아도 결합 후 틀리는 경우(공격+복귀)를 잡는다.
@@ -203,6 +229,7 @@ public:
 
     // run_button 은 시퀀스 버튼을 눌렀을 때 그 단계를 실행합니다(RunSequence). 누르는 시점의 목록을 읽는다.
     // 자동 입력·보정과 동시에 실행되지 않게 하는 검사는 판단 계층 한 곳에 있다.
+    // (앱으로서 설명) 시퀀스 탭: 사용자가 만든 '키·마우스 입력 순서(JSON)'를 버튼 하나로 실행한다(예: 포만감 회복, 거상 실행).
     void run_button(int index);
     // add_button 은 목록 끝에 새 버튼을 만드는 편집 창을 엽니다.
     // 파일 읽기에 실패했거나 아직 못 읽었으면, 저장이 기존 파일을 새 목록으로 덮어쓰므로 막는다.
@@ -235,6 +262,7 @@ public:
 
     // status_text 는 상단 상태 줄입니다('[단계] 거부표시 설명 | 캐릭터·위치·포만감·맵').
     // 판단 계층의 UiView 만으로 만들어, 엔진 내부 구조가 바뀌어도 UI 를 고치지 않게 한다.
+    // (개발지식을 위한 설명) 표시 문구를 모델 함수로 만들면 그리기 없이 테스트로 문구를 고정(회귀 방지)할 수 있다.
     std::string status_text() const;
     // 아래 *_text 는 Python StringVar 하나씩에 해당하는 표시 문구입니다(문구·형식은 Python 과 같다).
     // 그리기 코드가 문구를 직접 만들지 않게 해, 문구를 테스트로 고정한다.
@@ -248,6 +276,7 @@ public:
     std::string sequence_buttons_message() const;
     // session_open 은 편집 창(버튼·전투)이 열려 있는지입니다.
     // 열려 있는 동안 메인 창을 비활성으로 그려, 편집 중 같은 버튼을 다시 여는 일을 막는다(Python grab_set).
+    // (언어/문법 설명) optional::has_value(): 값이 들어 있으면 true.
     bool session_open() const { return button_session.has_value() || battle_session.has_value(); }
 
     // resolve_path 는 편집기 경로 입력을 실제 경로로 바꿉니다(상대 경로는 sequence_dir 기준, 확장자가 없으면 .json).
@@ -256,6 +285,12 @@ public:
 
     // ---------------------------------------------------------------- 그리기 코드가 읽고 쓰는 상태
 
+    /*
+     * (개발지식을 위한 설명) 여기부터는 그리기 코드가 직접 읽고 쓰는 public 필드다. ImGui 위젯(InputText, Combo, Selectable)은
+     *   변수의 주소를 받아 직접 고치므로 getter/setter 보다 필드가 자연스럽다.
+     *   view 는 판단 계층이 10Hz 로 보내는 화면용 요약(단계·캐릭터 위치·포만감·객체 목록·보정 정보 등).
+     * (언어/문법 설명) std::deque: 앞뒤 삽입·삭제가 빠른 큐. 로그(앞에서 지움)와 팝업(앞에서 꺼냄)에 쓴다.
+     */
     msg::UiView view;
     bool has_view = false;
     std::optional<msg::HidStatus> hid_status;
@@ -279,7 +314,7 @@ public:
     std::string satiety_text = "0";
     std::string offset_text;
     bool offset_initialized = false;
-    std::optional<std::uint16_t> selected_entity;
+    std::optional<std::uint16_t> selected_entity;  // (앱으로서 설명) 보정 탭 객체 목록에서 고른 게임 객체 id. 고르지 않았으면 nullopt.
     int selected_corner_record = -1;
 
     bool buttons_loaded = false;
@@ -298,6 +333,7 @@ public:
 
 private:
     // Pending 은 답(CommandReply)을 기다리는 명령입니다: 실패 때 오류 창 제목과 성공 때 할 일.
+    // (개발지식을 위한 설명) 보낸 명령마다 '실패하면 띄울 제목'과 '성공하면 할 일(콜백)'을 request_id 를 키로 기억한다. 답은 엔진에서 비동기로 온다.
     struct Pending {
         std::string error_title;
         std::function<void(const msg::CommandReply&)> on_ok;
@@ -310,13 +346,14 @@ private:
 
     // send 는 request_id 를 붙여 명령을 보내고 답을 기다리는 목록에 넣습니다.
     // 답(CommandReply)을 request_id 로 짝지어 실패면 error_title 의 오류 창을, 성공이면 on_ok 를 실행한다.
+    // (언어/문법 설명) 멤버 함수 템플릿. M 은 명령 메시지 타입(StartCapture 등)이고, 정의는 model.cpp 에 있다(그 .cpp 안에서만 쓰므로 헤더에 몸체가 없어도 된다).
     template <class M>
     std::uint64_t send(M message, std::string error_title = "오류",
                        std::function<void(const msg::CommandReply&)> on_ok = {});
     // next_request_id·remember 는 요청 번호를 만들고 답 기다리는 목록에 넣습니다(목록은 kPendingLimit 개까지).
     // 답이 오지 않는 조립에서도 목록이 끝없이 늘지 않게 오래된 것부터 잊는다.
     std::uint64_t next_request_id();
-    void remember(std::map<std::uint64_t, Pending>::value_type entry);
+    void remember(std::map<std::uint64_t, Pending>::value_type entry);  // (언어/문법 설명) map 의 value_type 은 std::pair<const 키, 값>.
 
     // log 는 UI 가 남기는 로그 한 줄을 LogLine 으로 보냅니다(저장 adapter 가 application.log 에, 이 모델이 로그 창에 쓴다).
     void log(const std::string& text);
@@ -341,6 +378,7 @@ private:
     // 저장 형식이 Python 판과 같아야 기존 파일을 그대로 읽고 쓴다.
     nlohmann::json buttons_json(const std::vector<SequenceButton>& items) const;
 
+    // (언어/문법 설명) 끝에 _ 가 붙은 이름은 private 멤버라는 이 코드베이스의 관습. std::map 은 키 순서로 정렬된 트리라 가장 오래된(가장 작은) id 를 begin() 으로 찾을 수 있다.
     bus::Bus& bus_;
     ClockText clock_;
     std::uint64_t next_request_ = 1;

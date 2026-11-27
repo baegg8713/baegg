@@ -1,3 +1,19 @@
+/*
+ * [파일 개요] src/decide/battle_camera.hpp
+ * (앱으로서 설명) 거상 전투 한 판을 자동으로 진행하는 "전투 카메라" 상태 기계의 선언이다.
+ *   전투가 시작되면(상태 계층이 전투 진입 패킷 0x03F0 을 보고 Phase=Battle) DecisionEngine 이 BattleCamera 를 하나 만들고,
+ *   노트북 화면(10 FPS 로 요청한 JPEG)의 판독 결과(미니맵 점·흰 사각형·적 체력바·퇴각 창)를 매 Tick 넘겨 받는다.
+ *   진행: (1) 배치 확정(내 방향 + 상대 부대 방향들) → (2) 시작 시퀀스 → (3) 대상 부대마다
+ *   [화살표 키로 시점 이동 → 적 체력바 아래를 조준해 공격 → 필요하면 시점 복귀] → (4) 퇴각(Esc → 중앙 클릭 → Enter).
+ *   16초 절대 제한·6초 무진척(stall)이면 남은 대상과 무관하게 퇴각한다.
+ * (개발지식을 위한 설명) 핵심 개념 세 가지.
+ *   - 상태 기계(state machine): started·index·retreat_stage·attack_* 같은 필드가 "지금 어느 단계인지"를 표현한다.
+ *   - 폐루프 제어(closed-loop): 입력을 하나 보내고, 그 입력이 끝난 "뒤에 요청된" 프레임을 보고서야 다음 입력을 정한다(after 필드).
+ *     화면을 보지 않고 연속 입력하면 게임 상태와 어긋나기 때문이다.
+ *   - 온라인 학습: 화살표를 hold_ms 만큼 눌렀을 때 미니맵 흰 사각형(현재 시야)이 얼마나 움직였는지로 속도(px/ms)를 배운다.
+ *   - 감시(watchdog): 절대 제한 시간·정체 시간으로 어떤 경우에도 전투에 갇히지 않게 한다.
+ *   이 클래스는 버스를 모르는 순수 부품이라, 시간(now)과 판독을 인자로 넣어 실제로 기다리지 않고 테스트한다.
+ */
 // 전투 하나의 상태 기계입니다: 배치 확정 → 시작 시퀀스 → 대상마다 [시점 이동 → 조준 공격(+시점 복귀)] → 퇴각.
 // 원본: legacy/pi_app/battle_camera.py(BattleCamera, plan_approach, arrow_pulse). 버스를 모른다.
 // 좌표: 미니맵 점·흰 사각형 중심은 미니맵 ROI px, 체력바·투영점은 1280×720 프레임 px, goto 는 1920×1080 데스크톱 px.
@@ -22,6 +38,11 @@
 
 namespace pi::decide {
 
+/*
+ * (언어/문법 설명) inline constexpr 변수(C++17): 컴파일 시간 상수이면서 헤더에 정의해도 여러 .cpp 에서 하나로 취급된다(ODR 위반 없음).
+ *   예전에는 헤더에 상수를 두려면 static const 나 extern 선언 + .cpp 정의가 필요했다.
+ * (개발지식을 위한 설명) 매직 넘버를 이름 있는 상수로 모아, 수치의 의미와 단위(초, 미니맵 px)를 주석으로 남기는 관례다.
+ */
 // kBattleFps 는 전투 중 노트북에 요청하는 프레임 속도(초당 장)입니다.
 // "두 프레임 동안 안 보이면" 판단(search_closer)과 영상 요청 정책이 같은 값을 써야 해서 한 곳에 둔다.
 inline constexpr int kBattleFps = 10;
@@ -36,7 +57,7 @@ inline constexpr double kBattleStallSeconds = 6;
 inline constexpr double kGroupTrackRadius = 18;
 // kGroupAssignmentMargin 은 가장 가까운 부대와 다음 부대의 거리 차가 이보다 작으면 애매하다고 보는 기준(미니맵 px)입니다.
 // 두 부대가 붙어 있을 때 한 점을 엉뚱한 부대로 옮기지 않게 한다.
-inline constexpr double kGroupAssignmentMargin = .75;
+inline constexpr double kGroupAssignmentMargin = .75;  // (언어/문법 설명) .75 는 0.75 와 같은 double 리터럴(앞의 0 생략).
 // kCameraSettle 은 화살표 입력 완료 뒤 이 시간(초) 안에 요청된 프레임은 이동 결과로 보지 않는 여유입니다.
 // 게임이 시점을 다시 그리기 전 프레임으로 이동 0 을 잘못 학습하지 않게 한다.
 inline constexpr double kCameraSettle = .035;
@@ -61,6 +82,13 @@ inline constexpr int kRetreatAttempts = 2;
 
 // BattleKey 는 전투 하나를 가리키는 값입니다(Python (CharacterState, session, battle_number)).
 // 캡처 세대까지 넣어 이전 캡처·전투의 계획·프레임·진단을 버린다.
+/*
+ * (앱으로서 설명) BattleKey 는 "어느 캡처의, 어느 접속(session)의, 몇 번째 전투인가"를 묶은 식별자다.
+ *   새 전투가 시작되거나 캡처를 다시 시작하면 키가 달라져, 이전 전투의 계획·늦게 온 프레임을 자동으로 버릴 수 있다.
+ * (개발지식을 위한 설명) 세대 번호(generation) 패턴: 비동기 결과에 "만든 시점의 키"를 붙여 두고, 지금 키와 다르면 버린다.
+ * (언어/문법 설명) bool operator==(...) const = default; 는 C++20 의 기본 비교 연산자: 모든 멤버를 차례로 == 비교한다.
+ *   std::uint64_t 는 부호 없는 64비트 정수, std::optional<std::int64_t> 는 session 을 아직 모를 수도 있음을 표현한다.
+ */
 struct BattleKey {
     std::uint64_t capture_epoch = 0;
     std::optional<std::int64_t> session;
@@ -70,6 +98,11 @@ struct BattleKey {
 
 // Observation 은 미니맵 관측 하나입니다(Python (요청 시각, 흰 사각형 중심, {방향: 점들})).
 // groups 의 방향 0 은 방향을 정할 수 없는 점(Python None)이다. 순서는 판독 결과 순서를 그대로 둔다.
+/*
+ * (앱으로서 설명) Observation 은 프레임 한 장에서 읽은 미니맵 정보: 요청 시각, 흰 사각형(내 현재 시야) 중심, 방향별 부대 점 목록.
+ * (언어/문법 설명) std::vector<std::pair<int, std::vector<msg::PointF>>>: (방향, 점들) 쌍의 배열.
+ *   map 대신 vector<pair> 를 쓴 것은 Python dict 처럼 "넣은 순서"를 지키기 위해서다(std::map 은 키 순으로 정렬된다).
+ */
 struct Observation {
     double stamp = 0;
     std::optional<msg::PointF> center;
@@ -78,6 +111,7 @@ struct Observation {
 
 // RetreatView 는 퇴각 화면 판독 하나입니다(Python (프레임 시각, RETREAT_* 문구)).
 // 퇴각 입력이 게임에 먹었는지는 화면으로만 알 수 있어, 판독 시각과 함께 넘겨 입력 뒤의 화면인지 가린다.
+// (앱으로서 설명) 퇴각 창 판독(메뉴가 떴는지, 확인창이 떴는지 등)과 그 프레임의 시각. msg::RetreatOverlay 는 messages/frame.hpp 의 enum.
 struct RetreatView {
     double stamp = 0;
     msg::RetreatOverlay view = msg::RetreatOverlay::Unknown;
@@ -85,6 +119,10 @@ struct RetreatView {
 
 // RetreatStage 는 퇴각 단계입니다(Python None·'open'·'click'·'confirm'·'failed').
 // 단계마다 화면에서 메뉴·확인창을 확인한 뒤 다음 단계를 보내야 해서 단계를 상태로 둔다.
+/*
+ * (앱으로서 설명) 퇴각 절차의 단계. None(퇴각 전) → Open(Esc 로 메뉴 열기) → Click(중앙 좌클릭) → Confirm(Enter) / 실패하면 Failed.
+ * (언어/문법 설명) enum class(범위 있는 열거형): 값 이름이 RetreatStage::Open 처럼 타입 이름으로 한정되고, int 로 암시적 변환되지 않는다.
+ */
 enum class RetreatStage { None, Open, Click, Confirm, Failed };
 
 // retreat_stage_name 은 단계의 Python 문자열입니다(진단 기록·설정 키). None 이면 빈 문자열.
@@ -93,6 +131,11 @@ const char* retreat_stage_name(RetreatStage stage);
 
 // CandidateGroup 은 상대 부대 하나의 추적 상태입니다(Python candidate_groups[방향]).
 // candidates 는 시작 프레임 점(고정), guide 는 지금 평균점, points 는 이번 프레임 점, reference 는 마지막으로 본 점이다.
+/*
+ * (앱으로서 설명) 상대 부대 하나를 미니맵에서 프레임마다 따라가기 위한 기록이다.
+ *   candidates(전투 시작 때 점, 고정) / guide(지금 평균 위치, 조준·시점 이동 목표) / points(이번 프레임 점) / reference(마지막으로 본 점).
+ * (개발지식을 위한 설명) 간단한 다중 객체 추적(multi-object tracking): 새 관측 점을 직전 위치와의 거리로 기존 트랙에 배정한다.
+ */
 struct CandidateGroup {
     std::vector<msg::PointF> candidates;
     msg::PointF guide;
@@ -102,6 +145,10 @@ struct CandidateGroup {
 
 // ApproachMove 는 plan_approach 가 고른 화살표 입력입니다(rate 는 기록용 학습 속도).
 // Python 튜플 (arrow, hold_ms, rate) 를 이름 있는 필드로 바꿔 순서 실수를 막는다.
+/*
+ * (앱으로서 설명) "어느 화살표 키를 몇 ms 누를지" 결정 하나. 예: {"right", 50ms}. rate 는 그 판단에 쓴 학습 속도(진단 기록용).
+ * (개발지식을 위한 설명) 튜플 대신 이름 있는 필드 struct 를 쓰면 순서 실수를 컴파일러·리뷰가 잡기 쉽다.
+ */
 struct ApproachMove {
     std::string arrow;
     long long hold_ms = 0;
@@ -110,25 +157,45 @@ struct ApproachMove {
 };
 
 // RateTable 은 화살표별 이동 속도(미니맵 px/ms)입니다(넣은 순서 유지, Python dict).
-using RateTable = std::vector<std::pair<std::string, double>>;
+using RateTable = std::vector<std::pair<std::string, double>>;  // (언어/문법 설명) 화살표 이름 → 속도 쌍의 배열. 삽입 순서를 지키려고 std::map 대신 vector<pair> 를 쓴다.
 
 // arrow_pulse 는 화살표 키를 hold_ms 동안 누르고 떼는 시퀀스입니다(keydown·wait·keyup).
 // 누르는 시간 = 시점 이동량을 설정값으로 조절하려고 고정 펄스(keyboard) 대신 나눠 보낸다.
+// (언어/문법 설명) 반환 nlohmann::json 은 [{"keydown":..},{"wait":hold_ms},{"keyup":..}] 형태의 HID 시퀀스 배열이다.
 nlohmann::json arrow_pulse(const std::string& arrow, long long hold_ms);
 
 // plan_approach 는 대상 투영점을 보이는 영역 안으로 끌어오기 위해 누를 화살표 하나를 고릅니다(이미 안이면 비어 있음).
 // 한 번에 한 번만 눌러 새 프레임으로 결과를 확인하려는 설계다. 우선순위: 막히지 않은 화살표 → 더 많이 벗어난 축 → 예상 진척.
 // search_closer 면 영역을 화면 중앙 ±80px 로 좁힌다(예측상 보여야 하는데 체력바가 안 보일 때).
+/*
+ * (앱으로서 설명) 대상 부대의 투영점(projected, 프레임 px)이 화면의 "보이는 영역" 밖이면, 그쪽으로 시점을 옮길 화살표를 하나 고른다.
+ *   이미 막힌(blocked) 화살표는 피한다. 영역 안이면 std::nullopt(비어 있음)를 돌려 "시점 이동 불필요"를 뜻한다.
+ * (언어/문법 설명) 기본 인자(bool search_closer = false): 호출할 때 생략하면 false 가 들어간다. 기본값은 선언에만 쓴다.
+ */
 std::optional<ApproachMove> plan_approach(const msg::PointF& projected, const RateTable& rates,
                                           const std::set<std::string>& blocked, long long hold_ms,
                                           bool search_closer = false);
 
 // BattleCamera 는 전투 하나(key)의 진행 상태를 들고 매 주기 다음 HID 입력을 정합니다.
 // 입력 하나를 보낸 뒤에는 그 입력이 끝난 다음에 요청된 새 프레임을 보고서야 다음 입력을 정해, 화면과 어긋난 연속 입력을 막는다.
+/*
+ * (앱으로서 설명) BattleCamera 의 사용 순서(DecisionEngine::update_battle_camera 기준).
+ *   1) 전투 진입 시 생성(key, now, 설정, 진입 시각) → 2) 배치가 확정되면 set_pattern
+ *   3) 매 Tick: observe(새 미니맵) → next_sequence(...) 가 시퀀스를 돌려주면 엔진이 HID 에 제출 → input_submitted(id)
+ *   4) SequenceFinished 가 오면 deliver(id, 결과) → 다음 next_sequence 가 결과를 거두고 다음 단계로
+ *   5) retreat_trigger 가 사유를 돌려주면 퇴각 절차(finish → next_retreat → send_retreat_step).
+ * (개발지식을 위한 설명) 순수 로직 클래스: 버스·시계·HID 를 모르고, "지금 시각과 관측을 넣으면 다음 행동을 돌려주는" 함수형 인터페이스.
+ *   그래서 실제 게임 없이도 tests/decide/test_battle_camera.cpp 가 시간을 임의로 넣어 검증한다.
+ *   public 데이터 멤버가 많은 것은 Python 클래스(battle_camera.py)를 그대로 옮기고 진단 기록·테스트가 내부 상태를 읽기 때문이다.
+ */
 class BattleCamera {
 public:
     // BattleCamera 는 전투 하나를 시작합니다. entered_at(진입 패킷 steady 시각)이 있으면 그때부터 제한 시간을 센다.
     // settings 는 엔진이 가진 설정 객체이고 매 입력 때 다시 읽어 저장 즉시 반영한다(이 객체보다 오래 살아야 한다).
+    /*
+     * (언어/문법 설명) 생성자 인자 settings 는 const 참조로 받아 멤버 settings_ 참조에 묶는다. 복사하지 않으므로 원본 객체가 더 오래 살아야 한다.
+     *   std::optional<double> entered_at = std::nullopt: "진입 시각을 모를 수도 있음"의 기본값.
+     */
     BattleCamera(BattleKey key, double now, const BattleInputs& settings, std::optional<double> entered_at = std::nullopt);
 
     // set_pattern 은 확정된 배치로 공격 순서와 상대 부대 후보군을 정합니다.
@@ -184,6 +251,11 @@ public:
 
     // next_sequence 는 이번 주기에 보낼 시퀀스를 정합니다(없으면 비어 있고 detail 에 이유).
     // 입력 완료 처리·퇴각 감시·시작 시퀀스·시점 이동·조준 공격을 순서대로 판단해 한 번에 입력 하나만 진행되게 한다.
+    /*
+     * (앱으로서 설명) next_sequence 는 이 클래스의 심장이다. 매 Tick 불려서 "지금 보낼 HID 시퀀스 하나" 또는 "아무것도 안 함"(detail 에 이유)을 정한다.
+     *   판단 순서: 지난 입력 결과 거두기 → 퇴각 감시 → 시작 시퀀스 → 시점 이동 측정/화살표 → 조준 공격(+복귀) → 퇴각 단계.
+     * (개발지식을 위한 설명) "한 번에 입력 하나" 규칙: 반환된 시퀀스가 끝날 때까지 input_running() 이 true 라 새 결정을 내리지 않는다.
+     */
     std::optional<nlohmann::json> next_sequence(const std::optional<Observation>& observation, double now,
                                                 bool mouse_ready = true, bool keys_ready = true,
                                                 const std::optional<RetreatView>& retreat_view = std::nullopt,
@@ -199,10 +271,17 @@ public:
 
     // input_active 는 거두지 않은 입력이 있는지(Python future is not None), input_running 은 아직 끝나지 않았는지입니다.
     // 엔진이 입력 완료 시각·진단 연결을 정하고, 실행 중 입력을 취소할지 판단하는 데 쓴다.
-    bool input_active() const { return input_id_.has_value(); }
+    bool input_active() const { return input_id_.has_value(); }  // (언어/문법 설명) has_value(): optional 에 값이 있는지 확인. 헤더 안에서 바로 정의한 멤버 함수는 암시적으로 inline 이다.
     bool input_running() const { return input_id_.has_value() && !input_result_.has_value(); }
     std::optional<std::int64_t> input_id() const { return input_id_; }
 
+    /*
+     * (앱으로서 설명) 아래 public 데이터 멤버들은 전투 한 판의 진행 상태다. 주요 의미:
+     *   battle_deadline(퇴각 시작 절대 시각), direction(내 방향), groups(공격 순서대로의 상대 방향), index(지금 몇 번째 대상),
+     *   started(시작 시퀀스를 보냈나), finished(전투 진행 종료=퇴각 단계), after(이 시각 이후 요청된 프레임만 본다),
+     *   rates(화살표별 최근 속도 표본), blocked_arrows(눌러도 안 움직인 화살표), retreat_*(퇴각 단계·시도 횟수),
+     *   attack_*(공격 진행·재시도), detail(UI 에 보일 현재 상태 문구).
+     */
     BattleKey key;
     double battle_deadline = 0;
     std::optional<int> direction;
@@ -219,7 +298,8 @@ public:
     bool finished = false;
     std::optional<double> input_finished_at;
     double after = 0;
-    std::vector<std::pair<std::string, std::deque<double>>> rates;
+    std::vector<std::pair<std::string, std::deque<double>>> rates;  // (언어/문법 설명) std::deque<double>: 앞뒤 삽입·삭제가 빠른 큐. 최근 3개 표본만 남기려고 앞에서 지운다.
+    // (언어/문법 설명) 클래스 안에 정의한 중첩 struct. 이름은 BattleCamera::PendingMovement 가 된다. 화살표 입력 전 상태(측정 대기)를 담는다.
     struct PendingMovement {
         std::string arrow;
         long long hold_ms = 0;
@@ -231,6 +311,7 @@ public:
     std::uint64_t feedback_serial = 0;   // last_feedback 이 바뀔 때마다 오른다(Python is 비교 대신)
     std::set<std::string> blocked_arrows;
     std::optional<double> hidden_since;
+    // (앱으로서 설명) ReturnCheck: 시점 복귀 입력 뒤, 화면이 원래 위치로 돌아왔는지 확인하기 위한 기록.
     struct ReturnCheck {
         int input_id = 0;
         double after = 0;
@@ -257,13 +338,13 @@ public:
 
     // group 은 방향의 후보군(없으면 nullptr)입니다.
     // Python dict.get 처럼 없는 방향을 안전하게 찾으려고 둔다.
-    CandidateGroup* group(int slot);
+    CandidateGroup* group(int slot);  // (언어/문법 설명) 포인터 반환(CandidateGroup*): 없으면 nullptr. optional<T&> 는 표준에 없어서 포인터로 "없을 수 있는 참조"를 표현한다.
 
 private:
     // move_camera 는 고른 화살표 입력을 측정 대기로 기록하고 그 펄스 시퀀스를 돌려줍니다.
     // 입력 전 흰 사각형 중심과 프레임 시각을 남겨야 다음 프레임에서 실제 이동량을 재고 속도를 배울 수 있다.
     nlohmann::json move_camera(const ApproachMove& move, const msg::PointF& center, double stamp, int target_direction);
-    const BattleInputs& settings_;
+    const BattleInputs& settings_;  // (언어/문법 설명) 참조 멤버: 생성자에서 한 번 묶이면 다른 객체로 바꿀 수 없다. 이 때문에 BattleCamera 는 복사 대입이 불가능하다.
     std::optional<std::int64_t> input_id_;
     std::optional<msg::SequenceResult> input_result_;
 };

@@ -1,3 +1,14 @@
+/*
+ * [파일 개요] tests/ui/test_ui_model.cpp
+ * (앱으로서 설명) UiModel 은 화면(ImGui)이 그리는 값과 버튼 동작을 가진 "화면 두뇌"다. 버스 메시지를 받아 표시할 문자열을 만들고,
+ *   버튼을 누르면 StartHunting·StartCapture·RunSequence 같은 명령 메시지를 낸다. 이 파일은 그 흐름을 창 없이 시험한다.
+ * (개발지식을 위한 설명) 운영에서는 엔진 스레드의 handler 가 Inbox 에 메시지를 복사해 두고, 렌더 루프(main 스레드)가 drain 해서
+ *   UiModel.apply 로 반영한다(스레드 사이를 우편함으로 잇는 구조). pump() 가 그 과정을 한 스레드에서 차례로 재현한다:
+ *   bus.dispatch → inbox.drain → model.apply 를 메시지가 없을 때까지(최대 10회) 되풀이.
+ *   시각 문자열은 make_model 에서 "12:00:00" 을 돌려주는 람다를 주입해 고정한다(시계 주입으로 결정적 테스트).
+ *   보낸 명령은 Recorder 로 보고, 처리 계층의 답(CommandReply)은 테스트가 직접 publish 한다.
+ * (언어/문법 설명) using pi::bus::Recorder; 처럼 using 선언으로 이름 하나만 가져올 수도 있다.
+ */
 #include <catch2/catch_test_macros.hpp>
 
 #include <string>
@@ -23,6 +34,7 @@ using pi::ui::UiModel;
 namespace {
 
 UiModel make_model(bus::Bus& bus) {
+    // (언어/문법 설명) [] { ... } 는 아무것도 캡처하지 않는 람다다. std::function<std::string()> 같은 인자로 넘긴다.
     return UiModel(bus, "/seq", [] { return std::string("12:00:00"); });
 }
 
@@ -55,6 +67,7 @@ json default_battle_inputs() {
 
 }  // namespace
 
+// (앱으로서 설명) Inbox 는 UI 가 쓰는 메시지만 순서대로 복사하고 관계없는 설정은 건너뛴다.
 TEST_CASE("Inbox copies UI messages in order and skips unrelated configs") {
     bus::Bus bus;
     ui::Inbox inbox(bus);
@@ -71,6 +84,7 @@ TEST_CASE("Inbox copies UI messages in order and skips unrelated configs") {
     CHECK(inbox.drain().empty());
 }
 
+// (앱으로서 설명) UI 시작 때 인터페이스 목록을 묻고 처음 영상 모드를 알린다.
 TEST_CASE("start asks for interfaces and announces the initial video mode") {
     bus::Bus bus;
     Recorder<msg::ListInterfaces> lists(bus);
@@ -84,6 +98,7 @@ TEST_CASE("start asks for interfaces and announces the initial video mode") {
     CHECK(modes.last().shot == 0);
 }
 
+// (앱으로서 설명) 사냥 버튼은 최소 포만감을 담아 StartHunting 을 보내고 성공하면 로그를 남긴다.
 TEST_CASE("toggle_hunt sends StartHunting with the minimum satiety and logs on success") {
     bus::Bus bus;
     ui::Inbox inbox(bus);
@@ -100,6 +115,7 @@ TEST_CASE("toggle_hunt sends StartHunting with the minimum satiety and logs on s
     CHECK(model.log_lines.back() == "12:00:00 자동 우클릭 켜짐 · 전투 종료 후에도 유지");
 }
 
+// (앱으로서 설명) 포만감 입력이 숫자가 아니면 오류를 보이고 아무것도 보내지 않는다.
 TEST_CASE("toggle_hunt shows an error and sends nothing when the satiety is not a number") {
     bus::Bus bus;
     ui::Inbox inbox(bus);
@@ -115,6 +131,7 @@ TEST_CASE("toggle_hunt shows an error and sends nothing when the satiety is not 
     CHECK(model.log_lines.back() == "12:00:00 invalid literal for int() with base 10: 'abc'");
 }
 
+// (앱으로서 설명) 사냥 중에 다시 누르면 입력을 멈춘다(토글).
 TEST_CASE("toggle_hunt stops inputs while hunting") {
     bus::Bus bus;
     Recorder<msg::StopInputs> stops(bus);
@@ -133,6 +150,7 @@ TEST_CASE("toggle_hunt stops inputs while hunting") {
     CHECK(model.reason_text == "입력 중단");
 }
 
+// (앱으로서 설명) 실패한 명령 답은 로그와 함께 명령 제목이 붙은 팝업을 띄운다.
 TEST_CASE("a failed CommandReply logs the error and opens a popup with the command title") {
     bus::Bus bus;
     ui::Inbox inbox(bus);
@@ -149,6 +167,7 @@ TEST_CASE("a failed CommandReply logs the error and opens a popup with the comma
     CHECK(model.log_lines.back() == "12:00:00 캡처를 먼저 시작하세요.");
 }
 
+// (앱으로서 설명) 모르는 request_id 의 답은 무시한다(request_id 로 요청과 답을 짝짓는다).
 TEST_CASE("CommandReply for an unknown request is ignored") {
     bus::Bus bus;
     UiModel model = make_model(bus);
@@ -156,6 +175,7 @@ TEST_CASE("CommandReply for an unknown request is ignored") {
     CHECK(model.popups.empty());
 }
 
+// (앱으로서 설명) 인터페이스 목록이 오면 eth0(노트북 연결)을 먼저 고른다.
 TEST_CASE("InterfacesListed selects the eth0 interface first") {
     bus::Bus bus;
     UiModel model = make_model(bus);
@@ -170,6 +190,7 @@ TEST_CASE("InterfacesListed selects the eth0 interface first") {
     CHECK(model.selected_interface == "wlan0");
 }
 
+// (앱으로서 설명) 캡처 시작은 인터페이스가 있어야 하고 서버 주소의 공백을 지워 보낸다.
 TEST_CASE("start_capture requires an adapter and sends the trimmed server address") {
     bus::Bus bus;
     Recorder<msg::StartCapture> starts(bus);
@@ -188,6 +209,7 @@ TEST_CASE("start_capture requires an adapter and sends the trimmed server addres
     CHECK(starts.last().server == "10.0.0.1");
 }
 
+// (앱으로서 설명) 캡처 중지는 보정 기록 취소 → 입력 중지 → 캡처 중지 순서로 명령을 보낸다.
 TEST_CASE("stop_capture cancels the corner record, stops inputs and stops the capture in that order") {
     bus::Bus bus;
     std::vector<std::string> order;
@@ -200,6 +222,7 @@ TEST_CASE("stop_capture cancels the corner record, stops inputs and stops the ca
     CHECK(order == std::vector<std::string>{"cancel", "stop_inputs", "stop_capture"});
 }
 
+// (앱으로서 설명) BLE 끊기는 입력을 멈추고 HID 서비스를 멈춘다.
 TEST_CASE("ble_disconnect stops inputs and stops the HID service") {
     bus::Bus bus;
     Recorder<msg::StopInputs> stops(bus);
@@ -214,6 +237,7 @@ TEST_CASE("ble_disconnect stops inputs and stops the HID service") {
     CHECK(controls.messages[1].action == msg::HidControl::Action::Stop);
 }
 
+// (앱으로서 설명) 마우스 테스트는 화면 중앙으로 goto 하나를 실행한다.
 TEST_CASE("test_mouse runs a single goto to the screen center") {
     bus::Bus bus;
     Recorder<msg::RunSequence> runs(bus);
@@ -224,6 +248,7 @@ TEST_CASE("test_mouse runs a single goto to the screen center") {
     CHECK(runs.last().steps == json::parse(R"([{"goto": {"x": 960, "y": 540}}])"));
 }
 
+// (앱으로서 설명) 영상 모드는 바뀔 때만 보내고, 사진 한 장 요청은 번호를 올린다.
 TEST_CASE("video mode is published only when it changes and a shot request bumps the counter") {
     bus::Bus bus;
     Recorder<msg::SetVideoMode> modes(bus);
@@ -240,6 +265,7 @@ TEST_CASE("video mode is published only when it changes and a shot request bumps
     CHECK(modes.messages[2].shot == 2);
 }
 
+// (앱으로서 설명) 미리보기가 아직 없으면 기다리라고 안내한다.
 TEST_CASE("show_frame asks to wait until a preview arrives") {
     bus::Bus bus;
     UiModel model = make_model(bus);
@@ -254,6 +280,7 @@ TEST_CASE("show_frame asks to wait until a preview arrives") {
     CHECK(model.preview_serial == 1);
 }
 
+// (앱으로서 설명) 상태 줄은 단계·거절 표시·사유·머리글을 Python 판과 같이 잇는다.
 TEST_CASE("status line joins stage, rejection tag, reason and header like Python") {
     bus::Bus bus;
     UiModel model = make_model(bus);
@@ -264,6 +291,7 @@ TEST_CASE("status line joins stage, rejection tag, reason and header like Python
     CHECK(model.status_text() == "[전투 가능] [전투 거부(1,2)] 필드 | 캐릭터 1 | 위치 (1, 2)");
 }
 
+// (앱으로서 설명) 단계 변경 로그는 판단 계층이 남기므로 UI 가 중복으로 남기지 않는다.
 TEST_CASE("a stage change is not logged again by the ui because the decision layer logs it") {
     bus::Bus bus;
     Recorder<msg::LogLine> logs(bus);
@@ -277,6 +305,7 @@ TEST_CASE("a stage change is not logged again by the ui because the decision lay
     CHECK(logs.empty());
 }
 
+// (앱으로서 설명) 거절 14 정지 상태면 사유 줄을 그 안내로 덮는다.
 TEST_CASE("rejection pause overrides the reason line") {
     bus::Bus bus;
     UiModel model = make_model(bus);
@@ -288,6 +317,7 @@ TEST_CASE("rejection pause overrides the reason line") {
     CHECK(model.reason_text == "전투 거절 14 · 게임에서 직접 확인한 뒤 자동 우클릭을 다시 켜세요.");
 }
 
+// (앱으로서 설명) 사냥이 스스로 꺼지면 그 이유가 계속 보인다.
 TEST_CASE("the hunting reason stays visible when hunting stops by itself") {
     bus::Bus bus;
     UiModel model = make_model(bus);
@@ -304,6 +334,7 @@ TEST_CASE("the hunting reason stays visible when hunting stops by itself") {
     CHECK(model.reason_text == "포만감 부족으로 자동 우클릭 중지");
 }
 
+// (앱으로서 설명) BLE 줄은 HidStatus 를 Python 식 True/False 단어로 보이고 CPU 확인을 기다린다.
 TEST_CASE("BLE line uses HidStatus with Python bool words and waits for the CPU") {
     bus::Bus bus;
     UiModel model = make_model(bus);
@@ -318,6 +349,7 @@ TEST_CASE("BLE line uses HidStatus with Python bool words and waits for the CPU"
     CHECK(model.ble_text() == "광고 True · 마우스 False · 키보드 True · 입력 CPU 3");
 }
 
+// (앱으로서 설명) 화면 수신 줄은 연결 문구와 요청 FPS 를 보인다.
 TEST_CASE("screen detail shows the feed text and the requested rate") {
     bus::Bus bus;
     UiModel model = make_model(bus);
@@ -334,6 +366,7 @@ TEST_CASE("screen detail shows the feed text and the requested rate") {
     CHECK(model.screen_detail_text() == "영상 · 연결됨 | 요청 · 무시");
 }
 
+// (앱으로서 설명) 보정·좌상단 기록 줄은 UiView 를 따른다.
 TEST_CASE("mapping and corner lines follow the view") {
     bus::Bus bus;
     UiModel model = make_model(bus);
@@ -353,6 +386,7 @@ TEST_CASE("mapping and corner lines follow the view") {
     CHECK(model.corner_info_text() == "기록 중");
 }
 
+// (앱으로서 설명) Y 클릭 보정 값을 검증해 보내고 부호 있는 값으로 로그를 남긴다.
 TEST_CASE("click offset is validated, sent and logged with a signed value") {
     bus::Bus bus;
     ui::Inbox inbox(bus);
@@ -376,6 +410,7 @@ TEST_CASE("click offset is validated, sent and logged with a signed value") {
     CHECK(model.log_lines.back() == "12:00:00 우클릭 출력 Y 보정 -70픽셀 저장 · 매핑 계수는 변경하지 않음");
 }
 
+// (앱으로서 설명) 보정 초기화는 ResetMapping 을 보내고 기본 보정 문자열로 되돌린다.
 TEST_CASE("reset_mapping sends ResetMapping and restores the default offset text") {
     bus::Bus bus;
     Recorder<msg::ResetMapping> resets(bus);
@@ -387,6 +422,7 @@ TEST_CASE("reset_mapping sends ResetMapping and restores the default offset text
     CHECK(model.offset_text == "-80");
 }
 
+// (앱으로서 설명) 미리보기는 고른 엔티티가 필요하고, 그 엔티티가 사라지면 선택을 지운다.
 TEST_CASE("preview needs a selected entity and the selection clears when the entity disappears") {
     bus::Bus bus;
     Recorder<msg::PreviewTarget> previews(bus);
@@ -407,6 +443,7 @@ TEST_CASE("preview needs a selected entity and the selection clears when the ent
     CHECK_FALSE(model.selected_entity.has_value());
 }
 
+// (앱으로서 설명) 보정 기록 삭제는 선택한 번호를 쓰고, 전체 지우기는 진행 중 기록부터 취소한다.
 TEST_CASE("corner record deletion uses the selected index and clearing cancels first") {
     bus::Bus bus;
     std::vector<std::string> order;
@@ -426,6 +463,7 @@ TEST_CASE("corner record deletion uses the selected index and clearing cancels f
     CHECK(order == std::vector<std::string>{"delete 1", "cancel", "clear"});
 }
 
+// (앱으로서 설명) 사망·귓속말 확인 같은 수동 표시 버튼은 값 없이 토글한다.
 TEST_CASE("manual flag buttons toggle without a value") {
     bus::Bus bus;
     Recorder<msg::SetManualFlag> flags(bus);
@@ -439,6 +477,7 @@ TEST_CASE("manual flag buttons toggle without a value") {
     CHECK(flags.messages[1].flag == msg::SetManualFlag::Flag::CheckingWhisper);
 }
 
+// (앱으로서 설명) 로그 창은 600줄을 넘으면 가장 오래된 99줄을 지운다.
 TEST_CASE("log window keeps at most 600 lines by dropping the oldest 99") {
     bus::Bus bus;
     UiModel model = make_model(bus);
@@ -448,6 +487,7 @@ TEST_CASE("log window keeps at most 600 lines by dropping the oldest 99") {
     CHECK(model.log_lines.back() == "12:00:00 600");
 }
 
+// (앱으로서 설명) 창 닫기는 Shutdown 을 한 번만 보낸다.
 TEST_CASE("request_close publishes Shutdown once") {
     bus::Bus bus;
     Recorder<msg::Shutdown> shutdowns(bus);
@@ -458,6 +498,7 @@ TEST_CASE("request_close publishes Shutdown once") {
     CHECK(shutdowns.size() == 1);
 }
 
+// (앱으로서 설명) 시퀀스 버튼 파일은 모두 맞을 때만 읽고, 하나라도 틀리면 파일 전체를 거부한다.
 TEST_CASE("sequence buttons load valid lists and reject the whole file on one bad item") {
     bus::Bus bus;
     UiModel model = make_model(bus);
@@ -480,6 +521,7 @@ TEST_CASE("sequence buttons load valid lists and reject the whole file on one ba
     CHECK(model.sequence_buttons_message().empty());
 }
 
+// (앱으로서 설명) 버튼 파일이 깨졌거나 아직 안 읽혔으면 버튼 추가를 거부한다(덮어써 날리지 않게).
 TEST_CASE("add_button is refused while the button file is broken or not yet read") {
     bus::Bus bus;
     UiModel model = make_model(bus);
@@ -494,6 +536,7 @@ TEST_CASE("add_button is refused while the button file is broken or not yet read
     CHECK(model.popups.back().text == "저장된 버튼 JSON을 확인한 뒤 앱을 다시 열어 주세요.");
 }
 
+// (앱으로서 설명) 새 버튼은 SaveConfig 로 저장되고 ConfigSaved 를 받은 뒤 보인다.
 TEST_CASE("a new button is saved through SaveConfig and appears after ConfigSaved") {
     bus::Bus bus;
     ui::Inbox inbox(bus);
@@ -521,6 +564,7 @@ TEST_CASE("a new button is saved through SaveConfig and appears after ConfigSave
     CHECK(model.buttons[1].name == "새 버튼");
 }
 
+// (앱으로서 설명) 버튼 저장이 실패하면 편집 창을 열어 둔 채 오류를 보인다.
 TEST_CASE("a failed button save keeps the edit window open and shows the error") {
     bus::Bus bus;
     Recorder<msg::SaveConfig> saves(bus);
@@ -543,6 +587,7 @@ TEST_CASE("a failed button save keeps the edit window open and shows the error")
     CHECK(model.buttons.empty());
 }
 
+// (앱으로서 설명) 시퀀스 버튼을 누르면 그 단계들을 RunSequence 로 실행한다.
 TEST_CASE("pressing a sequence button runs its steps") {
     bus::Bus bus;
     Recorder<msg::RunSequence> runs(bus);
@@ -556,6 +601,7 @@ TEST_CASE("pressing a sequence button runs its steps") {
     CHECK(runs.last().steps == json::parse(R"([{"keyboard": "a"}])"));
 }
 
+// (앱으로서 설명) 전투 숫자 칸은 앞 두 대상을 보이고 저장할 때 세 번째 대상은 유지한다.
 TEST_CASE("battle number fields show the first two targets and save keeps the third") {
     bus::Bus bus;
     ui::Inbox inbox(bus);
@@ -580,6 +626,7 @@ TEST_CASE("battle number fields show the first two targets and save keeps the th
     CHECK(model.log_lines.back() == "12:00:00 전투 거리·시간 저장");
 }
 
+// (앱으로서 설명) 전투 숫자 저장이 검증에 실패하면 문구를 보이고 아무것도 보내지 않는다.
 TEST_CASE("battle number save shows the validation message and sends nothing") {
     bus::Bus bus;
     Recorder<msg::SaveBattleInputs> saves(bus);
@@ -597,6 +644,7 @@ TEST_CASE("battle number save shows the validation message and sends nothing") {
     CHECK(model.popups[1].text == "invalid literal for int() with base 10: 'x'");
 }
 
+// (앱으로서 설명) 시작 시퀀스 편집기는 goto inward 를 받아들이고 설정 전체를 저장한다.
 TEST_CASE("the start sequence editor accepts inward and saves the whole settings") {
     bus::Bus bus;
     ui::Inbox inbox(bus);
@@ -625,6 +673,7 @@ TEST_CASE("the start sequence editor accepts inward and saves the whole settings
     CHECK(model.log_lines.back() == "12:00:00 전투 시퀀스 저장 · 시작");
 }
 
+// (앱으로서 설명) 공격 편집기는 조준·복귀와 결합한 실제 실행 형태로 검사한다.
 TEST_CASE("the attack editor checks the attack joined with aim and return") {
     bus::Bus bus;
     UiModel model = make_model(bus);
@@ -642,6 +691,7 @@ TEST_CASE("the attack editor checks the attack joined with aim and return") {
     CHECK(model.battle_session.has_value());
 }
 
+// (앱으로서 설명) 편집기 열기는 해석한 경로를 읽고 검사를 통과할 때만 단계를 바꾼다.
 TEST_CASE("editor open reads the resolved path and replaces the steps only when they pass the check") {
     bus::Bus bus;
     Recorder<msg::ReadJsonFile> reads(bus);
@@ -671,6 +721,7 @@ TEST_CASE("editor open reads the resolved path and replaces the steps only when 
     CHECK(model.free_editor.steps().size() == 1);
 }
 
+// (앱으로서 설명) 편집기 저장은 먼저 검사하고 쓰기 실패를 알린다.
 TEST_CASE("editor save checks first and reports write failures") {
     bus::Bus bus;
     Recorder<msg::WriteJsonFile> writes(bus);
@@ -689,6 +740,7 @@ TEST_CASE("editor save checks first and reports write failures") {
     CHECK(model.popups.back().text == "권한 없음");
 }
 
+// (앱으로서 설명) 편집기 실행은 검사한 단계를 보내고 실행 오류를 보인다.
 TEST_CASE("editor run sends the checked steps and shows run errors") {
     bus::Bus bus;
     ui::Inbox inbox(bus);
@@ -706,6 +758,7 @@ TEST_CASE("editor run sends the checked steps and shows run errors") {
     CHECK(model.popups.back().text == "자동 입력 중");
 }
 
+// (앱으로서 설명) 편집기 검사 성공은 정보 팝업으로 알린다.
 TEST_CASE("editor validate reports success as an information popup") {
     bus::Bus bus;
     UiModel model = make_model(bus);

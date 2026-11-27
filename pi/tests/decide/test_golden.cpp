@@ -1,4 +1,16 @@
 // 판단 계층 차분 테스트: tests/golden/decide.py 가 Python 원본으로 만든 기대값과 C++ 결과를 비교한다.
+/*
+ * [파일 개요] tests/decide/test_golden.cpp
+ * (앱으로서 설명) 이 앱은 Python 판(legacy/)을 C++ 로 옮긴 것이다. 판단 계층의 계산·상태 기계가 Python 판과 똑같이 동작하는지
+ *   수백 개의 무작위 시나리오로 비교한다(좌표 계산, 보정, 전투 입력 결합, BattleCamera, Hunter).
+ * (개발지식을 위한 설명) 골든(golden) 테스트 = 차분(differential) 테스트.
+ *   1) tests/golden/decide.py 가 legacy Python 코드를 실제로 돌려 입력과 결과를 tests/data/decide/ 아래 .json·.jsonl 로 저장한다.
+ *   2) 이 파일이 같은 입력을 C++ 에 넣고 결과를 json_close(부동소수 허용 오차)로 비교한다.
+ *   기대값을 손으로 쓰지 않아도 되어 넓은 입력 공간을 싸게 덮는다. 단 "Python 이 맞다"를 전제로 하므로
+ *   Python 의 버그도 그대로 옮겨진다(ARCHITECTURE §15). 난수 호출 순서까지 FixedRandom.expected 로 재현한다.
+ *   JSONL(한 줄에 JSON 하나) 형식은 줄 단위로 읽고 쓸 수 있어 큰 시나리오 목록에 알맞다.
+ * (언어/문법 설명) PI_TEST_DATA 는 CMake 가 -D 로 넣는 문자열 매크로다. std::string(매크로) + "/decide/" 로 경로를 만든다.
+ */
 #include <catch2/catch_test_macros.hpp>
 
 #include <set>
@@ -29,6 +41,7 @@ std::vector<json> load_lines(const std::string& name) {
     std::vector<json> out;
     std::istringstream in(read_text(kData + name));
     std::string line;
+    // (언어/문법 설명) std::getline 으로 한 줄씩 읽는다. JSONL 을 읽는 전형적인 반복문이다.
     while (std::getline(in, line))
         if (!line.empty()) out.push_back(json::parse(line));
     return out;
@@ -44,6 +57,7 @@ std::vector<msg::PointF> pts(const json& values) {
 
 json ipt(const msg::PointI& point) { return json::array({point.x, point.y}); }
 
+// (개발지식을 위한 설명) *_of 함수들은 Python 이 저장한 JSON 을 C++ 메시지 struct 로 바꾸는 역직렬화 helper 다. null 은 std::nullopt 로 옮긴다.
 std::optional<msg::BattleScene> scene_of(const json& value) {
     if (value.is_null()) return std::nullopt;
     msg::BattleScene scene;
@@ -64,6 +78,11 @@ std::optional<Observation> observation_of(const json& value) {
     return out;
 }
 
+/*
+ * (언어/문법 설명) 여러 문장짜리 매크로는 do { ... } while (false) 로 감싼다. 그래야 if (x) CHECK_JSON(...); else ... 처럼
+ *   한 문장 자리에 써도 안전하다. 줄 끝 백슬래시는 매크로를 다음 줄로 잇는다. UNSCOPED_INFO 는 다음 CHECK 실패 때 함께 출력할
+ *   맥락 문구다(Catch2). 함수가 아니라 매크로인 이유는 실패 위치(파일:줄)가 이 helper 가 아니라 호출한 곳으로 찍히게 하려는 것이다.
+ */
 // CHECK_JSON 은 json_close 로 비교하고 다르면 경로를 보여 줍니다.
 #define CHECK_JSON(actual, expected, context)                       \
     do {                                                            \
@@ -75,6 +94,7 @@ std::optional<Observation> observation_of(const json& value) {
 
 }  // namespace
 
+// (앱으로서 설명) 사냥 대상 고르기(nearest_index)가 무작위 후보에서 Python 과 같은 답을 낸다.
 TEST_CASE("nearest_index matches Python for random candidates") {
     const json cases = load("geometry.json").at("nearest");
     REQUIRE(cases.size() >= 1000);
@@ -91,6 +111,7 @@ TEST_CASE("nearest_index matches Python for random candidates") {
     CHECK(checked == static_cast<int>(cases.size()));
 }
 
+// (앱으로서 설명) 전투 조준점 당기기(lead) 계산이 Python 과 같다.
 TEST_CASE("lead_cursor and attack_cursor match Python for random segments") {
     const json geometry = load("geometry.json");
     for (const auto& c : geometry.at("lead")) {
@@ -107,6 +128,7 @@ TEST_CASE("lead_cursor and attack_cursor match Python for random segments") {
     }
 }
 
+// (앱으로서 설명) 화면 좌표계 변환 helper(frame·minimap·desktop)가 Python 과 같다.
 TEST_CASE("screen projection helpers match Python for random points") {
     const json geometry = load("geometry.json");
     for (const auto& c : geometry.at("project"))
@@ -116,6 +138,7 @@ TEST_CASE("screen projection helpers match Python for random points") {
     for (const auto& c : geometry.at("mean")) CHECK_JSON(point_json(mean_point(pts(c.at("points")))), c.at("expected"), c.dump());
 }
 
+// (앱으로서 설명) 체력바로 적 부대를 고르는 계산이 Python 과 같다.
 TEST_CASE("visible_enemy_group matches Python for random scenes") {
     const json cases = load("geometry.json").at("visible");
     int matched = 0;
@@ -138,6 +161,7 @@ TEST_CASE("visible_enemy_group matches Python for random scenes") {
     CHECK(matched > 50);
 }
 
+// (앱으로서 설명) 시점 이동 화살표 선택이 Python 과 같다.
 TEST_CASE("plan_approach matches Python for random projections, rates and blocked arrows") {
     const json all_approach = load("geometry.json").at("approach");
     for (const auto& c : all_approach) {
@@ -153,6 +177,7 @@ TEST_CASE("plan_approach matches Python for random projections, rates and blocke
     }
 }
 
+// (앱으로서 설명) 좌표 변환 최소제곱 fit·투영·클릭 지점이 Python 과 같다.
 TEST_CASE("ScreenMapping fit, project and click_target match Python") {
     const json all_fit = load("mapping.json").at("fit");
     for (const auto& c : all_fit) {
@@ -195,6 +220,7 @@ TEST_CASE("ScreenMapping fit, project and click_target match Python") {
     }
 }
 
+// (앱으로서 설명) 좌상단 보정 적용 결과(또는 거부 문구)가 Python 과 같다.
 TEST_CASE("CornerCalibration apply matches Python for random record sets") {
     int applied = 0;
     const json all_corner = load("mapping.json").at("corner");
@@ -222,6 +248,7 @@ TEST_CASE("CornerCalibration apply matches Python for random record sets") {
     CHECK(applied > 100);
 }
 
+// (앱으로서 설명) 전투 입력 설정을 시퀀스로 결합·검증한 결과가 Python 과 같다.
 TEST_CASE("battle input composition and validation match Python") {
     const json all_inputs = load("mapping.json").at("inputs");
     for (const auto& c : all_inputs) {
@@ -252,6 +279,7 @@ namespace {
 
 json optional_points(const std::optional<msg::PointF>& point) { return point ? point_json(*point) : json(); }
 
+// (개발지식을 위한 설명) camera_summary 는 상태 기계의 내부 상태를 JSON 으로 요약해 매 단계 Python 의 요약과 비교하게 한다(출력뿐 아니라 내부 상태까지 비교).
 json camera_summary(const BattleCamera& plan) {
     json groups;
     if (plan.groups) {
@@ -307,6 +335,7 @@ json camera_summary(const BattleCamera& plan) {
 
 }  // namespace
 
+// (앱으로서 설명) 무작위 전투 시나리오를 단계별로 재생해 BattleCamera 의 출력과 내부 상태가 Python 과 똑같은지 본다.
 TEST_CASE("BattleCamera replays random battle scenarios exactly like Python") {
     const auto scenarios = load_lines("battle_camera.jsonl");
     REQUIRE(scenarios.size() >= 20);
@@ -415,6 +444,7 @@ msg::Phase phase_of(const std::string& name) {
     throw std::invalid_argument(name);
 }
 
+// (언어/문법 설명) 클래스 템플릿 인자 T 를 받는 함수 템플릿이다. JSON null 이면 빈 optional, 아니면 T 로 꺼낸다.
 template <class T>
 std::optional<T> opt(const json& value) {
     return value.is_null() ? std::nullopt : std::optional<T>(value.get<T>());
@@ -496,6 +526,7 @@ json hunter_summary(const Hunter& h) {
 
 }  // namespace
 
+// (앱으로서 설명) 무작위 필드 시나리오를 재생해 Hunter 의 제출·상태가 Python 과 똑같은지 본다.
 TEST_CASE("Hunter replays random field scenarios exactly like Python") {
     const auto scenarios = load_lines("hunter.jsonl");
     REQUIRE(scenarios.size() >= 20);

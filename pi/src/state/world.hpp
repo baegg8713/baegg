@@ -1,3 +1,13 @@
+/*
+ * [파일 개요] src/state/world.hpp
+ * (앱으로서 설명) 게임 서버가 보낸 패킷으로 재구성한 "게임 세계(월드)" 모델입니다.
+ *   누가(본캐 ID) 어느 맵에 있고, 주변 몬스터·유저가 어디에 무슨 유형으로 있는지, 지금 전투 대기/진입/종료 중인지, 다른 유저가 어떤 몬스터와
+ *   교전 중인지, 포만감·경험치가 얼마인지를 담습니다. 자동 사냥(Hunter)이 "어느 몬스터를 우클릭할지" 고르는 재료가 모두 여기서 나옵니다.
+ *   흐름: PacketInterpreter --PacketEvent--> StateModel → CharacterState::apply → GameState::apply → 스냅숏(StateSnapshot).
+ * (개발지식을 위한 설명) 이벤트 소싱과 비슷한 구조입니다. 상태를 직접 받는 것이 아니라 사건(event)을 순서대로 적용(apply)해 상태를 만듭니다.
+ *   그래서 같은 패킷 기록을 다시 넣으면 같은 상태가 재현되고, Python 판과 골든 비교(tests/data/state/golden.jsonl)가 가능합니다.
+ * (언어/문법 설명) 이 헤더는 std::optional·std::unordered_map·std::map·std::pair 를 이용한 데이터 모델링 예시입니다.
+ */
 // 패킷에서 만든 월드 모델입니다(Python legacy/pi_app/world.py 의 GameState, Entity).
 // 서버(TCP 8000)가 보낸 S2C 사건으로 세션·본캐 ID·맵·엔티티 좌표/유형, 전투 대기·진입·종료 신호,
 // 다른 유저와 몬스터의 교전 신호, 포만감·경험치를 갱신한다. 시각 stamp 는 패킷 캡처 epoch 초다.
@@ -15,6 +25,12 @@
 
 namespace pi::state {
 
+/*
+ * (앱으로서 설명) 화면 속 객체(몬스터, 다른 유저, 내 캐릭터) 하나. type_code 로 몬스터/유저를 구분하고, moved_at 으로 "최근에 실제로 움직였는지" 를 봅니다.
+ *   자동 사냥은 최근 0.5초 안에 움직이지 않은 몬스터(다른 전투에 묶였을 가능성)를 클릭 대상에서 뺍니다(targeting::exclusion_reason).
+ * (개발지식을 위한 설명) 부분 갱신 데이터 모델: 패킷마다 일부 필드만 오므로 "모름" 과 "0" 을 구분해야 합니다. 그래서 optional 을 씁니다.
+ * (언어/문법 설명) std::optional<int> x; 는 기본으로 "값 없음" 상태로 시작합니다.
+ */
 // Entity 는 객체 하나의 마지막 좌표·수신 시각·유형입니다(Python world.Entity).
 // 패킷마다 일부 필드만 오므로(위치만, 유형만) 모두 비어 있을 수 있게 optional 로 둡니다.
 // x,y: 게임 좌표, seen: 마지막 좌표 수신 epoch 초, moved_at: 좌표가 실제로 바뀐 마지막 시각.
@@ -32,6 +48,15 @@ struct Entity {
 // 짝 신호 해석·유형 기억·전투 종료 추정에서 유형이 확인된 몬스터만 믿으려고 존재합니다.
 bool is_typed_monster(const Entity& entity);
 
+/*
+ * (앱으로서 설명) 맵 위 모든 객체를 ID(16비트)로 찾는 표입니다. 순서까지 기억하는 이유는 "같은 거리의 몬스터가 둘이면 먼저 본 것을 고른다" 같은
+ *   동률 규칙이 Python 판과 같아야 하기 때문입니다.
+ * (개발지식을 위한 설명) 삽입 순서 보존 맵 = "순서 배열(vector) + 해시 표(unordered_map)". 조회는 O(1), 순회는 삽입 순서입니다.
+ *   개별 삭제가 없다는 사용 패턴(통째로만 비움) 덕분에 이렇게 단순하게 만들 수 있었습니다. 요구 사항에 맞춰 자료구조를 고르는 좋은 예입니다.
+ * (언어/문법 설명) find 가 const/non-const 두 벌 있는 것은 "const 오버로드" 관용구입니다. const 객체에서는 const Entity* 를, 아니면 Entity* 를 돌려줍니다.
+ *   Entity& 반환(get_or_insert)은 표 안의 원소를 직접 고칠 수 있게 참조를 주는 것입니다.
+ *   unordered_map 원소의 참조는 삽입·재해시(rehash)에도 유효하지만 clear() 로 지우면 무효가 되므로 오래 쥐지 않습니다.
+ */
 // EntityTable 은 처음 넣은 순서를 지키는 ID → Entity 표입니다.
 // Python dict 의 삽입 순서를 스냅숏 entities 순서로 그대로 내보내야 하고(가까운 대상 고르기의 동률 처리 등),
 // 원본은 엔티티를 하나씩 지우지 않고 통째로만 비우므로 순서 배열 + 해시 표로 충분합니다.
@@ -56,7 +81,7 @@ public:
 
     // order 는 삽입 순서의 ID 목록입니다.
     // 스냅숏을 만들 때 Python dict 와 같은 순서로 내보내려고 공개합니다.
-    const std::vector<std::uint16_t>& order() const { return order_; }
+    const std::vector<std::uint16_t>& order() const { return order_; }  // (언어/문법 설명) 클래스 안에 정의한 멤버 함수는 암시적으로 inline. const 참조를 돌려줘 복사 없이 읽기만 허용
 
     // size 는 엔티티 수입니다(테스트·진단용).
     // 스냅숏 벡터의 용량을 미리 잡는 데도 씁니다.
@@ -67,6 +92,10 @@ private:
     std::unordered_map<std::uint16_t, Entity> entities_;
 };
 
+/*
+ * (앱으로서 설명) "다른 유저가 이 몬스터와 싸우려는 중" 이라는 신호입니다. 자동 사냥이 남이 잡으려는 몬스터를 클릭하지 않게 합니다.
+ * (개발지식을 위한 설명) 시간 기반 상태(TTL): 신호가 온 시각(stamp)과 유지 시간(hold_s)을 함께 저장해, 시간이 지나 실제 이동이 보이면 해제합니다.
+ */
 // EngagementState 는 몬스터 하나에 걸린 교전 신호입니다(Python engagements[id] dict).
 // actor 가 비어 있으면 상대 미확인이다. stamp 뒤 hold_s 가 지난 뒤의 실제 이동에서만 교전을 푼다.
 struct EngagementState {
@@ -91,6 +120,17 @@ struct ConfirmedTarget {
     int subtype = 0;
 };
 
+/*
+ * (앱으로서 설명) 월드 모델 본체입니다. 상태는 두 수명으로 나뉩니다.
+ *   - 세션 단위(session, server_ip, clock): TCP 연결이 바뀔 때만 바뀐다.
+ *   - 캐릭터 단위(player ~ last_gains): 캐릭터 선택·새 세션 때 reset_character 로 통째로 지운다.
+ *   필드 이름이 곧 게임 개념입니다: battle(전투 중), waiting_since(전투 대기 시작), allies/opponents(전투 로스터), satiety(포만감),
+ *   wait_signals/engagements(다른 유저의 교전 신호) 등.
+ * (개발지식을 위한 설명) 멤버를 public 으로 열어 CharacterState 가 직접 읽고 고칩니다. 캡슐화보다 원본(Python)과의 1:1 대조를 택한 설계 결정입니다.
+ *   이 객체는 엔진 스레드만 만지므로 락이 없습니다(ARCHITECTURE §6).
+ * (언어/문법 설명) 생성자 GameState() 는 .cpp 에서 정의합니다(reset_character 를 불러 초기 상태를 만든다).
+ *   std::map 은 키 정렬, std::unordered_map 은 해시 기반(순서 없음)입니다. 정렬 순서가 결과에 영향을 주는 opponents 만 map 을 씁니다.
+ */
 // GameState 는 한 게임 세션의 객체·전투 신호를 담는 월드 모델입니다(Python world.GameState).
 // 캐릭터 상태 머신(CharacterState)이 반영 전후를 비교해 전투 진입·종료를 판정하므로 월드 갱신만 따로 둡니다.
 // 세션이 바뀌면 캐릭터 단위 상태를 모두 초기화합니다. 멤버는 CharacterState 가 직접 읽고 고친다(원본과 같은 관계).
@@ -139,7 +179,7 @@ public:
     std::unordered_map<std::uint16_t, double> wait_signals;
     std::unordered_map<std::uint16_t, double> paired_wait_signals;
     std::unordered_map<std::uint16_t, EngagementState> engagements;
-    std::optional<std::pair<std::uint16_t, double>> pending_wait_actor;
+    std::optional<std::pair<std::uint16_t, double>> pending_wait_actor;  // (앱으로서 설명) 짝 신호의 앞쪽(유저 ID, 시각). 20ms 안에 몬스터 ID 가 오면 교전 짝이 된다
     std::vector<int> pending_roster;
     double roster_time = 0;
     std::optional<int> satiety;

@@ -1,11 +1,32 @@
+/*
+ * [파일 개요] adapters/screen/screen_adapter.cpp
+ *
+ * (앱으로서 설명)
+ *   ScreenAdapter 구현. 노트북 송신기(send_gersang.py)와의 TCP 대화를 모두 여기서 한다.
+ *     생성자: 10.42.1.1:9001 에 bind/listen, 리슨 스레드·커서 마감 스레드 시작.
+ *     listen_loop: 연결을 기다리고(accept) serve 로 넘기며, 끊기면 다시 기다린다.
+ *     serve: [커서 질의 처리] → [지금 요청 조건 확인] → [시각이 되면 'F'/'R' 요청 → 헤더+JPEG 수신 → FrameReceived 발행] 반복.
+ *     check_cursor: 'X' 를 보내 Windows 실제 커서 좌표를 받아 HID 가 옮긴 위치와 비교한다.
+ *
+ * (개발지식을 위한 설명)
+ *   - 블로킹 소켓 + poll(2) 로 타임아웃을 구현한다: poll 로 "읽을/쓸 수 있을 때까지 최대 N ms" 기다린 뒤 recv/send.
+ *   - TCP 는 메시지 경계가 없는 바이트 스트림이라 recv 가 일부만 돌려줄 수 있다. read_exact 로 정확히 n 바이트를 모은다.
+ *   - 오류 처리 전략: 연결 하나의 어떤 오류든 ConnectionLost 예외로 serve 밖까지 던져 그 연결만 닫고 재대기.
+ *   - TCP_NODELAY: Nagle 알고리즘을 끄고 작은 요청 바이트('F')를 바로 보낸다(지연 최소화).
+ *   - 프레임 요청 속도 제어: due(다음 요청 시각)를 interval 씩 늘리되, 늦어졌으면 최대 반 간격만 당겨 몰림을 막는다.
+ *
+ * (언어/문법 설명)
+ *   사용자 정의 예외(struct ConnectionLost : std::runtime_error), 상속 생성자(using ...::runtime_error),
+ *   reinterpret_cast(소켓 주소 구조체 변환), std::erase_if(C++20), throw; (현재 예외 다시 던지기) 등이 나온다.
+ */
 #include "adapters/screen/screen_adapter.hpp"
 
 #include <arpa/inet.h>
-#include <netdb.h>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
-#include <poll.h>
-#include <sys/socket.h>
+#include <netdb.h>        // (개발지식을 위한 설명) getaddrinfo: 호스트·포트 문자열 → 소켓 주소 구조체
+#include <netinet/in.h>   // (개발지식을 위한 설명) sockaddr_in, ntohs 등 IPv4 주소 정의
+#include <netinet/tcp.h>  // (개발지식을 위한 설명) TCP_NODELAY
+#include <poll.h>         // (개발지식을 위한 설명) poll: fd 가 준비될 때까지 기다리기
+#include <sys/socket.h>   // (개발지식을 위한 설명) socket/bind/listen/accept/send/recv/shutdown
 #include <unistd.h>
 
 #include <algorithm>
@@ -25,6 +46,8 @@ namespace {
 
 // ConnectionLost 는 연결 하나를 버려야 하는 오류입니다(Python EOFError·OSError·ValueError·ConnectionError).
 // 이 예외는 serve 밖으로 나가 그 연결만 닫고 다음 연결을 기다리게 한다.
+// (언어/문법 설명) struct 도 class 처럼 상속할 수 있다(기본 접근이 public 이라는 점만 다르다).
+//   using std::runtime_error::runtime_error; 는 부모 생성자를 그대로 물려받는 "상속 생성자"(C++11)다.
 struct ConnectionLost : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
@@ -58,6 +81,12 @@ std::string os_error(int error) { return "[Errno " + std::to_string(error) + "] 
 
 // wait_fd 는 fd 가 events 가 될 때까지 최대 seconds 초 기다립니다. 준비되면 true.
 // 소켓 타임아웃(Python settimeout)을 poll 로 구현한다. EINTR 는 남은 시간으로 다시 기다린다.
+/*
+ * (개발지식을 위한 설명) poll(fds, 개수, 타임아웃ms): 반환값 >0 준비됨, 0 시간 초과, <0 오류.
+ *   events 에 POLLIN(읽을 데이터 있음/상대가 닫음) 또는 POLLOUT(쓸 공간 있음)을 준다.
+ *   시그널로 끊기면(EINTR) 마감 시각까지 남은 시간으로 다시 기다린다(마감 기반 재시도 패턴).
+ * (언어/문법 설명) pollfd p{fd, events, 0}; 은 C 구조체를 중괄호로 필드 순서대로 초기화(집합체 초기화).
+ */
 bool wait_fd(int fd, short events, double seconds) {
     double deadline = mono() + seconds;
     for (;;) {
@@ -72,6 +101,7 @@ bool wait_fd(int fd, short events, double seconds) {
 
 // send_all 은 bytes 를 모두 보냅니다(Python sendall). 타임아웃·오류면 ConnectionLost.
 // 요청 바이트가 반쯤만 나가면 송신기와 프로토콜이 어긋나므로 끝까지 보내거나 연결을 버린다.
+// (개발지식을 위한 설명) MSG_NOSIGNAL: 상대가 끊은 소켓에 쓸 때 SIGPIPE 시그널(기본 동작은 프로세스 종료!) 대신 EPIPE 오류를 받는다.
 void send_all(int fd, const std::vector<std::uint8_t>& bytes, double timeout) {
     std::size_t sent = 0;
     while (sent < bytes.size()) {
@@ -88,6 +118,8 @@ void send_all(int fd, const std::vector<std::uint8_t>& bytes, double timeout) {
 // read_exact 는 정확히 n 바이트를 받습니다(receive_gersang.read_exact).
 // TCP recv 는 요청보다 적게 돌려줄 수 있어 헤더·본문 경계를 지키려면 다 찰 때까지 반복해야 한다.
 // 상대가 닫으면 'sender disconnected', 한 번의 recv 가 timeout 초 넘게 기다리면 'timed out'.
+// (개발지식을 위한 설명) recv 가 0 을 돌려주면 상대가 연결을 정상 종료(FIN)했다는 뜻이다.
+// (언어/문법 설명) std::vector<std::uint8_t> data(n); 은 n 개를 0 으로 채운 벡터. 소괄호 생성자에 주의(중괄호면 원소 1개 n).
 std::vector<std::uint8_t> read_exact(int fd, std::size_t n, double timeout) {
     std::vector<std::uint8_t> data(n);
     std::size_t got = 0;
@@ -101,14 +133,14 @@ std::vector<std::uint8_t> read_exact(int fd, std::size_t n, double timeout) {
         }
         got += static_cast<std::size_t>(k);
     }
-    return data;
+    return data;  // (언어/문법 설명) 지역 벡터 반환은 이동(또는 복사 생략, NRVO)되어 복사 비용이 없다.
 }
 
 // get_be64 는 big-endian u64 를 읽습니다.
 // 헤더의 sequence·sender_ns 가 network byte order 다.
 std::uint64_t get_be64(const std::uint8_t* p) {
     std::uint64_t v = 0;
-    for (int i = 0; i < 8; ++i) v = (v << 8) | p[i];
+    for (int i = 0; i < 8; ++i) v = (v << 8) | p[i];  // (개발지식을 위한 설명) 앞 바이트부터 8비트씩 밀어 넣는다
     return v;
 }
 
@@ -120,6 +152,16 @@ std::uint32_t get_be32(const std::uint8_t* p) {
 
 }  // namespace
 
+/*
+ * (앱으로서 설명) 조립 때 한 번. 구독 4개 등록 → 서버 소켓 열기 → 성공하면 "노트북 연결 대기" 상태와 리슨 스레드,
+ *   실패하면(포트 사용 중, 10.42.1.1 주소가 없음 등) "영상 수신 시작 실패" 상태를 UI 에 알린다. 앱은 계속 뜬다.
+ * (개발지식을 위한 설명) TCP 서버 소켓 순서: getaddrinfo → socket → setsockopt(SO_REUSEADDR) → bind → listen.
+ *   SO_REUSEADDR 은 앱을 재시작할 때 이전 연결의 TIME_WAIT 때문에 bind 가 실패(EADDRINUSE)하지 않게 한다.
+ *   listen(fd, 1): 대기열 1 — 노트북 하나만 받는다. getsockname 으로 실제 포트(port 0 이었을 때)를 알아낸다.
+ *   ntohs: network-to-host short, big-endian 포트 번호를 CPU 순서로 바꾼다.
+ * (언어/문법 설명) reinterpret_cast<sockaddr*>(&bound): sockaddr_in* 를 범용 sockaddr* 로 보는 저수준 형 변환.
+ *   소켓 API 가 C 식 "구조체 상속 흉내" 를 쓰기 때문에 필요하다.
+ */
 ScreenAdapter::ScreenAdapter(bus::Bus& bus, ScreenOptions options) : bus_(bus), options_(std::move(options)) {
     bus_.subscribe<msg::FramePolicy>([this](const msg::FramePolicy& m) { on_policy(m); });
     bus_.subscribe<msg::RequestReasonFrame>([this](const msg::RequestReasonFrame& m) { on_reason(m); });
@@ -128,9 +170,9 @@ ScreenAdapter::ScreenAdapter(bus::Bus& bus, ScreenOptions options) : bus_(bus), 
 
     std::string failure;
     addrinfo hints{};
-    hints.ai_family = AF_INET;
-    hints.ai_socktype = SOCK_STREAM;
-    hints.ai_flags = AI_PASSIVE;
+    hints.ai_family = AF_INET;        // (개발지식을 위한 설명) IPv4
+    hints.ai_socktype = SOCK_STREAM;  // (개발지식을 위한 설명) TCP
+    hints.ai_flags = AI_PASSIVE;      // (개발지식을 위한 설명) 서버용(bind 할) 주소
     addrinfo* found = nullptr;
     std::string port = std::to_string(options_.port);
     int rc = ::getaddrinfo(options_.host.empty() ? nullptr : options_.host.c_str(), port.c_str(), &hints, &found);
@@ -152,7 +194,7 @@ ScreenAdapter::ScreenAdapter(bus::Bus& bus, ScreenOptions options) : bus_(bus), 
             bound_port_ = ntohs(bound.sin_port);
             listener_ = fd;
         }
-        ::freeaddrinfo(found);
+        ::freeaddrinfo(found);  // (개발지식을 위한 설명) getaddrinfo 가 할당한 결과 목록 해제
     }
     if (listener_ < 0) {
         // Python run 의 바깥 except OSError 와 같다: 상태 문구로 알리고 수신하지 않는다.
@@ -162,7 +204,7 @@ ScreenAdapter::ScreenAdapter(bus::Bus& bus, ScreenOptions options) : bus_(bus), 
         set_status(false, "노트북 연결 대기");
         listen_thread_ = std::thread([this] { listen_loop(); });
     }
-    deadline_thread_ = std::thread([this] { cursor_deadlines(); });
+    deadline_thread_ = std::thread([this] { cursor_deadlines(); });  // (앱으로서 설명) 수신 실패여도 커서 확인 요청에 "미연결" 로 답해야 하므로 항상 띄운다
 }
 
 ScreenAdapter::~ScreenAdapter() { stop(); }
@@ -179,8 +221,14 @@ void ScreenAdapter::stop() {
 
 // request_stop 은 멈춤 표시를 세우고 막혀 있는 대기·읽기를 깨웁니다(Python feed.stop.set()).
 // msg::Shutdown 에서도 불리므로 join 하지 않는다(엔진 스레드를 막지 않게).
+/*
+ * (개발지식을 위한 설명) 빈 블록 { lock_guard lock(stop_mutex_); } 는 "잃어버린 깨움(lost wakeup)" 방지용이다.
+ *   대기 쪽이 조건(stopping_)을 확인한 직후·잠들기 직전 사이에 notify 가 오면 놓칠 수 있는데,
+ *   같은 mutex 를 한 번 잡았다 풀면 대기 쪽이 확실히 잠든 뒤(또는 확인 전)에 notify 하게 된다.
+ *   shutdown(SHUT_RDWR) 은 다른 스레드의 블로킹 recv/poll 을 즉시 깨운다(close 와 달리 fd 번호 재사용 위험이 없다).
+ */
 void ScreenAdapter::request_stop() {
-    stopping_ = true;
+    stopping_ = true;  // (언어/문법 설명) atomic<bool> 에 대입은 원자적 store
     {
         std::lock_guard lock(stop_mutex_);
     }
@@ -191,6 +239,8 @@ void ScreenAdapter::request_stop() {
 
 // wait_stop 은 최대 seconds 초 기다리고, 그 사이 멈춤이 요청되면 true 를 돌려줍니다(Python stop.wait).
 // 요청 간격 대기 중에도 종료에 바로 반응하게 한다.
+// (언어/문법 설명) wait_for(lock, 시간, 조건자): 조건이 참이 되거나 시간이 지나면 깨어 조건자의 결과를 돌려준다.
+//   stopping_.load() 는 atomic 값을 원자적으로 읽는다.
 bool ScreenAdapter::wait_stop(double seconds) {
     std::unique_lock lock(stop_mutex_);
     return stop_wake_.wait_for(lock, std::chrono::duration<double>(std::max(0.0, seconds)),
@@ -199,9 +249,10 @@ bool ScreenAdapter::wait_stop(double seconds) {
 
 // on_policy 는 판단 계층의 새 요청 조건을 받습니다(Python FrameInterpretation.configure 의 요청 부분).
 // policy_id 가 바뀔 때만 새 token 을 붙여, 같은 조건에서는 진행 중인 한 장 요청(once)이 다시 나가지 않게 한다.
+// (앱으로서 설명) 예: 필드에서 전투로 바뀌면 판단 계층이 FPS 10·판독 Pattern 인 새 FramePolicy 를 보낸다.
 void ScreenAdapter::on_policy(const msg::FramePolicy& policy) {
     std::lock_guard lock(mutex_);
-    if (!has_policy_ || policy.policy_id != policy_.policy_id) policy_token_ = next_token_++;
+    if (!has_policy_ || policy.policy_id != policy_.policy_id) policy_token_ = next_token_++;  // (언어/문법 설명) 후위 증가: 현재 값을 쓰고 그 뒤 1 올린다
     has_policy_ = true;
     policy_ = policy;
 }
@@ -215,6 +266,12 @@ void ScreenAdapter::on_reason(const msg::RequestReasonFrame&) {
 
 // on_cursor 는 커서 확인 요청을 대기열에 넣습니다(Python confirm_cursor 의 put_nowait).
 // 대기열이 차 있으면 기다리지 않고 바로 실패를 돌려준다. 결과는 소켓 스레드나 마감 스레드가 정확히 한 번 보낸다.
+/*
+ * (앱으로서 설명) HID 실행 스레드가 마우스를 goto 로 옮긴 뒤 클릭 전에 보내는 요청. "정말 그 자리에 커서가 있나?"
+ *   확인되지 않으면 HID 는 클릭하지 않고 cursor_unconfirmed 로 끝낸다(엉뚱한 곳 클릭 방지).
+ * (언어/문법 설명) std::make_shared<CursorCheck>() 는 객체와 참조 카운트를 한 번의 할당으로 만드는 권장 방식이다.
+ *   같은 shared_ptr 를 두 큐(cursor_queue_, cursor_pending_)에 넣어 한 객체를 공유한다.
+ */
 void ScreenAdapter::on_cursor(const msg::CursorCheckRequest& request) {
     auto check = std::make_shared<CursorCheck>();
     check->request = request;
@@ -231,6 +288,8 @@ void ScreenAdapter::on_cursor(const msg::CursorCheckRequest& request) {
 
 // current_request 는 소켓 스레드가 지금 보낼 요청 조건입니다(Python request()).
 // 거절 사진 요청이 걸려 있으면 일반 요청보다 먼저 사진 한 장이 오게 그것을 돌려준다.
+// (언어/문법 설명) 반환형 ScreenAdapter::Request: 클래스 밖에서 정의할 때 중첩 타입은 클래스 이름으로 한정해야 한다.
+//   *reason_token_ 은 optional 안의 값을 꺼내는 역참조 연산자다.
 ScreenAdapter::Request ScreenAdapter::current_request() {
     std::lock_guard lock(mutex_);
     if (reason_token_) {
@@ -246,6 +305,7 @@ ScreenAdapter::Request ScreenAdapter::current_request() {
 
 // set_status 는 연결 상태 문구가 바뀌었을 때만 FeedStatus 를 보냅니다.
 // 같은 문구를 반복해 보내 UI·진단이 불필요하게 갱신되지 않게 한다.
+// (앱으로서 설명) FeedStatus 는 UI 상단의 "노트북 연결됨/대기" 표시와, 해석·판단 계층의 연결 세대 확인에 쓰인다.
 void ScreenAdapter::set_status(bool connected, const std::string& text) {
     std::uint64_t connection = 0;
     {
@@ -264,6 +324,8 @@ void ScreenAdapter::set_status(bool connected, const std::string& text) {
 
 // flush_preview 는 미리보기 JPEG 가 있고 마지막 전송 뒤 0.1초가 지났으면 LatestPreview 로 보냅니다.
 // 20 FPS 로 받아도 UI 에는 최대 10Hz 로만 보내되, 마지막 한 장은 늦게라도 보낸다.
+// (개발지식을 위한 설명) 스로틀링(throttling): 빠른 이벤트를 일정 간격으로 솎아 소비자 부담을 줄인다.
+// (언어/문법 설명) preview_ 는 shared_ptr(msg::Bytes)라 if (!preview_) 로 비었는지 보고, reset() 으로 비운다.
 void ScreenAdapter::flush_preview(bool force) {
     if (!preview_) return;
     double now = mono();
@@ -275,6 +337,12 @@ void ScreenAdapter::flush_preview(bool force) {
 
 // listen_loop 는 리슨 스레드 본문으로, 연결을 받아 serve 하고 끊기면 다시 기다리기를 멈출 때까지 반복합니다(Python run).
 // 송신기 재시작·네트워크 끊김이 앱 재시작 없이 회복되게, 연결 하나의 오류는 그 연결만 버린다.
+/*
+ * (앱으로서 설명) 노트북 송신기를 껐다 켜도 Pi 앱은 그대로 두면 된다 — 이 루프가 다시 받아 준다.
+ * (개발지식을 위한 설명) accept 를 바로 부르면 무한히 막혀 종료에 반응하지 못하므로, poll 0.3초로 기다렸다가
+ *   준비됐을 때만 accept4 한다. accept4 는 accept + 플래그(SOCK_CLOEXEC)를 한 번에 설정하는 리눅스 함수다.
+ *   연결이 끝나면 connection_ 세대를 올려 끊긴 연결의 늦은 프레임을 다른 계층이 버리게 한다.
+ */
 void ScreenAdapter::listen_loop() {
     while (!stopping_) {
         bool ready = false;
@@ -288,7 +356,7 @@ void ScreenAdapter::listen_loop() {
         int fd = ::accept4(listener_, nullptr, nullptr, SOCK_CLOEXEC);
         if (fd < 0) continue;
         int one = 1;
-        ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+        ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);  // (개발지식을 위한 설명) Nagle 끄기: 1바이트 요청도 즉시 전송
         {
             std::lock_guard lock(conn_mutex_);
             conn_fd_ = fd;
@@ -319,6 +387,14 @@ void ScreenAdapter::listen_loop() {
 
 // check_cursor 는 커서 위치를 마감까지 반복 질의하고 결과를 보냅니다(Python check_desktop_cursor).
 // supported 가 false(구버전 송신기)면 묻지 않고 바로 실패를 돌려준다. 소켓 오류는 결과를 보낸 뒤 다시 던져 연결을 끊는다.
+/*
+ * (앱으로서 설명) 'X' → 응답 9바이트 '!Bii'(valid 1B, x 4B, y 4B). 목표와 ±3px 이내면 확인 성공.
+ *   아직 커서가 안 따라왔으면 15ms 뒤 다시 묻고, 마감(deadline_mono)이 지나면 "응답 시간 초과" 로 실패.
+ * (언어/문법 설명)
+ *   - send_all(fd, {'X'}, ...) 의 {'X'} 는 중괄호로 vector<uint8_t> 임시 객체를 만든다(initializer_list).
+ *   - static_cast<std::int32_t>(get_be32(...)) 로 부호 없는 32비트를 부호 있는 값으로 해석(음수 좌표 가능).
+ *   - catch 블록 안의 throw; 는 잡은 예외를 그대로 다시 던진다(결과는 보내고 연결 끊기는 바깥에 맡긴다).
+ */
 void ScreenAdapter::check_cursor(int fd, const std::shared_ptr<CursorCheck>& check, bool supported) {
     const auto& request = check->request;
     bool matched = false;
@@ -352,11 +428,13 @@ void ScreenAdapter::check_cursor(int fd, const std::shared_ptr<CursorCheck>& che
 
 // finish_cursor 는 커서 확인 결과를 한 번만 보냅니다.
 // 소켓 스레드와 마감 스레드가 같은 요청의 결과를 동시에 낼 수 있어 먼저 claim 한 쪽만 보낸다.
+// (언어/문법 설명) atomic::exchange(true) 는 값을 true 로 바꾸면서 "이전 값" 을 원자적으로 돌려준다.
+//   이전 값이 false 였던 단 한 스레드만 통과한다(락 없는 1회 실행 보장).
 void ScreenAdapter::finish_cursor(const std::shared_ptr<CursorCheck>& check, bool confirmed,
                                   std::optional<msg::PointI> actual, std::string detail) {
     if (check->claimed.exchange(true)) return;
     msg::CursorCheckResult result;
-    result.sequence_id = check->request.sequence_id;
+    result.sequence_id = check->request.sequence_id;  // (앱으로서 설명) HID 가 (sequence_id, step) 으로 자기 요청의 답인지 확인한다
     result.step = check->request.step;
     result.confirmed = confirmed;
     result.actual = actual;
@@ -367,6 +445,12 @@ void ScreenAdapter::finish_cursor(const std::shared_ptr<CursorCheck>& check, boo
 // cursor_deadlines 는 마감 스레드 본문으로, 마감 + 0.05초가 지나도록 결과가 없는 커서 확인을 실패로 끝냅니다.
 // Python confirm_cursor 의 Future 타임아웃(0.85s)과 같다. 송신기가 없거나 응답하지 않아도 HID 가 결과를 반드시 받게 한다.
 // 마감이 지난 요청도 대기열에서는 빼지 않는다(Python 과 같다: 소켓 스레드가 다음에 꺼내 버린다).
+/*
+ * (개발지식을 위한 설명) 감시자(watchdog) 스레드 패턴: 10ms 마다 깨어 마감이 지난 요청을 찾는다.
+ *   만료 목록을 락 안에서 모으고, 버스 발행(finish_cursor)은 락 밖에서 한다(락을 쥔 채 외부 호출을 하지 않는 원칙).
+ * (언어/문법 설명) std::erase_if(컨테이너, 조건자)는 C++20 함수로, 조건이 참인 원소를 지운다(erase-remove 관용구 대체).
+ *   람다 [&] 는 now·expired 를 참조로 캡처한다.
+ */
 void ScreenAdapter::cursor_deadlines() {
     while (!wait_stop(0.01)) {
         std::vector<std::shared_ptr<CursorCheck>> expired;
@@ -390,8 +474,24 @@ void ScreenAdapter::cursor_deadlines() {
 
 // serve 는 연결 하나에서 요청 조건에 맞춰 프레임을 한 장씩 요청·수신하고, 사이사이 커서 확인을 처리합니다(Python serve).
 // 첫 응답 전(negotiated=false)에는 송신기 기능을 모르므로 R·X 를 보내지 않고, rate 0 이어도 한 장은 받아 플래그를 확인한다.
+/*
+ * (앱으로서 설명) 화면 수신의 심장. 한 반복(iteration):
+ *   1) 미리보기 정리, 커서 확인 요청이 있으면 먼저 처리(HID 가 기다리는 중이라 우선)
+ *   2) 현재 요청 조건(token, FPS, 기록) 읽기. rate 0(쉼)이거나 한 장 요청이 이미 채워졌으면 25ms 쉬고 다시
+ *   3) due 시각까지 기다림 → 'F' 또는 'R'+기록ID(u64 big-endian 8바이트) 전송
+ *   4) 24바이트 헤더 수신 → magic/sequence/sender_ns/size 해석 → JPEG 본문 수신
+ *   5) FrameReceived(policy_id·connection·jpeg·timing) 발행. 거절 사진(reason)은 걸린 요청과 맞을 때만 발행.
+ * (개발지식을 위한 설명)
+ *   - token 비교로 "기다리는 사이 조건이 바뀌었나" 를 확인하고, 바뀌었으면 처음부터 다시 판단한다(낡은 결정 방지).
+ *   - 비트 마스크: wire_sequence & ~(플래그들) 로 상위 두 비트를 지워 순수 번호를 얻는다(~ 는 비트 반전).
+ *   - timing 필드(요청·수신 시각, sender_ns)는 지연 분석용 계측(instrumentation)이다.
+ * (언어/문법 설명)
+ *   - std::string magic(header.begin(), header.begin() + 4); 반복자 구간으로 문자열 생성.
+ *   - auto& timing = frame.timing; 참조 별칭으로 긴 이름을 줄여 필드를 채운다.
+ *   - for (int shift = 56; shift >= 0; shift -= 8) 로 u64 를 상위 바이트부터 8개로 쪼갠다(big-endian 직렬화).
+ */
 void ScreenAdapter::serve(int fd) {
-    send_all(fd, {'P'}, kFrameTimeoutS);
+    send_all(fd, {'P'}, kFrameTimeoutS);  // (앱으로서 설명) 인사 바이트 'P'. 송신기가 Pi 와 연결됐음을 안다
     cursor_connected_ = true;
     std::uint64_t connection = 0;
     {
@@ -449,6 +549,7 @@ void ScreenAdapter::serve(int fd) {
         }
         send_all(fd, command, kFrameTimeoutS);
         auto header = read_exact(fd, screen_detail::kHeaderSize, kFrameTimeoutS);
+        // (개발지식을 위한 설명) 헤더 배치: [0..3] magic, [4..11] sequence, [12..19] sender_ns, [20..23] size
         std::string magic(header.begin(), header.begin() + 4);
         std::uint64_t wire_sequence = get_be64(header.data() + 4);
         std::uint64_t sender_ns = get_be64(header.data() + 12);
@@ -470,10 +571,10 @@ void ScreenAdapter::serve(int fd) {
             once = request.token;
         }
         msg::FrameReceived frame;
-        frame.policy_id = policy.policy_id;
+        frame.policy_id = policy.policy_id;    // (앱으로서 설명) 어떤 요청 조건으로 받은 프레임인지(판독·판단이 낡은 것을 거른다)
         frame.connection = connection;
         frame.jpeg = jpeg;
-        frame.game_visible = magic == "GSC1";
+        frame.game_visible = magic == "GSC1";  // (앱으로서 설명) 거상 창이 보이는 화면인지
         frame.detail = detail;
         frame.requested_at = requested_at;
         frame.reason = request.reason;
@@ -489,7 +590,7 @@ void ScreenAdapter::serve(int fd) {
         timing.received_wall_ns = wall_ns();
         timing.frame_request = record ? "R" : "F";
         if (jpeg) {
-            preview_ = jpeg;
+            preview_ = jpeg;  // (개발지식을 위한 설명) shared_ptr 복사: JPEG 바이트는 공유되고 참조 카운트만 오른다
             preview_frame_id_ = frame_id_;
         }
         if (request.reason) {

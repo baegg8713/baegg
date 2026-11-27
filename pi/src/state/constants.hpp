@@ -1,3 +1,11 @@
+/*
+ * [파일 개요] src/state/constants.hpp
+ * (앱으로서 설명) 상태 계층(state/)이 "게임 상황 판정" 에 쓰는 시간 상수 모음입니다. 예: 몬스터 유형을 몇 초 기억할지, 교전 신호를 몇 초 유지할지.
+ *   패킷은 순간의 사건이므로, 사건을 "상태" 로 바꾸려면 얼마나 유지할지(hold time)를 정해야 하고 그 값이 여기 모여 있습니다.
+ * (개발지식을 위한 설명) 매직 넘버를 이름 있는 상수로 모으면 의미가 드러나고, 원본(Python)과 대조·조정하기 쉬워집니다.
+ *   단위(초)는 이름이 아니라 주석에 적혀 있으니 쓸 때 주의합니다. 시각은 패킷 캡처 시각(epoch 초) 기준입니다.
+ * (언어/문법 설명) 이 파일의 상수 이름이 UPPER_CASE 인 것은 Python 원본 이름을 그대로 옮겼기 때문입니다(다른 파일의 kCamelCase 관례와 다름).
+ */
 // 상태 계층이 쓰는 상수입니다(Python packet_monitor_core.MONSTER_TYPE_CANDIDATES, world.py·state.py 의 모듈 상수).
 // 상태 판정의 수치가 코드 곳곳에 흩어지지 않고, 원본 Python 상수와 한곳에서 대조할 수 있게 모읍니다.
 #pragma once
@@ -7,9 +15,10 @@
 namespace pi::state {
 
 // 몬스터·유저 유형 판정은 판단 계층도 쓰므로 common/game_types.hpp 에 한 벌만 둔다.
+// (언어/문법 설명) using 선언: 다른 namespace 의 이름을 이 namespace 에 끌어와 state::is_monster_type 으로도 부를 수 있게 한다
 using common::is_monster_type;
 using common::is_user_type;
-inline constexpr auto MONSTER_TYPE_CANDIDATES = common::kMonsterTypeCandidates;
+inline constexpr auto MONSTER_TYPE_CANDIDATES = common::kMonsterTypeCandidates;  // (언어/문법 설명) auto 로 원본 상수의 타입을 그대로 받는 별칭 상수
 
 // FIELD_TYPE_MEMORY_SECONDS 는 필드에서 확인한 몬스터 유형을 ID 별로 기억하는 시간(초)입니다.
 // 전투에서 돌아온 뒤 위치만 받은 몬스터의 유형을 복원하되, 오래되면 서버가 ID 를 재사용했을 수 있어 버립니다.

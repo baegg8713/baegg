@@ -1,5 +1,11 @@
 // 테스트 전용: Python 레코드 dict(JSON) 를 타입 있는 PacketEvent 로 바꾸는 helper 와 사건 생성 helper 입니다.
 // 상태 계층은 fields 를 읽지 않으므로, Python 레코드 형식의 골든 데이터를 넣으려면 decoded 를 타입으로 옮겨야 합니다.
+/*
+ * [파일 개요] tests/state/packet_json.hpp
+ * (개발지식을 위한 설명) 골든 데이터의 Python 레코드(dict)를 C++ 의 타입 있는 사건으로 바꾸는 변환기다.
+ *   운영 코드의 typed_event.cpp 와 비슷한 일을 하지만, 상태 테스트가 해석 계층을 링크하지 않도록 테스트 쪽에 따로 둔다
+ *   (테스트도 계층 include 규칙을 지킨다: tests/state 는 state·messages·bus·common 만 볼 수 있다).
+ */
 #pragma once
 
 #include <cstdint>
@@ -12,6 +18,7 @@ namespace pi::state::test {
 
 using msg::Json;
 
+// (언어/문법 설명) 키가 없거나 null 이면 std::nullopt, 아니면 int 값을 담은 optional 을 돌려준다.
 inline std::optional<int> opt_int(const Json& j, const char* key) {
     if (!j.contains(key) || j[key].is_null()) return std::nullopt;
     return j[key].get<int>();
@@ -19,6 +26,7 @@ inline std::optional<int> opt_int(const Json& j, const char* key) {
 
 inline msg::EntityRef entity_ref(const Json& j) {
     msg::EntityRef ref;
+    // (언어/문법 설명) json::value(키, 기본값) 은 키가 없을 때 기본값을 돌려준다. 0u 는 unsigned 리터럴이라 반환 타입이 unsigned 가 된다.
     ref.entity_id = j.value("entity_id", 0u);
     ref.x = opt_int(j, "x_candidate");
     ref.y = opt_int(j, "y_candidate");
@@ -29,6 +37,7 @@ inline msg::EntityRef entity_ref(const Json& j) {
 
 inline std::vector<msg::EntityRef> entity_refs(const Json& j, const char* key) {
     std::vector<msg::EntityRef> out;
+    // (언어/문법 설명) if·for 의 본문이 한 문장이면 중괄호를 생략할 수 있다(여기서는 for 전체가 if 의 본문).
     if (j.contains(key))
         for (const auto& item : j[key]) out.push_back(entity_ref(item));
     return out;
@@ -41,6 +50,7 @@ inline std::vector<int> ints(const Json& j, const char* key) {
     return out;
 }
 
+// (개발지식을 위한 설명) kind 문자열로 분기해 맞는 struct 를 만든다. return 값이 각기 다른 struct 여도 반환 타입 msg::Decoded(variant)로 암시적 변환된다.
 inline msg::Decoded decoded_from_json(const Json& d) {
     const std::string kind = d.value("kind", "");
     if (kind == "player_id_candidate") return msg::PlayerIdCandidate{d["entity_id"].get<std::uint32_t>()};
@@ -119,6 +129,7 @@ inline msg::PacketEvent packet_from_json(const Json& record, std::uint64_t captu
     meta.unix_s = record.value("unix_s", 0.0);
     meta.captured_mono = record.value("captured_monotonic", 0.0);
     if (record.contains("opcode") && record["opcode"].is_string())
+        // (언어/문법 설명) std::stoul(문자열, nullptr, 16) 은 "0x061B" 같은 16진수 문자열을 unsigned long 으로 바꾼다.
         meta.opcode = static_cast<std::uint16_t>(std::stoul(record["opcode"].get<std::string>(), nullptr, 16));
     meta.status = record.value("status", "decoded");
     const Json decoded = record.contains("decoded") ? record["decoded"] : Json::object();

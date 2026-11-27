@@ -1,3 +1,20 @@
+/*
+ * [파일 개요] decode.cpp — 프로토콜 역분석 결과를 코드로 옮긴 해석기 본체(이 계층에서 가장 큰 파일)
+ *
+ * (앱으로서 설명) 구조(아래에서 위로 읽으면 쉽다):
+ *   decode()                       ← 입구(파일 맨 끝). 포트·방향으로 아래 셋 중 하나로 보낸다.
+ *     ├ decode_4011()              ← 보조 연결: 캐릭터 시작 이름, 말하기(채팅), 이동 격자
+ *     ├ decode_c2s_8000()          ← 클라이언트 요청: XOR 마스크를 풀고 길이별로 전투 요청·복귀·화면 열기·공격 기록 판정
+ *     └ decode_s2c_8000()          ← 서버 응답: opcode 별 거대한 if-else 사슬. 모르면 decode_message()(오프라인 해석기)로
+ *   보조 함수: position_updates(0x03EE 좌표), decode_0407(맵 진입), experience_fields(경험치), uleb/read_varuint64_fields(가변 정수).
+ *   앱 판단에 직접 쓰는 opcode 는 ARCHITECTURE §7.1 표에 정리되어 있다(0x03EE 위치, 0x03F0 전투 진입/거절 코드, 0x308C·0x32DF·0x0FA4 전투 종료,
+ *   0x1772 포만감, 0x0619 전투모드, 0x061B 본캐 id, 0x0709/0x0407 맵 이동, 0x753A 캐릭터 선택 등).
+ *
+ * (개발지식을 위한 설명) 역분석 해석기의 방어적 설계:
+ *   - "opcode + 정확한 본문 길이 + 고정 바이트" 세 가지가 모두 맞을 때만 그 kind 로 인정한다(오탐 방지).
+ *   - 구조가 맞지 않으면 DecodeError 를 던져 decode_error 레코드로 남긴다(조용히 틀린 값을 쓰지 않음).
+ *   - 바이트 위치·조건·오류 문구가 Python 판과 완전히 같아야 골든 테스트(tests/data/packet/decode_cases.jsonl)를 통과한다.
+ */
 #include "decode.hpp"
 
 #include <cstdio>
@@ -18,8 +35,9 @@ bool is_ignored_opcode(std::uint32_t opcode) { return opcode == 0x2713 || opcode
 
 // screen_request 는 C2S 8바이트 요청의 opcode → 화면 이름입니다(Python SCREEN_REQUESTS).
 // 사용자가 어떤 창을 열었는지 표시하려는 것이고, 같은 화면이 여러 opcode 를 가질 수 있다. 없으면 nullptr.
+// (앱으로서 설명) 사용자가 게임에서 연 창(인벤토리·창고 등)을 로그·UI 에 표시하려는 표. 자동 입력 판단에는 쓰지 않는다.
 const char* screen_request(std::uint64_t code) {
-    static const std::map<std::uint64_t, const char*> table = {
+    static const std::map<std::uint64_t, const char*> table = {  // (언어/문법 설명) 함수 안 static const map: 첫 호출 때 한 번 만든다. 중괄호 목록 {{키, 값}, ...} 으로 초기화한다.
         {0x2FDE, "인벤토리"},       {0x2FDC, "공유물품 주막"}, {0x2FEF, "공유물품 주막"},
         {0x31AA, "정령 보관소"},    {0x3007, "옷장"},          {0x0B5B, "아이템 받기"},
         {0x326A, "상단 정보"},      {0x3257, "상단 정보"},     {0x32A2, "상단 토벌"},
@@ -35,7 +53,7 @@ const char* screen_request(std::uint64_t code) {
 // screen_response 는 S2C (opcode, 본문 길이) → 화면 이름입니다(Python SCREEN_RESPONSES).
 // 같은 opcode 라도 길이가 다르면 다른 메시지일 수 있어 길이까지 맞을 때만 화면 응답으로 본다. 없으면 nullptr.
 const char* screen_response(std::uint32_t opcode, std::size_t length) {
-    static const std::map<std::pair<std::uint32_t, std::size_t>, const char*> table = {
+    static const std::map<std::pair<std::uint32_t, std::size_t>, const char*> table = {  // (언어/문법 설명) pair 를 키로 쓰는 map. pair 는 operator< 가 있어 (opcode, length) 사전순으로 정렬된다.
         {{0x2FDF, 211}, "인벤토리"},   {{0x2FDD, 208}, "공유물품 주막"}, {{0x31AB, 16}, "정령 보관소"},
         {{0x3008, 804}, "옷장"},       {{0x326B, 1486}, "상단 정보"},    {{0x3258, 276}, "상단 정보"},
         {{0x32A3, 880}, "상단 토벌"},  {{0x32C2, 68}, "상단 연구"},      {{0x32AA, 1524}, "상단 상점"},
@@ -49,6 +67,7 @@ const char* screen_response(std::uint32_t opcode, std::size_t length) {
 
 // unmask 는 bytes 를 SHORT_CLIENT_MASK 로 반복 XOR 해 풉니다.
 // cyclic=false 면 Python zip 처럼 마스크 길이(17)까지만 풀고, true 면 마스크를 반복한다.
+// (개발지식을 위한 설명) XOR 마스크 풀기: out[i] = in[i] ^ key[i % 17]. 같은 연산을 두 번 하면 원본이 되는 XOR 의 성질을 이용한다.
 ByteVec unmask(ByteView bytes, bool cyclic) {
     std::size_t n = cyclic ? bytes.size() : std::min(bytes.size(), SHORT_CLIENT_MASK.size());
     ByteVec out(n);
@@ -60,6 +79,7 @@ ByteVec unmask(ByteView bytes, bool cyclic) {
 
 // obj 는 kind 와 complete 를 가진 결과 dict 를 만듭니다.
 // 거의 모든 결과가 이 두 키로 시작하므로 반복을 줄입니다(키 순서는 JSON 비교에 영향이 없다).
+// (언어/문법 설명) 기본 인자(= false): obj("x") 로 부르면 complete 가 false 다. complete=true 는 "모든 필드를 해석했다"는 뜻으로 status=decoded 가 된다.
 Json obj(const char* kind, bool complete = false) {
     return Json{{"kind", kind}, {"complete", complete}};
 }
@@ -78,6 +98,15 @@ Json entity_record(std::size_t offset, std::size_t length, ByteView body) {
 
 // decode_c2s_8000 은 C2S 8000 메시지의 분기입니다(마스크로 가린 클라이언트 요청).
 // 결과가 정해지면 true 와 함께 out 을 채운다(out 이 비면 기록하지 않는 메시지). 모르는 형식이면 false.
+/*
+ * (앱으로서 설명) 클라이언트(노트북의 거상)가 서버로 보낸 요청을 해석한다. 앱에 중요한 것:
+ *   - battle_start_request_candidate(24바이트, 마스크 푼 꼬리가 0): 전투 요청 → PacketEvidence 가 거절 판정 1단계로 기록.
+ *   - battle_return_request_candidate(꼬리 FFFF): 전투 복귀 요청, battle_marker 로 같은 전투인지 확인.
+ *   - battle_rejection_notice_candidate(0x30DE): 클라이언트가 띄운 '전투 불가' 알림 → 판단 계층이 20초 영상 기록.
+ *   - client_battle_records_candidate(72+44k 바이트): 전투 중 공격 기록 → 처치 수 추정.
+ * (개발지식을 위한 설명) C2S 메시지는 opcode 헤더가 따로 없어 "길이(8/12/16/24/72+44k)"와 마스크를 푼 앞 바이트로 종류를 가른다.
+ * (언어/문법 설명) DecodeOutput& out 은 출력 인자. 반환 bool 은 "이 함수가 결론을 냈는가", out 은 결론 내용이다.
+ */
 bool decode_c2s_8000(ByteView raw, DecodeOutput& out) {
     const std::size_t n = raw.size();
     // 24바이트: raw[19:23] 을 마스크 16~19번째로 풀어 모두 0 이면 전투 시작 요청, 뒤 2바이트가 FFFF 면 복귀 요청.
@@ -103,7 +132,7 @@ bool decode_c2s_8000(ByteView raw, DecodeOutput& out) {
         ByteView view(view_bytes);
         if (n == 8 && equals(sub(view, 2), {0, 0})) {
             std::uint64_t code = le(sub(view, 0, 2));
-            if (const char* screen = screen_request(code)) {
+            if (const char* screen = screen_request(code)) {  // (언어/문법 설명) if 안에서 포인터를 선언·검사: nullptr 이 아니면 참. screen 은 이 if 블록 안에서만 보인다.
                 Json result = obj("screen_request_candidate");
                 result["screen"] = screen;
                 result["opcode_raw"] = code;
@@ -177,6 +206,7 @@ bool decode_c2s_8000(ByteView raw, DecodeOutput& out) {
             out.result = std::move(result);
             return true;
         }
+        // (앱으로서 설명) 이 형태는 기록하지 않는다(out.result.reset() → 결과 없음 → drain 이 continue).
         if (n == 16 && equals(sub(view, 0, 4), {0x14, 0x27, 0, 0}) &&
             (equals(sub(view, 8, 10), {1, 0}) || equals(sub(view, 8, 10), {2, 0}))) {
             out.result.reset();
@@ -220,13 +250,14 @@ bool decode_c2s_8000(ByteView raw, DecodeOutput& out) {
     }
     // 72 + 44k 바이트: view[16:20]==0 이면 view[20:24] tick 과 44바이트(u32 11개) 레코드 반복.
     // 레코드 type 0x2043 이고 words[0]==5 이면 공격 보고로 보고 words[4] 로 words[5:8] 을 XOR 해 정규화한다.
+    // (개발지식을 위한 설명) 고정 머리 + 고정 크기 레코드 반복 구조는 "(전체 - 머리) % 레코드크기 == 0" 으로 먼저 걸러 낸다.
     if (n >= 72 && (n - 72) % 44 == 0) {
         ByteVec view_bytes = unmask(sub(raw, 3, n - 1), true);
         ByteView view(view_bytes);
         if (zeros(sub(view, 16, 20), 4)) {
             Json records = Json::array();
             for (std::size_t offset = 24; offset + 44 <= view.size(); offset += 44) {
-                std::uint32_t words[11];
+                std::uint32_t words[11];  // (언어/문법 설명) C 스타일 고정 배열(스택). 크기가 11 로 정해져 있어 vector 보다 가볍다.
                 Json words_json = Json::array();
                 for (int i = 0; i < 11; ++i) {
                     words[i] = static_cast<std::uint32_t>(le_at(view, offset + 4 * i, 4));
@@ -252,6 +283,11 @@ bool decode_c2s_8000(ByteView raw, DecodeOutput& out) {
 
 // decode_4011 은 보조 연결(4011)의 분기입니다(캐릭터 시작, 말하기, 주기 신호, 이동 격자).
 // 결과가 정해지면 true 와 out 을 채우고, 해당 없으면 false(이후 unknown 이 된다).
+/*
+ * (앱으로서 설명) 4011 포트는 말하기(채팅)·보조 기능 연결이다. aux_character_start_candidate 의 이름은 PlayerIdentity 가
+ *   본캐 id 를 찾는 데 쓰고, 귓속말/말하기는 로그·진단용이다.
+ * (개발지식을 위한 설명) 문자열 칸은 [길이 2B][cp949 바이트...][NUL] 형태라 길이와 마지막 0 을 함께 검사해 구조를 확인한다.
+ */
 bool decode_4011(ByteView raw, Direction direction, const GameLookup& lookup, DecodeOutput& out) {
     const std::size_t n = raw.size();
     // C2S: 캐릭터 시작(raw[2:4]=0x0001, raw[10:12]=뒤따르는 이름 길이, NUL 로 끝나는 cp949 이름).
@@ -269,6 +305,7 @@ bool decode_4011(ByteView raw, Direction direction, const GameLookup& lookup, De
         std::uint64_t sender_id = le_at(raw, 4, 4);
         std::size_t name_length = static_cast<std::size_t>(le_at(raw, 8, 2));
         std::size_t end = 10 + name_length;
+        // (언어/문법 설명) throw 는 예외를 던져 현재 함수를 즉시 빠져나간다. MonitorDecoder::drain 의 catch(DecodeError) 가 받는다.
         if (name_length < 2 || end + 4 > n || raw[end - 1] != 0) {
             throw DecodeError("반복 말하기 이름 길이 불일치");
         }
@@ -316,6 +353,7 @@ bool decode_4011(ByteView raw, Direction direction, const GameLookup& lookup, De
 
 // decode_0407 은 0x0407 맵 진입 스냅샷을 해석합니다.
 // body[12:14] 엔티티 수, body[14:16] 끝 12바이트 꼬리 레코드 수. 본캐 레코드 위치를 찾아 좌표·맵을 읽는다(type 0x42·0x43 은 플레이어 계열).
+// (앱으로서 설명) 0x0407 은 맵에 들어갈 때 오는 스냅샷. 내 캐릭터 레코드를 찾아 새 맵 이름과 내 좌표를 얻는다 → 상태 계층이 맵 변경으로 처리(map_transition_candidate).
 Json decode_0407(ByteView body, std::optional<std::uint32_t> player_id, const GameLookup& lookup) {
     const std::int64_t n = static_cast<std::int64_t>(body.size());
     std::uint64_t entities = le_at(body, 12, 2);
@@ -374,17 +412,26 @@ Json decode_0407(ByteView body, std::optional<std::uint32_t> player_id, const Ga
 
 // decode_s2c_8000 은 S2C 8000 메시지의 opcode 분기입니다(raw[3:7] opcode, raw[7:] 본문).
 // 무시 opcode 면 result 가 빈 DecodeOutput 을, 그 밖은 결과 dict 를 돌려준다. 모르는 opcode 는 decode_message 로 넘긴다.
+/*
+ * (앱으로서 설명) 서버→클라이언트 본 연결 메시지 해석. 긴 if-else 사슬의 각 가지가 opcode 하나(또는 같은 opcode 의 길이별 변형)다.
+ *   자동 사냥·전투에 핵심인 가지(주석으로 표시): 0x03EE 위치, 0x0619 전투모드, 0x061B 본캐 id, 0x03F9/0x03FA 엔티티,
+ *   0x3239·0x03F0(4B) 거절 판정 재료, 0x03F0(긴 본문) 전투 진입, 0x308C·0x32DF·0x0FA4 전투 종료, 0x1772 포만감,
+ *   0x0709·0x0407 맵 이동, 0x753A 캐릭터 선택. 나머지는 진단·표시용(화면 응답, 주사위, 장비 등).
+ * (개발지식을 위한 설명) 헤더 = [길이 2B][0x00][opcode 4B LE], 본문 = raw[7:]. n 은 본문 길이다.
+ */
 DecodeOutput decode_s2c_8000(ByteView raw, std::optional<std::uint32_t> player_id, const GameLookup& lookup) {
     const std::uint32_t opcode = static_cast<std::uint32_t>(le(sub(raw, 3, 7)));
     const ByteView body = sub(raw, 7);
     const std::size_t n = body.size();
     DecodeOutput out;
     out.opcode = opcode;
+    // (앱으로서 설명) 너무 잦고 판단에 쓰지 않는 opcode(채팅 0x1F82 등)는 result 없이 돌려줘 기록하지 않는다.
     if (is_ignored_opcode(opcode)) {
         return out;
     }
     Json result;
     if (opcode == 0x03EE) {
+        // (앱으로서 설명) [핵심] 0x03EE 엔티티 위치 갱신 묶음 → GameState::position 이 몬스터·캐릭터 좌표를 갱신한다(Hunter 가 가장 가까운 몬스터를 고르는 근거).
         result = position_updates(body);
     } else if (opcode == 0x2F28 && n == 4 && equals(sub(body, 0, 2), {0, 0})) {
         result = obj("dice_result_candidate");
@@ -404,6 +451,7 @@ DecodeOutput decode_s2c_8000(ByteView raw, std::optional<std::uint32_t> player_i
         result["reward_name_candidate"] = lookup.item_name(reward & 0xFFFF);
         result["quantity_candidate"] = quantity;
     } else if (opcode == 0x0619 && n == 4 && (equals(sub(body, 2), {0, 0}) || equals(sub(body, 2), {1, 0}))) {
+        // (앱으로서 설명) [핵심] 0x0619 전투모드 상태. 꺼져 있으면 Phase=FieldBlocked, 확인 전이면 FieldUnconfirmed.
         result = obj("combat_mode", true);
         result["entity_id"] = le_at(body, 0, 2);
         result["combat"] = le_at(body, 2, 2) != 0;
@@ -430,6 +478,7 @@ DecodeOutput decode_s2c_8000(ByteView raw, std::optional<std::uint32_t> player_i
         result = obj("timed_destinations_candidate");
         result["destinations"] = std::move(destinations);
     } else if (opcode == 0x0709 && n >= 20 && zeros(sub(body, 0, 4), 4)) {
+        // (앱으로서 설명) [핵심] 0x0709 맵 이동(map_transition_candidate). 상태 계층이 엔티티 표를 비우고 새 맵으로 바꾼다.
         // 0x0709: 시간은 금 이동 결과. 맵 이름표에 있는 맵이면 맵 전환으로 본다.
         std::uint64_t index = le_at(body, 4, 2);
         const Json& map_info = lookup.map(index);
@@ -470,6 +519,7 @@ DecodeOutput decode_s2c_8000(ByteView raw, std::optional<std::uint32_t> player_i
             result["item_name_candidate"] = std::move(name);
         }
     } else if (opcode == 0x044D && n == 28) {
+        // (앱으로서 설명) 0x044D 전투 로스터(참가 슬롯 유형). PacketEvidence 가 기억했다가 전투 진입 스냅샷과 같은지 비교한다.
         Json types = Json::array();
         int occupied = 0;
         for (std::size_t i = 0; i < 12; ++i) {
@@ -589,6 +639,7 @@ DecodeOutput decode_s2c_8000(ByteView raw, std::optional<std::uint32_t> player_i
         result["event_raw"] = le_at(body, 0, 4);
         result["value_raw"] = le_at(body, 8, 4);
     } else if (opcode == 0x0407 && n >= 20 && zeros(sub(body, 0, 4), 4) && zeros(sub(body, 8, 12), 4)) {
+        // (앱으로서 설명) [핵심] 0x0407 맵 진입 스냅샷 → decode_0407.
         result = decode_0407(body, player_id, lookup);
     } else if ((opcode == 0x0A29 || opcode == 0x0A2B) && n == 20 && zeros(sub(body, 0, 4), 4)) {
         result = obj("bank_balance");
@@ -615,6 +666,7 @@ DecodeOutput decode_s2c_8000(ByteView raw, std::optional<std::uint32_t> player_i
         result["first_raw"] = le_at(body, 0, 4);
         result["token_raw"] = le_at(body, 8, 4);
     } else if (opcode == 0x03F8 && n >= 8) {
+        // (앱으로서 설명) 0x03F8 엔티티 컨테이너(여러 엔티티를 22바이트 압축 레코드로 묶어 보냄).
         // 0x03F8: 엔티티 컨테이너. 헤더 u16 4개(엔티티 수, id 수, 꼬리 수, 헤더) + id 목록 + 엔티티 구간 + 12바이트 꼬리.
         // 엔티티 구간이 정확히 22바이트 × 수이고 모두 몬스터 type 이면 압축 엔티티 레코드로 읽는다.
         std::uint64_t entities = le_at(body, 0, 2);
@@ -653,6 +705,7 @@ DecodeOutput decode_s2c_8000(ByteView raw, std::optional<std::uint32_t> player_i
     } else if (opcode == 0x0034 && equals(body, {1, 0, 0, 0, 1, 0, 0, 0})) {
         result = obj("secondary_login_transition_candidate");
     } else if (opcode == 0x753A && n == 276 && equals(sub(body, 0, 4), {3, 1, 0, 0})) {
+        // (앱으로서 설명) [핵심] 0x753A 캐릭터 선택 화면 → 본캐 id·전투 기억을 모두 버린다(캐릭터가 바뀔 수 있으므로).
         result = obj("character_selection_candidate");
     } else if (opcode == 0x3201 && n == 16 && equals(sub(body, 0, 4), {2, 0, 0, 0})) {
         result = obj("game_entry_candidate");
@@ -694,9 +747,11 @@ DecodeOutput decode_s2c_8000(ByteView raw, std::optional<std::uint32_t> player_i
             result = obj("unknown");
         }
     } else if (opcode == 0x061B && n == 8 && equals(sub(body, 2), {0xFF, 0xFF, 2, 0, 0, 0})) {
+        // (앱으로서 설명) [핵심] 0x061B 본캐 id. 이후 스트림의 player_id 가 되어 "어느 엔티티가 나인가"를 정한다.
         result = obj("player_id_candidate");
         result["entity_id"] = le(sub(body, 0, 2));
     } else if (opcode == 0x03F9 && n >= 9) {
+        // (앱으로서 설명) [핵심] 0x03F9 엔티티 상세(id, 좌표, 유형 type_raw). 유형으로 몬스터/플레이어를 구분한다(is_monster_type). PacketEvidence 가 본문을 표본으로 저장한다.
         std::uint8_t kind = body[8];
         result = obj("entity_detail_candidate");
         result["entity_id"] = le_at(body, 0, 4);
@@ -714,6 +769,7 @@ DecodeOutput decode_s2c_8000(ByteView raw, std::optional<std::uint32_t> player_i
             result["slots_candidate"] = std::move(slots);
         }
     } else if (opcode == 0x03FA && n == 4) {
+        // (앱으로서 설명) [핵심] 0x03FA 엔티티 갱신 신호. 상태 계층이 그 엔티티의 기억(유형·교전 신호)을 무효화한다.
         result = obj("entity_update_candidate");
         result["entity_id"] = le_at(body, 0, 2);
         result["value_raw"] = le_at(body, 2, 2);
@@ -737,15 +793,18 @@ DecodeOutput decode_s2c_8000(ByteView raw, std::optional<std::uint32_t> player_i
             }
         }
     } else if (opcode == 0x3239 && n == 12) {
+        // (앱으로서 설명) [핵심] 전투 거절 판정 2단계 재료.
         // 0x3239: 필드 이벤트. 전투 요청 직후에 오면 PacketEvidence 가 전투 거절 판단에 쓴다.
         result = obj("field_event_packet_candidate");
         result["values_raw"] = Json::array({le_at(body, 0, 4), le_at(body, 4, 4), le_at(body, 8, 4)});
     } else if (opcode == 0x03F0 && n == 4) {
+        // (앱으로서 설명) [핵심] 전투 거절 판정 3단계 재료(코드 14). PacketEvidence 가 조건이 맞으면 kind 를 battle_rejection_response 로 바꾼다.
         // 0x03F0 4바이트: 짧은 전투 응답 코드(14 는 전투 거절 후보).
         result = obj("short_battle_response");
         result["code_raw"] = le(body);
     } else if (opcode == 0x03F0 && equals(sub(body, 0, 4), {2, 0, 0, 0}) &&
                (n >= 6065 || (n >= 5554 && equals(sub(body, 6, 12), {2, 0, 0, 0, 0, 0})))) {
+        // (앱으로서 설명) [핵심] 전투 진입. 상태 계층이 Phase=Battle 로 바꾸고 battle_number 를 올리며, 판단 계층이 영상 판독(전투 배치)을 시작한다.
         // 0x03F0 긴 본문: 전투 진입 스냅샷. body[4:6] 전투 표식, body[62:86] 슬롯 12개 type(u16),
         // body[86:98] 은 차 있는 슬롯의 index 목록과 같아야 슬롯 정보로 인정한다.
         result = obj("battle_entry_candidate");
@@ -757,7 +816,7 @@ DecodeOutput decode_s2c_8000(ByteView raw, std::optional<std::uint32_t> player_i
         for (std::size_t i = 0; i < 12; ++i) {
             std::uint64_t code = le_at(body, 62 + 2 * i, 2);
             types.push_back(code);
-            occupied += code != 0;
+            occupied += code != 0;  // (언어/문법 설명) bool 이 int 로 바뀌어 더해진다(true=1). "0 이 아닌 슬롯 수" 세기.
             indices_match = indices_match && body[86 + i] == (code ? i : 0);
         }
         if (occupied && indices_match) {
@@ -765,11 +824,13 @@ DecodeOutput decode_s2c_8000(ByteView raw, std::optional<std::uint32_t> player_i
             result["occupied_slots_candidate"] = occupied;
         }
     } else if (opcode == 0x308C && n == 0) {
+        // (앱으로서 설명) [핵심] 전투 종료 신호들(0x308C, 0x32DF, 0x0FA4). 상태 계층의 finish_battle 이 엔티티를 비우고 전투 전 좌표를 복원한다.
         result = obj("battle_end_candidate");
     } else if (opcode == 0x32DF && equals(body, {0, 0, 0, 0, 25, 0, 0, 0, 0, 0, 0, 0})) {
         result = obj("battle_end_notice_candidate");
         result["code_raw"] = 25;
     } else if (opcode == 0x1772 && (n == 8 || n == 104)) {
+        // (앱으로서 설명) [핵심] 포만감. Hunter 가 낮으면 포만감.json 시퀀스(음식 먹기)를 확률적으로 실행하고, 0 이면 전투 불가로 본다.
         // 0x1772 8바이트에서 첫 값 2000 이면 둘째 값이 포만감(최대 4000)으로 보인다.
         std::uint64_t first = le_at(body, 0, 4);
         std::uint64_t second = le_at(body, 4, 4);
@@ -799,6 +860,7 @@ DecodeOutput decode_s2c_8000(ByteView raw, std::optional<std::uint32_t> player_i
         result["value_raw"] = le(body);
     } else {
         // 여기서 모르는 opcode 는 오프라인 해석기에 맡긴다. 0x03FD 이름은 엄격 디코딩(strict_text)으로 다시 읽는다.
+        // (개발지식을 위한 설명) 폴백(fallback): 실시간 해석기가 모르는 opcode 는 더 일반적인 오프라인 해석기로 넘겨 최소 구조라도 기록한다.
         result = decode_message(raw, Direction::S2C, 8000).result;
         if (result["kind"] == "entity_id_candidate") {
             result["complete"] = false;
@@ -816,10 +878,12 @@ DecodeOutput decode_s2c_8000(ByteView raw, std::optional<std::uint32_t> player_i
 
 }  // namespace
 
+// (앱으로서 설명) 몬스터로 보는 type 바이트 값들. Hunter 의 사냥 대상 후보와 압축 엔티티 레코드 판정에 쓰인다.
 bool is_monster_type(std::uint64_t code) {
     return code == 0x44 || code == 0x48 || code == 0x49 || code == 0x4A || code == 0x4D;
 }
 
+// (개발지식을 위한 설명) 실수를 "%.1f" 문자열로 만들었다가 다시 숫자로 읽는 것은 Python round(x, 1) 과 같은 결과를 얻는 실용적 기법이다(정확한 2진 값 기준 반올림).
 double py_round1(double x) {
     // glibc printf 는 정확한 2진 값을 기준으로(동점은 짝수 쪽) 반올림하므로 Python round(x, 1) 의 문자열 경로와 같다.
     char text[64];
@@ -827,6 +891,11 @@ double py_round1(double x) {
     return std::strtod(text, nullptr);
 }
 
+/*
+ * (개발지식을 위한 설명) ULEB128 디코딩: 바이트마다 하위 7비트를 값에 (7*k)비트 밀어 붙이고, 최상위 비트가 0 이면 끝.
+ *   예) 0xE5 0x8E 0x26 → 0x65 | 0x0E<<7 | 0x26<<14 = 624485. 최대 5바이트(35비트)까지만 허용한다.
+ * (언어/문법 설명) raw[index++] 는 현재 index 로 읽고 나서 1 증가(후위 증가). return {value, index}; 는 pair 를 중괄호로 만든다.
+ */
 std::pair<std::uint64_t, std::size_t> uleb(ByteView raw, std::size_t index) {
     std::uint64_t value = 0;
     for (int shift = 0; shift < 35; shift += 7) {
@@ -848,7 +917,7 @@ std::pair<std::vector<std::uint64_t>, std::size_t> read_varuint64_fields(ByteVie
     values.reserve(count);
     for (std::size_t field = 0; field < count; ++field) {
         std::size_t start = offset;
-        unsigned __int128 value = 0;
+        unsigned __int128 value = 0;  // (언어/문법 설명) 64비트를 넘는 값(10바이트 varint 는 최대 70비트)을 검사하려고 128비트 정수(GCC 확장)에 모은다.
         bool done = false;
         for (int shift = 0; shift < 70; shift += 7) {
             if (offset >= body.size()) {
@@ -873,6 +942,7 @@ std::pair<std::vector<std::uint64_t>, std::size_t> read_varuint64_fields(ByteVie
     return {std::move(values), offset};
 }
 
+// (앱으로서 설명) 0x03EE 본문 = [개수 1B] + 개수 × [id varint][x varint][y varint][추가 1B]. 결과의 updates 목록이 상태 계층의 좌표 갱신이 된다.
 Json position_updates(ByteView body) {
     if (body.empty()) {
         throw DecodeError("03EE 객체 개수 누락");
@@ -881,7 +951,7 @@ Json position_updates(ByteView body) {
     Json updates = Json::array();
     for (int record = 0; record < body[0]; ++record) {
         std::uint64_t values[3];
-        for (auto& value : values) {
+        for (auto& value : values) {  // (언어/문법 설명) auto& 로 배열 원소를 참조로 받아 직접 값을 채운다(auto 만 쓰면 복사본에 써서 원본이 안 바뀐다).
             auto [read, end] = uleb(body, offset);
             if (read > 0xFFFFFFFFULL || (end - offset > 1 && body[end - 1] == 0)) {
                 throw DecodeError("03EE 가변 길이 정수 형식 불일치");
@@ -907,6 +977,7 @@ Json position_updates(ByteView body) {
     return result;
 }
 
+// (앱으로서 설명) 전투 진입·결과 스냅샷 속 슬롯별 누적 경험치를 찾아 experience_by_slot 으로 붙인다. track_battle_experience 가 전후 차이로 획득량을 계산한다. 형식이 의심스러우면 아무것도 하지 않는다(조용한 실패가 맞는 곳).
 void experience_fields(ByteView body, Json& result) {
     const std::string kind = result.value("kind", "");
     std::vector<std::uint64_t> raw;
@@ -917,7 +988,7 @@ void experience_fields(ByteView body, Json& result) {
             (result["occupied_slots_candidate"] == 10 || result["occupied_slots_candidate"] == 12)) {
             // 진입 스냅샷은 body offset 98 부터 슬롯당 27개 가변 정수가 12슬롯분 이어지고, 슬롯의 index 2 값이 경험치로 보인다.
             auto [fields, end] = read_varuint64_fields(body, 98, 12 * 27);
-            slots.emplace();
+            slots.emplace();  // (언어/문법 설명) optional::emplace(): 안에 빈 vector 를 새로 만들어 "값 있음" 상태로 만든다.
             const Json& types = result["types_raw"];
             for (std::size_t index = 0; index < types.size(); ++index) {
                 if (types[index] != 0) {
@@ -955,7 +1026,7 @@ void experience_fields(ByteView body, Json& result) {
         } else {
             return;
         }
-    } catch (const DecodeError&) {
+    } catch (const DecodeError&) {  // (언어/문법 설명) 예외 변수를 쓰지 않으면 이름을 생략할 수 있다.
         return;
     }
     // 경험치 후보 값이 모두 짝수여야 한다는 조건이 잘못 잡은 경계를 거르는 검사 역할을 한다.
@@ -977,6 +1048,7 @@ void experience_fields(ByteView body, Json& result) {
     }
 }
 
+// (개발지식을 위한 설명) 오프라인 해석기(Python gersang_pcap_offline_decoder)의 최소 해석. 실시간 decode 의 폴백이며 0x03FD 이름 메시지처럼 일부는 여기서만 해석된다.
 DecodeMessageOutput decode_message(ByteView raw, Direction direction, int port) {
     DecodeMessageOutput out;
     if (le(sub(raw, 0, 2)) != raw.size()) {
@@ -995,7 +1067,7 @@ DecodeMessageOutput decode_message(ByteView raw, Direction direction, int port) 
     const ByteView body = out.body;
     const std::size_t n = raw.size();
     const std::optional<std::uint32_t> opcode = out.opcode;
-    if (opcode == 0x03EEu) {
+    if (opcode == 0x03EEu) {  // (언어/문법 설명) optional<uint32_t> == 정수 비교: optional 이 비어 있으면 false, 값이 있으면 그 값과 비교한다. u 접미사는 unsigned 리터럴.
         // 0x03EE 위치 갱신: 여기서는 id 만 ULEB128 이고 x·y·추가값을 각 1바이트로 읽는다(실시간 position_updates 와 다르다).
         if (body.empty()) {
             throw DecodeError("Missing entity count");
@@ -1048,7 +1120,7 @@ DecodeMessageOutput decode_message(ByteView raw, Direction direction, int port) 
     } else if (direction == Direction::C2S && port == 8000 && n >= 72 && (n - 72) % 44 == 0) {
         std::uint8_t xor_value = 0;
         for (std::uint8_t b : body) {
-            xor_value ^= b;
+            xor_value ^= b;  // (개발지식을 위한 설명) 모든 바이트의 XOR 은 간단한 체크섬처럼 쓰인다(진단용 표시).
         }
         out.result = obj("structured_repeated_template_candidate");
         out.result["repeated_blocks"] = (n - 28) / 44;
@@ -1067,6 +1139,7 @@ DecodeMessageOutput decode_message(ByteView raw, Direction direction, int port) 
     return out;
 }
 
+// (앱으로서 설명) 해석의 공개 입구. 4011 → C2S 8000 → S2C 8000 순으로 해당 해석기에 맡기고, 어느 것도 아니면 unknown.
 DecodeOutput decode(ByteView raw, Direction direction, int port, std::optional<std::uint32_t> player_id,
                     const GameLookup& lookup) {
     DecodeOutput out;

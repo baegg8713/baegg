@@ -1,5 +1,15 @@
 // HidWorker 의 보고서 계약 테스트입니다(legacy/tests/test_hid_sequence.py 의 실행 부분).
 // 보고서를 목록에 모으는 전송을 넣어 바이트·누름 시간·취소·실패 시 해제를 확인한다. 화면은 1920×1080 절대좌표다.
+/*
+ * [파일 개요] tests/adapters/hid/test_hid_worker.cpp
+ * (앱으로서 설명) HidWorker 는 HID 입력을 실제로 "실행"하는 부품이다. 검증된 단계 목록을 받아 고정 CPU 스레드에서
+ *   이동·누름·대기·해제 보고서를 시간에 맞춰 보낸다. 어떻게 끝나든(완료·취소·실패) 눌린 키와 버튼을 뗀다.
+ * (개발지식을 위한 설명) Transport 인터페이스를 구현한 RecordingTransport 가 보낸 보고서를 목록에 모은다(가짜 전송).
+ *   on_mouse·on_keyboard 콜백을 넣으면 특정 보고서를 실패시키거나 그 순간 취소하는 등 실패를 주입할 수 있다.
+ *   결과는 worker 스레드에서 콜백으로 오므로 std::promise/std::future 로 테스트 스레드에 넘겨받는다.
+ * (언어/문법 설명) promise.set_value 로 다른 스레드가 값을 넣고, future.get()/wait_for 로 받는 쪽이 기다린다.
+ *   여러 스레드가 함께 쓰는 목록은 std::mutex + std::lock_guard 로 지킨다(lock_guard 는 범위를 벗어나면 자동으로 잠금을 푼다).
+ */
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
@@ -19,14 +29,17 @@ using adapters::HidWorker;
 
 namespace {
 
+// (언어/문법 설명) struct 도 상속할 수 있다(기본 public 상속). override 는 부모의 가상 함수를 재정의한다는 표시다.
 struct RecordingTransport : adapters::Transport {
     std::mutex mutex;
     std::vector<adapters::Mouse> mice;
     std::vector<adapters::Keyboard> keyboards;
+    // (언어/문법 설명) std::function 은 람다·함수 포인터 무엇이든 담는 호출 가능한 객체다. 비어 있으면 false 로 평가된다.
     std::function<bool(const adapters::Mouse&)> on_mouse;
     std::function<bool(const adapters::Keyboard&)> on_keyboard;
 
     bool keyboard(const adapters::Keyboard& report) override {
+        // (언어/문법 설명) 안쪽 중괄호 블록은 잠금 범위를 좁히려는 것이다. 콜백을 부르기 전에 잠금을 푼다.
         {
             std::lock_guard lock(mutex);
             keyboards.push_back(report);
@@ -53,6 +66,7 @@ struct Harness {
     Harness() {
         promises.resize(8);
         worker = std::make_unique<HidWorker>(
+            // (언어/문법 설명) [this] 캡처 람다: 멤버 함수 밖에서 실행되어도 이 Harness 의 멤버(mutex, promises)를 쓸 수 있다.
             transport, -1,
             [this](msg::SequenceFinished finished) {
                 std::lock_guard lock(mutex);
@@ -93,6 +107,7 @@ std::vector<bool> pressed_of(const msg::SequenceResult& result) {
 
 }  // namespace
 
+// (앱으로서 설명) 우클릭은 이동 → 누름 → 버튼을 모두 뗀 중립 보고서 순으로 보낸다.
 TEST_CASE("right click sends move, press and neutral release reports") {
     Harness h;
     const auto result = run(h, R"([{"goto":{"x":1919,"y":1079}},{"wait":80},{"click":1}])");
@@ -111,6 +126,7 @@ TEST_CASE("right click sends move, press and neutral release reports") {
     CHECK(result.seed == 1);
 }
 
+// (앱으로서 설명) 지터를 끄면(전투 입력) 대기가 요청한 간격 그대로다.
 TEST_CASE("battle waits use exact requested intervals without jitter") {
     Harness h;
     const auto result = run(h, R"([{"keydown":"esc"},{"wait":65},{"keyup":"esc"},{"wait":100},
@@ -125,6 +141,7 @@ TEST_CASE("battle waits use exact requested intervals without jitter") {
     CHECK(result.seed == 0);
 }
 
+// (앱으로서 설명) 클릭 중 취소해도 마우스 버튼은 반드시 뗀다.
 TEST_CASE("cancelling during a click releases the mouse") {
     Harness h;
     h.transport.on_mouse = [&](const adapters::Mouse& report) {
@@ -139,6 +156,7 @@ TEST_CASE("cancelling during a click releases the mouse") {
     CHECK(buttons == std::vector<int>{0, 2, 0});
 }
 
+// (앱으로서 설명) 제출 전의 취소는 다음 시퀀스로 이월되지 않는다.
 TEST_CASE("a cancel before submit does not carry over to the next sequence") {
     Harness h;
     h.worker->cancel();
@@ -147,6 +165,7 @@ TEST_CASE("a cancel before submit does not carry over to the next sequence") {
     CHECK(h.transport.mice.size() == 1);
 }
 
+// (앱으로서 설명) 해제 보고서 실패는 마우스에 대해서만 다시 시도한다.
 TEST_CASE("a failed release report is retried only for the mouse") {
     Harness h;
     std::vector<int> attempts;
@@ -165,6 +184,7 @@ TEST_CASE("a failed release report is retried only for the mouse") {
     CHECK(h.transport.keyboards.empty());
 }
 
+// (앱으로서 설명) 마우스 보고서가 수락되지 않으면 시퀀스는 실패다.
 TEST_CASE("an unaccepted mouse report fails the sequence") {
     Harness h;
     h.transport.on_mouse = [](const adapters::Mouse&) { return false; };
@@ -174,6 +194,7 @@ TEST_CASE("an unaccepted mouse report fails the sequence") {
     CHECK(result.failed_step == 0);
 }
 
+// (앱으로서 설명) 마지막 해제가 실패하면 완료였던 시퀀스도 실패로 바뀐다(키가 눌린 채 남았을 수 있으므로).
 TEST_CASE("a failed final release turns a completed sequence into a failure") {
     Harness h;
     int calls = 0;
@@ -187,6 +208,7 @@ TEST_CASE("a failed final release turns a completed sequence into a failure") {
     CHECK_FALSE(result.reports.back().step.has_value());
 }
 
+// (앱으로서 설명) 조합 키(Ctrl+X 등)는 누름 시간 동안 함께 눌렀다가 뗀다.
 TEST_CASE("keyboard combos are held for the pulse and released") {
     Harness h;
     const auto result = run(h, R"([{"keyboard":"ctrl+c"}])");
@@ -197,6 +219,7 @@ TEST_CASE("keyboard combos are held for the pulse and released") {
     CHECK(result.reports[1].start_ms - result.reports[0].start_ms >= 100);
 }
 
+// (앱으로서 설명) 문자열 입력은 Shift 가 필요한 글자를 처리하고 글자 사이에서만 기다린다.
 TEST_CASE("keyboard_string types shifted characters and waits only between characters") {
     Harness h;
     const auto result = run(h, R"([{"keyboard_string":{"text":"A!","interval_ms":20}}])", false);
@@ -208,6 +231,7 @@ TEST_CASE("keyboard_string types shifted characters and waits only between chara
     CHECK(result.waits[0]["char"] == 0);
 }
 
+// (앱으로서 설명) 키가 눌린 상태에서는 문자열 입력을 거부한다.
 TEST_CASE("keyboard_string is refused while keys are held") {
     Harness h;
     const auto result = run(h, R"([{"keydown":"shift"},{"wait":1},{"keyboard_string":{"text":"a","interval_ms":1}}])");
@@ -217,6 +241,7 @@ TEST_CASE("keyboard_string is refused while keys are held") {
     CHECK(h.transport.keyboards.back() == adapters::Keyboard{});
 }
 
+// (앱으로서 설명) 모든 보고서가 고정 CPU 에서 나간다(다른 스레드의 부하로 입력 타이밍이 흔들리지 않게).
 TEST_CASE("every report runs on the pinned CPU") {
     Harness h;
     const auto result = run(h, R"([{"goto":{"x":1,"y":1}},{"wait":5},{"keyboard":"e"}])");
@@ -226,6 +251,7 @@ TEST_CASE("every report runs on the pinned CPU") {
     for (const auto& report : result.reports) CHECK(report.cpu == h.worker->cpu());
 }
 
+// (앱으로서 설명) 실행 중의 두 번째 제출은 거부된다.
 TEST_CASE("a second submit while running is refused") {
     Harness h;
     auto first = h.submit(R"([{"keydown":"shift"},{"wait":5000},{"keyup":"shift"}])");
@@ -250,6 +276,7 @@ TEST_CASE("a second submit while running is refused") {
     CHECK(pressed_of(result) == std::vector<bool>{true, false});
 }
 
+// (앱으로서 설명) worker 를 없애면 실행 중 시퀀스를 취소하고 그래도 결과를 한 번 알린다.
 TEST_CASE("destroying the worker cancels the running sequence and still reports it") {
     auto h = std::make_unique<Harness>();
     auto future = h->submit(R"([{"keydown":"a"},{"wait":5000},{"keyup":"a"}])");

@@ -1,3 +1,13 @@
+/*
+ * [파일 개요] typed_event.cpp — kind 이름 → 변환 함수 표(dispatch table) 구현
+ *
+ * (앱으로서 설명) 여기 적힌 kind 들이 곧 "상태 계층이 판단에 쓰는 패킷 사건 목록"이다(ARCHITECTURE §7.1 의 표와 같다).
+ *   예) entity_position_updates → 몬스터·캐릭터 좌표 갱신, battle_entry_candidate → 전투 진입, satiety_candidate → 포만감,
+ *   battle_rejection_response → 전투 거절(코드 14 면 모든 자동 입력 정지). 새 사건을 상태 계층에 알리려면 여기에 한 줄 더한다.
+ *
+ * (개발지식을 위한 설명) 긴 if-else 대신 "이름 → 함수" 해시 표를 쓰면 분기 순서에 의미가 없어지고 항목 추가가 쉽다(테이블 주도 설계).
+ *   JSON 에서 값이 없거나 타입이 다르면 예외 대신 nullopt/0 으로 처리한다(해석이 부분적이어도 상태 갱신은 계속되게).
+ */
 #include "typed_event.hpp"
 
 #include <functional>
@@ -9,6 +19,7 @@ namespace {
 
 // number 는 fields[key] 가 숫자면 그 값을 정수로, 아니면 nullopt 를 돌려줍니다.
 // Python dict 에 키가 없거나 None 인 경우를 같은 "값 없음" 으로 다루려고 둡니다.
+// (언어/문법 설명) std::nullopt 는 "값 없는 optional"을 뜻하는 상수. return std::nullopt; 로 빈 optional 을 돌려준다.
 std::optional<std::int64_t> number(const Json& fields, const char* key) {
     if (!fields.is_object()) {
         return std::nullopt;
@@ -17,7 +28,7 @@ std::optional<std::int64_t> number(const Json& fields, const char* key) {
     if (it == fields.end()) {
         return std::nullopt;
     }
-    if (it->is_number_unsigned()) {
+    if (it->is_number_unsigned()) {  // (언어/문법 설명) it-> 는 (*it). 의 줄임. nlohmann::json 은 음이 아닌 정수를 unsigned 로, 음수를 integer 로 따로 저장해 둘 다 확인한다.
         return static_cast<std::int64_t>(it->get<std::uint64_t>());
     }
     if (it->is_number_integer()) {
@@ -69,6 +80,10 @@ std::vector<msg::EntityRef> entity_list(const Json& fields, const char* key) {
 
 // number_list 는 fields[key] 배열의 정수들을 T 로 바꿉니다(없으면 빈 목록).
 // types_raw·experience_slots·experience_gains 를 읽는 데 씁니다.
+/*
+ * (언어/문법 설명) 함수 템플릿: T 자리에 int·uint32_t·int64_t 등 어떤 타입이든 넣어 같은 코드를 재사용한다.
+ *   number_list<int>(f, "types_raw") 처럼 호출 때 타입을 꺾쇠로 지정하면 컴파일러가 그 타입용 함수를 만들어 준다(인스턴스화).
+ */
 template <class T>
 std::vector<T> number_list(const Json& fields, const char* key) {
     std::vector<T> list;
@@ -87,10 +102,16 @@ std::vector<T> number_list(const Json& fields, const char* key) {
 
 // Converter 는 kind 하나를 Decoded 로 바꾸는 함수입니다.
 // kind 이름 → 변환 표로 두어 분기 순서에 의미가 없게 합니다.
+// (언어/문법 설명) Json 을 받아 msg::Decoded(variant)를 돌려주는 호출 가능한 것의 타입. 아래 표의 람다들이 여기에 담긴다.
 using Converter = std::function<msg::Decoded(const Json&)>;
 
 // converters 는 상태 계층이 쓰는 kind 의 변환 표입니다.
 // 여기에 없는 kind 는 OtherKind 가 된다(상태 계층은 fields 를 읽지 않는다).
+/*
+ * (언어/문법 설명) 함수 안 static const 표: 처음 호출 때 한 번만 만들어진다(스레드 안전 초기화). unordered_map 은 해시 표라 찾기가 평균 O(1).
+ *   각 항목 {"kind", [](const Json& f) { ... }} 은 (키, 람다) 쌍이다. 람다가 캡처하는 것이 없어 []로 시작한다.
+ *   msg::Decoded(msg::X{...}) 는 struct X 를 집합 초기화(aggregate initialization)로 만들어 variant 에 담는 식이다.
+ */
 const std::unordered_map<std::string, Converter>& converters() {
     static const std::unordered_map<std::string, Converter> table = {
         {"player_id_candidate", [](const Json& f) { return msg::Decoded(msg::PlayerIdCandidate{u32(f, "entity_id")}); }},
@@ -100,6 +121,7 @@ const std::unordered_map<std::string, Converter>& converters() {
         {"secondary_login_transition_candidate",
          [](const Json&) { return msg::Decoded(msg::SecondaryLoginTransitionCandidate{}); }},
         {"game_entry_candidate", [](const Json&) { return msg::Decoded(msg::GameEntryCandidate{}); }},
+        // (앱으로서 설명) 맵 이동: 새 맵 이름, 내 캐릭터가 들어간 엔티티 id·좌표, 함께 실린 주변 엔티티 목록. 상태 계층이 월드를 새로 채운다.
         {"map_transition_candidate",
          [](const Json& f) {
              msg::MapTransitionCandidate event;
@@ -107,7 +129,7 @@ const std::unordered_map<std::string, Converter>& converters() {
              if (name != f.end() && name->is_string()) {
                  event.map_name = name->get<std::string>();
              }
-             if (auto entry = number(f, "entry_entity_id")) {
+             if (auto entry = number(f, "entry_entity_id")) {  // (언어/문법 설명) if (선언) 형태: optional 을 선언하고 바로 값이 있는지 검사한다. 변수 범위가 if 안으로 제한된다.
                  event.entry_entity_id = static_cast<std::uint32_t>(*entry);
              }
              event.x = opt_int(f, "x_candidate");
@@ -174,6 +196,7 @@ const std::unordered_map<std::string, Converter>& converters() {
              return msg::Decoded(std::move(event));
          }},
         {"satiety_candidate", [](const Json& f) { return msg::Decoded(msg::SatietyCandidate{opt_int(f, "current")}); }},
+        // (앱으로서 설명) 전투모드 켜짐/꺼짐(S2C 0x0619). 꺼져 있으면 필드 몬스터를 클릭해도 전투가 시작되지 않으므로 Hunter 가 A/F 키로 준비한다.
         {"combat_mode",
          [](const Json& f) {
              return msg::Decoded(msg::CombatMode{u32(f, "entity_id"), number(f, "combat").value_or(0) != 0});
@@ -189,6 +212,7 @@ const std::unordered_map<std::string, Converter>& converters() {
              }
              return msg::Decoded(event);
          }},
+        // (앱으로서 설명) evidence.cpp 의 교차 확인으로 확정된 전투 거절. code_raw==14 면 판단 계층이 모든 입력을 멈추고 화면 사진을 남긴다.
         {"battle_rejection_response",
          [](const Json& f) {
              return msg::Decoded(msg::BattleRejectionResponse{static_cast<int>(number(f, "code_raw").value_or(0))});
@@ -200,12 +224,13 @@ const std::unordered_map<std::string, Converter>& converters() {
 
 }  // namespace
 
+// (앱으로서 설명) PacketInterpreter::publish_record 가 부르는 공개 함수. 표에 없으면 OtherKind(상태 계층이 무시하는 사건).
 msg::Decoded to_decoded(const std::string& kind, const Json& fields) {
     if (!fields.is_object()) {
         return msg::OtherKind{};
     }
     auto it = converters().find(kind);
-    return it == converters().end() ? msg::Decoded(msg::OtherKind{}) : it->second(fields);
+    return it == converters().end() ? msg::Decoded(msg::OtherKind{}) : it->second(fields);  // (언어/문법 설명) it->second 는 map 원소의 값(Converter). 뒤에 (fields) 를 붙여 그 함수를 호출한다.
 }
 
 }  // namespace pi::interpret::packet

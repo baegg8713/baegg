@@ -1,3 +1,19 @@
+/*
+ * [파일 개요] src/messages/ui.hpp — 화면(UI) ↔ 엔진 메시지
+ *
+ * (앱으로서 설명)
+ *   UI(Dear ImGui 창, src/ui/)의 버튼은 모두 여기 정의된 "명령 메시지" 로 바뀌어 버스로 간다.
+ *   예: "캡처 시작" → StartCapture(CaptureAdapter 가 처리), "자동 우클릭 켜기" → StartHunting(DecisionEngine 이 처리),
+ *   "시퀀스 실행" → RunSequence. 처리한 계층은 CommandReply 로 성공/실패를 돌려준다.
+ *   반대로 DecisionEngine 은 10Hz 로 UiView(화면에 그릴 요약)를 보내고, UI 는 그것만 보고 그린다.
+ *
+ * (개발지식을 위한 설명)
+ *   - 명령(Command)과 조회 모델(View)을 분리하는 CQRS 비슷한 구조. UI 는 엔진 객체를 직접 건드리지 않는다.
+ *   - "뷰 모델(view model)" 패턴: UiView 는 이미 표시용 문자열로 가공된 값이라 UI 코드는 그리기만 한다.
+ *   - request_id 로 비동기 요청/응답을 짝짓는다. UI 의 id 는 0x5549…('UI') 부터 시작해 다른 출처와 구분된다.
+ *
+ * (언어/문법 설명) 한 줄 struct 여러 개, 문자열 기본값(std::string mode = "자동"), std::optional, std::vector 가 쓰인다.
+ */
 // 화면(UI) ↔ 엔진 메시지입니다: UI 가 보내는 명령과, 판단 계층이 UI 에 보내는 표시용 요약.
 // UI 가 판단·상태 객체를 직접 읽거나 고치지 않고(Python ui.py 가 decision.state.dead 를 뒤집던 것 등) 명령과 화면 모델만 주고받게 합니다.
 // 명령마다 request_id 가 있고, 처리한 계층이 CommandReply 로 결과(실패 사유)를 돌려준다.
@@ -12,6 +28,7 @@
 
 namespace pi::msg {
 
+// (앱으로서 설명) Python 판에서 예외 메시지로 오류 창을 띄우던 것을 대신한다. UI 는 request_id 로 자기 명령의 답을 찾아 표시한다.
 // CommandReply 는 UI 명령의 처리 결과입니다.
 // Python 에서 ValueError 메시지로 오류 창을 띄우던 것을 대신한다. ok=false 면 error 를 사용자에게 보여 준다.
 struct CommandReply {
@@ -23,6 +40,7 @@ struct CommandReply {
 
 // ---------------------------------------------------------------- 캡처 adapter 가 처리
 
+// (앱으로서 설명) 아래는 연결 탭의 버튼들: 인터페이스 목록 조회, 캡처 시작/중지, 최근 패킷 저장(진단용).
 struct ListInterfaces { std::uint64_t request_id = 0; };
 // InterfacesListed 는 캡처할 수 있는 네트워크 인터페이스 목록입니다.
 struct InterfacesListed {
@@ -41,6 +59,13 @@ struct SaveRecentPackets { std::uint64_t request_id = 0; };
 
 // ---------------------------------------------------------------- 판단 계층이 처리
 
+/*
+ * (앱으로서 설명) 아래는 DecisionEngine 이 처리하는 명령들.
+ *   StartHunting/StopInputs: 자동 우클릭 사냥 켜기 / 모든 입력 중지.
+ *   Corner*: 화면 좌표 보정(게임 좌표 → 노트북 화면 픽셀 변환식을 사용자가 좌상단 (240,0)을 우클릭해 기록·적용).
+ *   SetClickOffset: 클릭 Y 보정(px), ResetMapping: 보정 초기화, PreviewTarget: 특정 몬스터 위치로 마우스 이동 시험.
+ * (언어/문법 설명) double offset = -80 처럼 멤버 기본값으로 UI 가 값을 안 채워도 합리적인 기본이 들어간다.
+ */
 struct StartHunting { std::uint64_t request_id = 0; int min_satiety = 0; };
 struct StopInputs { std::uint64_t request_id = 0; };
 struct CornerBegin { std::uint64_t request_id = 0; };
@@ -61,6 +86,7 @@ struct SaveBattleInputs { std::uint64_t request_id = 0; Json data; };
 
 // ---------------------------------------------------------------- 판단 계층 → UI 화면 모델
 
+// (앱으로서 설명) UI 의 "객체" 표에 한 줄로 표시되는 몬스터/유저. judgement 열에 "클릭 후보" 또는 제외 사유(교전 중, 좌표 없음 등)가 나온다.
 // EntityRow 는 객체 목록 한 행입니다(Python DecisionRuntime.entity_rows).
 struct EntityRow {
     std::uint16_t id = 0;
@@ -77,6 +103,10 @@ struct CornerRecordView {
     std::string text;
 };
 
+/*
+ * (앱으로서 설명) UI 의 거의 모든 표시(상단 단계, 자동 입력 상태, BLE 연결 상태, 보정 상태, 객체 표)가 이 struct 하나에서 온다.
+ * (개발지식을 위한 설명) 10Hz 로 통째로 보내는 "상태 전체 전송" 방식은 단순하고, 메시지를 놓쳐도 다음 것으로 회복된다.
+ */
 // UiView 는 UI 가 그릴 엔진 상태 요약입니다. 판단 계층이 10Hz 로 보낸다.
 // UI 는 이것만 보고 그리므로, 판단·상태 계층의 내부 구조가 바뀌어도 UI 를 고칠 필요가 없다.
 struct UiView {

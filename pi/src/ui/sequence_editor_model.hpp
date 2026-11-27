@@ -1,3 +1,11 @@
+/*
+ * [파일 개요] ui/sequence_editor_model.hpp
+ * (앱으로서 설명) 시퀀스 편집기(시퀀스 탭의 '편집', 전투 입력 편집 창, --sequence-builder 단독 창)의 '두뇌'.
+ *   사용자가 명령(goto/wait/click/...)을 고르고 인자를 적어 '추가'하면 JSON 단계 하나가 되고, 목록을 위/아래로 옮기거나 지운 뒤
+ *   검사(validate_sequence)를 통과하면 파일로 저장하거나 실행한다. 시퀀스 JSON 은 HID 로 노트북에 보낼 키·마우스 입력 목록이다.
+ * (개발지식을 위한 설명) 모델-뷰 분리: 상태와 규칙은 이 클래스(ImGui 없음), 위젯 배치는 views.cpp. 그래서 tests/ui 가
+ *   ImGui 없이 '추가 → 선택 → 수정 → 이동' 시나리오를 테스트할 수 있다.
+ */
 // 시퀀스 편집기의 화면 모델입니다(Python sequence_editor.SequenceEditor 의 ImGui 없는 부분).
 // 명령·인자 입력을 시퀀스 단계 JSON 으로 바꾸는 규칙과 목록 조작을 그리기 코드와 떼어, ImGui 없이 테스트하려고 둡니다.
 #pragma once
@@ -14,6 +22,7 @@ namespace pi::ui {
 
 // SequenceCheck 는 시퀀스 전체를 검사하는 함수입니다. 통과하지 못하면 예외(std::exception)를 던진다.
 // 전투 입력처럼 시퀀스가 더 큰 설정의 일부인 경우 결합 후 검사를 하도록 호출자가 바꿔 끼운다(Python check 인자).
+// (언어/문법 설명) std::function<시그니처>: 함수·람다·함수 객체를 담는 범용 호출 가능 객체. 검사 전략을 바꿔 끼우는 전략 패턴(strategy)에 쓴다.
 using SequenceCheck = std::function<void(const nlohmann::json&)>;
 
 // default_sequence_check 는 기본 검사(common::validate_sequence, 1920×1080, 동작 사이 wait 필수)입니다.
@@ -22,6 +31,7 @@ void default_sequence_check(const nlohmann::json& steps);
 
 // kSequenceCommands 는 명령 선택 목록입니다(Python commands 튜플과 같은 순서).
 // 이 목록 밖의 명령은 편집기로 만들 수 없게 해 오타를 막는다.
+// (언어/문법 설명) std::array<T, N>: 크기가 컴파일 시점에 정해진 고정 배열. constexpr 로 컴파일 타임 상수 표가 된다.
 inline constexpr std::array<const char*, 10> kSequenceCommands = {
     "goto", "wait", "click", "keyboard", "keydown", "keyup", "mousedown", "mouseup", "keyboard_string", "release"};
 
@@ -41,6 +51,14 @@ nlohmann::json make_step(const std::string& command, const std::string& argument
 
 // SequenceEditorModel 은 편집 중인 시퀀스와 입력칸 상태입니다(Python SequenceEditor 의 상태).
 // 그리기 코드는 이 값을 보여 주고 버튼마다 메서드를 부르기만 한다. 오류는 예외로 알리고, 오류 창은 호출자가 띄운다.
+/*
+ * (앱으로서 설명) 편집기 창 하나의 상태: 편집 중 단계 목록(steps_), 선택한 줄(selected_), 입력칸(command·argument·layout·path).
+ *   전투 입력 편집 창은 대상마다 편집기를 따로 가지고, 각자 다른 검사 함수(결합 검사)를 받는다.
+ * (개발지식을 위한 설명) 불변식(invariant): selected_ 는 -1 이거나 steps_ 범위 안. 그래서 steps_ 는 private 이고 메서드로만 바꾼다.
+ *   반면 입력칸은 ImGui InputText 가 std::string 을 직접 고쳐야 해서 public 필드로 열어 두었다(실용적 타협).
+ * (언어/문법 설명) 생성자 기본 인자 'SequenceCheck check = {}' 는 빈 std::function 을 뜻한다. 비었으면 기본 검사를 쓴다.
+ *   헤더 안에 몸체를 쓴 짧은 멤버 함수(id(), steps())는 암묵적으로 inline 이다.
+ */
 class SequenceEditorModel {
 public:
     // 생성자는 검사 함수와 goto 에 좌표 대신 쓸 수 있는 이름 목록을 받습니다.
@@ -106,6 +124,7 @@ public:
     std::string path;                   // 열기·저장 경로(파일 대화상자 대신)
 
 private:
+    // (개발지식을 위한 설명) 파일 읽기/쓰기는 저장 adapter 스레드에서 비동기로 처리되고 결과가 버스로 늦게 온다. id_ 로 결과가 어느 편집기 것인지 짝짓는다(요청-응답 상관 ID).
     std::uint64_t id_;
     SequenceCheck check_;
     std::vector<std::string> named_points_;

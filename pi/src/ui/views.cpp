@@ -1,3 +1,18 @@
+/*
+ * [파일 개요] ui/views.cpp
+ * (앱으로서 설명) 메인 창의 실제 배치. 위에서 아래로:
+ *   상태 줄 → [자동 우클릭 켜기/끄기] [전체 입력 중단] 안내 문구 →
+ *   탭 5개: 연결(캡처·블루투스·노트북 모니터) / 보정(좌상단 기록·객체 표·Y 보정) / 시퀀스(버튼 격자·자유 편집기) /
+ *           전투(전투 입력 설정·최소 포만감·귓속말/사망 표시) / 노트북 화면(미리보기) →
+ *   맨 아래 로그 창. 그리고 떠 있는 창: 버튼 편집, 전투 시퀀스 편집, 수신 화면, 알림(모달).
+ * (개발지식을 위한 설명) Dear ImGui 즉시 모드의 핵심 규칙:
+ *   - 'if (ImGui::Button("추가")) 동작;' : 버튼을 그리는 함수가 '이번 프레임에 눌렸는가'를 돌려준다. 콜백 등록이 없다.
+ *   - Begin/End, BeginTable/EndTable, PushID/PopID 처럼 짝을 반드시 맞춘다(스택 구조). Begin 이 false 여도 End 는 불러야 한다
+ *     (BeginChild/Begin 의 경우). BeginCombo/BeginTabItem 등은 true 일 때만 End 를 부른다 — 함수마다 규칙이 다르니 주의.
+ *   - 위젯은 '라벨 문자열'로 식별된다. "##id" 는 화면에 안 보이는 식별자, "보이는문구###id" 는 문구가 바뀌어도 같은 id 를 유지.
+ *     같은 라벨이 반복되는 목록에서는 PushID(i) 로 범위를 나눠 id 충돌을 막는다.
+ *   이 파일은 상태를 갖지 않는다(파일 내 static 변수 없음). 모든 값은 UiModel 에 있다.
+ */
 #include "ui/views.hpp"
 
 #include <algorithm>
@@ -6,7 +21,7 @@
 #include <vector>
 
 #include <imgui.h>
-#include <imgui_stdlib.h>
+#include <imgui_stdlib.h>  // (개발지식을 위한 설명) ImGui::InputText 가 std::string* 을 직접 받게 해 주는 확장(크기 자동 조절).
 
 #include "ui/preview.hpp"
 #include "ui/sequence_editor_model.hpp"
@@ -26,6 +41,7 @@ constexpr int kFrameMaxWidth = 960;
 constexpr int kFrameMaxHeight = 540;
 
 // text 는 std::string 을 서식 해석 없이 그립니다(사용자 문구의 '%' 가 서식으로 읽히지 않게).
+// (개발지식을 위한 설명) ImGui::Text 는 printf 서식을 해석하므로 사용자 문자열에 % 가 있으면 깨지거나 위험하다. 그래서 TextUnformatted 로 감싼다.
 void text(const std::string& value) {
     ImGui::TextUnformatted(value.c_str());
 }
@@ -36,6 +52,7 @@ bool button(const std::string& label) {
 }
 
 // combo 는 문자열 목록에서 하나를 고르는 상자입니다. 바뀌면 true.
+// (언어/문법 설명) std::string& value : 호출자의 문자열을 직접 바꾸는 출력 인자(참조). 반환값은 '바뀌었는가'.
 bool combo(const char* id, std::string& value, const std::vector<std::string>& items, float width) {
     bool changed = false;
     ImGui::SetNextItemWidth(width);
@@ -54,6 +71,7 @@ bool combo(const char* id, std::string& value, const std::vector<std::string>& i
 }
 
 // image 는 GL 텍스처를 주어진 크기로 그립니다.
+// (개발지식을 위한 설명) ImTextureID 는 렌더러가 정의하는 텍스처 핸들. OpenGL 백엔드에선 GL 텍스처 이름(정수)을 그대로 쓴다.
 void image(const PreviewTexture& preview, int width, int height) {
     ImGui::Image(ImTextureRef(static_cast<ImTextureID>(preview.id)),
                  ImVec2(static_cast<float>(width), static_cast<float>(height)));
@@ -61,6 +79,15 @@ void image(const PreviewTexture& preview, int width, int height) {
 
 // draw_sequence_editor 는 시퀀스 편집기 하나를 그립니다(Python SequenceEditor 의 위젯 배치).
 // run 이면 '실행'·'실행 중단' 버튼을 보인다.
+/*
+ * (앱으로서 설명) 시퀀스 편집기 위젯 묶음: [명령 선택][인자 입력][추가][선택 수정] / 도움말 / 키보드 배열 선택 /
+ *   단계 목록(12줄) / 파일 경로 / [삭제][위로][아래로][열기][저장][검사] (+ 실행 가능한 편집기면 [실행][실행 중단]).
+ *   시퀀스 탭, 버튼 편집 창, 전투 편집 창, 시퀀스 만들기 창이 모두 이 함수를 재사용한다.
+ * (개발지식을 위한 설명) 편집기마다 PushID(editor.id()) 로 감싸서, 두 편집기가 동시에 그려져도 "##command" 같은 id 가 겹치지 않는다.
+ *   버튼은 모델 메서드를 부르기만 한다(동작 로직이 뷰에 없음).
+ * (언어/문법 설명) std::vector<std::string> commands(begin, end) : 반복자 구간 생성자로 std::array<const char*> 를 문자열 vector 로 복사.
+ *   -FLT_MIN 너비는 ImGui 관용구로 '남은 너비를 끝까지 채움'.
+ */
 void draw_sequence_editor(UiModel& model, SequenceEditorModel& editor, bool run) {
     ImGui::PushID(static_cast<int>(editor.id()));
     std::vector<std::string> commands(kSequenceCommands.begin(), kSequenceCommands.end());
@@ -111,6 +138,12 @@ void draw_sequence_editor(UiModel& model, SequenceEditorModel& editor, bool run)
 }
 
 // draw_connection_tab 은 연결 탭(어댑터·블루투스·노트북 모니터)입니다.
+/*
+ * (앱으로서 설명) 연결 탭. 앱을 쓰는 첫 단계가 모두 여기 있다:
+ *   1) 어댑터 연결: 인터페이스 고르기 → 캡처 시작(게임 패킷 수신). 서버 IPv4 는 비워도 된다.
+ *   2) 블루투스: '연결/광고'로 Pi 를 HID 장치로 등록 → 노트북에서 페어링 → '마우스 테스트'로 확인.
+ *   3) 노트북 모니터: 영상 요청 모드 선택, 한 장 요청, 받은 화면 보기.
+ */
 void draw_connection_tab(UiModel& model) {
     ImGui::SeparatorText("어댑터 연결");
     std::string selected_label = model.selected_interface;
@@ -159,6 +192,15 @@ void draw_connection_tab(UiModel& model) {
 }
 
 // draw_calibration_tab 은 보정 탭(좌상단 기록·보정, 객체 목록, 우클릭 Y 보정)입니다.
+/*
+ * (앱으로서 설명) 보정 탭. 게임 좌표(타일)를 노트북 화면 픽셀로 바꾸는 변환을 맞추는 곳이다.
+ *   위 표: 저장된 이동 기록(출발 좌표 → 도착 좌표). 아래 표: 지금 보이는 게임 객체(몬스터·유저)와
+ *   각 객체의 게임 좌표, 내 캐릭터 기준 상대 위치, 예상 화면 좌표, 좌표 수신 경과, 자동 클릭 대상인지 판정(제외 사유).
+ * (개발지식을 위한 설명) ImGui 테이블: BeginTable(id, 열 수, 플래그, 크기) → TableSetupColumn(헤더) → TableHeadersRow →
+ *   행마다 TableNextRow / 칸마다 TableNextColumn → EndTable. ScrollFreeze 로 헤더를 고정한다.
+ * (언어/문법 설명) for (const std::string* cell : {&a, &b, ...}) : 여러 필드의 주소를 목록으로 만들어 같은 코드로 돈다.
+ *   "%04X" 는 4자리 0 채움 대문자 16진수(객체 ID 표시).
+ */
 void draw_calibration_tab(UiModel& model) {
     ImGui::TextUnformatted(
         "캐릭터 화면 위치 (960,540) · 게임 좌상단 (240,0) · 좌우 레터박스 제외 X=240~1680\n"
@@ -243,6 +285,7 @@ void draw_calibration_tab(UiModel& model) {
 }
 
 // draw_sequence_tab 은 시퀀스 탭(저장된 버튼 격자 + 자유 편집기)입니다(Python SequenceButtons).
+// (앱으로서 설명) 시퀀스 탭: 저장된 버튼을 4열 격자로 보이고(이름 버튼=실행, 아래 '편집'), 접이식 '시퀀스 편집기'에서 자유롭게 만들어 실행·저장한다.
 void draw_sequence_tab(UiModel& model) {
     if (ImGui::Button("버튼 추가")) model.add_button();
     ImGui::SameLine();
@@ -258,6 +301,7 @@ void draw_sequence_tab(UiModel& model) {
         if (ImGui::Button("편집", ImVec2(width, 0))) model.edit_button(i);
         ImGui::EndGroup();
         ImGui::PopID();
+        // (개발지식을 위한 설명) ImGui 는 기본적으로 위젯을 세로로 쌓는다. SameLine() 을 부르면 다음 위젯이 같은 줄에 온다. 4개마다 줄을 바꾼다.
         if (i % kButtonsPerRow != kButtonsPerRow - 1 && i + 1 < static_cast<int>(model.buttons.size()))
             ImGui::SameLine();
     }
@@ -266,6 +310,13 @@ void draw_sequence_tab(UiModel& model) {
 }
 
 // draw_battle_tab 은 전투 탭(전투 입력 설정·최소 포만감·수동 상태 버튼)입니다.
+/*
+ * (앱으로서 설명) 전투 탭. 전투(게임의 턴/실시간 전투 화면)에서 자동으로 할 입력을 정한다:
+ *   시작 시퀀스, 대상별 '앞쪽 거리'(조준점을 적 부대에서 내 쪽으로 당길 px)와 '화살표 1회(ms)'(시점 이동 키 누름 시간),
+ *   대상별 공격·시점 복귀 시퀀스, 퇴각 3단계(메뉴 열기/선택/확인)와 단계 간격.
+ *   아래 '최소 포만감'은 자동 사냥 켜기 때 함께 보내는 값이고, 귓속말/사망 버튼은 사람이 상태를 표시하는 토글이다.
+ * (언어/문법 설명) auto& fields : 참조로 받아 InputText 가 model.battle_targets 의 원소를 직접 고치게 한다(auto 만 쓰면 복사본을 고친다).
+ */
 void draw_battle_tab(UiModel& model) {
     text(model.battle_detail_text());
     ImGui::SeparatorText("전투 입력 설정");
@@ -329,6 +380,11 @@ void draw_battle_tab(UiModel& model) {
 }
 
 // draw_screen_tab 은 노트북 화면 탭(받은 미리보기를 영역에 맞춰 보여 줌)입니다. 반환: 이미지를 그렸는지.
+/*
+ * (개발지식을 위한 설명) 탭이 보이는 동안만 이 함수가 불린다 → true 를 돌려 application.cpp 가 JPEG 디코딩·업로드를 하게 한다.
+ *   텍스처가 아직 없으면(id 0) 이번 프레임은 건너뛰고 다음 프레임에 그린다.
+ * (언어/문법 설명) auto [width, height] = ... : 구조적 바인딩(C++17). pair 의 first/second 를 이름 있는 변수로 바로 푼다.
+ */
 bool draw_screen_tab(UiModel& model, const PreviewTexture& preview) {
     text(model.screen_detail_text());
     if (!model.preview_jpeg) {
@@ -344,6 +400,7 @@ bool draw_screen_tab(UiModel& model, const PreviewTexture& preview) {
 }
 
 // draw_log 는 로그 창입니다. 새 줄이 오면 맨 아래로 내린다.
+// (개발지식을 위한 설명) BeginChild 는 스크롤 가능한 하위 영역. 새 줄이 생겼을 때만(serial 비교) SetScrollHereY(1.0) 로 맨 아래로 내려, 사용자가 위로 스크롤해 읽는 중에는 방해하지 않는다.
 void draw_log(UiModel& model) {
     if (ImGui::BeginChild("log", ImVec2(0, 0), ImGuiChildFlags_Borders)) {
         for (const auto& line : model.log_lines) text(line);
@@ -356,6 +413,11 @@ void draw_log(UiModel& model) {
 }
 
 // draw_button_edit 는 시퀀스 버튼 편집 창입니다(Python '시퀀스 버튼 편집' Toplevel).
+/*
+ * (앱으로서 설명) 시퀀스 버튼 편집 창: 버튼 이름 + 편집기 + [버튼 변경사항 저장]. 저장 요청 후 답이 올 때까지 저장 버튼을 비활성화한다.
+ * (개발지식을 위한 설명) Begin(제목, &open) 에 bool 주소를 주면 창에 X 버튼이 생기고, 누르면 ImGui 가 open 을 false 로 바꾼다.
+ *   ImGuiCond_Appearing 은 '창이 처음 나타날 때만 크기 적용'(이후 사용자가 조절한 크기 유지).
+ */
 void draw_button_edit(UiModel& model) {
     if (!model.button_session) return;
     bool open = true;
@@ -374,6 +436,7 @@ void draw_button_edit(UiModel& model) {
 }
 
 // draw_battle_edit 는 전투 시퀀스 편집 창입니다(Python BattleInputEditor.edit 의 Toplevel).
+// (개발지식을 위한 설명) 제목이 편집 대상마다 바뀌지만 '###battle_edit' 로 같은 창 id 를 유지해 위치·크기가 이어진다.
 void draw_battle_edit(UiModel& model) {
     if (!model.battle_session) return;
     bool open = true;
@@ -392,6 +455,7 @@ void draw_battle_edit(UiModel& model) {
 }
 
 // draw_frame_window 는 '수신 화면 보기' 창입니다. 반환: 이미지를 그렸는지.
+// (앱으로서 설명) 연결 탭 '수신 화면 보기'로 여는 떠 있는 창. 960×540 안으로 줄여 노트북 화면을 보여 준다.
 bool draw_frame_window(UiModel& model, const PreviewTexture& preview) {
     if (!model.show_frame_window) return false;
     bool drawn = false;
@@ -409,6 +473,11 @@ bool draw_frame_window(UiModel& model, const PreviewTexture& preview) {
 }
 
 // draw_popups 는 쌓인 알림 중 맨 앞 하나를 모달 창으로 보입니다(Python messagebox 대신).
+/*
+ * (앱으로서 설명) 오류·안내 알림을 한 번에 하나씩 모달(뒤 창 조작 불가)로 보인다. 확인(또는 Enter)으로 닫으면 다음 알림이 뜬다.
+ * (개발지식을 위한 설명) ImGui 팝업은 OpenPopup 으로 '열기 요청' 후 BeginPopupModal 이 true 인 동안 내용을 그린다.
+ *   오류면 PushStyleColor 로 글자색을 붉게 바꾸고 Pop 으로 되돌린다(스타일 스택).
+ */
 void draw_popups(UiModel& model) {
     if (model.popups.empty()) return;
     const Popup& front = model.popups.front();
@@ -429,6 +498,7 @@ void draw_popups(UiModel& model) {
 }
 
 // fullscreen_window_flags 는 앱 창 전체를 덮는 바탕 창의 플래그입니다.
+// (언어/문법 설명) 플래그를 비트 OR(|)로 합친다. 각 플래그는 서로 다른 비트 하나인 정수 상수다.
 constexpr ImGuiWindowFlags kFullscreenFlags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
                                               ImGuiWindowFlags_NoSavedSettings |
                                               ImGuiWindowFlags_NoBringToFrontOnFocus;
@@ -443,6 +513,14 @@ bool begin_fullscreen(const char* id) {
 
 }  // namespace
 
+/*
+ * (앱으로서 설명) 매 프레임 메인 화면 전체를 그리는 최상위 함수. 편집 창이 열려 있으면(session_open) 메인 창 전체를
+ *   BeginDisabled 로 비활성화해, 편집 중에 다른 버튼을 누르는 일을 막는다(Python 의 grab_set 과 같은 효과).
+ * (개발지식을 위한 설명) 탭은 BeginTabBar/BeginTabItem 으로 만든다. 선택된 탭의 함수만 실행되므로, 안 보이는 탭은 그리기 비용이 없다.
+ *   로그 창 높이(8줄)를 남기기 위해 탭 영역을 BeginChild("tabs", (0, -log_height)) 로 만든다(음수 높이 = 끝에서 그만큼 남김).
+ *   떠 있는 창(편집·수신 화면·팝업)은 메인 창 End 이후에 별도로 그린다.
+ * (언어/문법 설명) 'preview_visible = f() || preview_visible;' 처럼 f() 를 먼저 써서 단락 평가로 f 호출이 생략되지 않게 한다.
+ */
 bool draw_main_window(UiModel& model, const PreviewTexture& preview) {
     bool preview_visible = false;
     if (begin_fullscreen("##main")) {
@@ -494,6 +572,7 @@ bool draw_main_window(UiModel& model, const PreviewTexture& preview) {
     return preview_visible;
 }
 
+// (앱으로서 설명) sh start_pi.sh --sequence-builder 로 띄우는 단독 창. 실행 버튼 없이 시퀀스 JSON 을 만들고 저장만 한다.
 void draw_builder_window(UiModel& model) {
     if (begin_fullscreen("##builder")) draw_sequence_editor(model, model.free_editor, false);
     ImGui::End();

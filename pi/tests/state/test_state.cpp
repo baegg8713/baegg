@@ -1,5 +1,16 @@
 // 상태 계층(StateModel) 단위 테스트. Python legacy/tests/test_pi_app.py StateTests, test_targeting.py 의 월드 부분,
 // HuntTests·test_corner_calibration.py 가 기대는 상태 전이를 버스 입력(PacketEvent)으로 옮겼다.
+/*
+ * [파일 개요] tests/state/test_state.cpp
+ * (앱으로서 설명) 상태 계층의 규칙을 하나씩 확인하는 단위 테스트 모음이다. 크게 네 묶음이다.
+ *   1) StateTests: Phase(확인 중/필드 전투 가능/대기/전투/전투 불가/오프라인) 전이, 전투 주기, 거절 공지 표시.
+ *   2) 월드: 엔티티 좌표·이동 시각·교전 신호·필드 몬스터 유형 기억(30초) 규칙.
+ *   3) 사냥·좌표 보정이 기대는 상태(전투 상대 확인, 이동 패킷이 만드는 스냅숏 cause).
+ *   4) 버스 규칙: 사건이 StateChanged 보다 먼저 나감, 캡처 세대(capture_epoch)로 늦은 패킷 무시, 캡처 종료 두 번 미루기.
+ * (개발지식을 위한 설명) fixture.hpp 의 Fixture 로 "사건 넣기 → 스냅숏 확인" 을 반복한다. 시간은 f.mono(t) 로 Tick 을 넣어 바꾸므로
+ *   5초·30초 같은 시간 규칙도 실제로 기다리지 않고 즉시 검사한다(시간을 주입하는 설계 덕분).
+ * (언어/문법 설명) 태그 "[state][world]" 등으로 묶음을 골라 실행할 수 있다. DYNAMIC_SECTION 은 반복문 안에서 이름이 바뀌는 SECTION 이다.
+ */
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -12,8 +23,10 @@ using msg::Phase;
 
 namespace {
 
+// (언어/문법 설명) 별칭 선언 using A = B; 는 typedef 의 현대적 형태다.
 using Flag = msg::SetManualFlag::Flag;
 
+// (개발지식을 위한 설명) 엔티티 좌표를 (x, y) pair 로 꺼내 at(x, y) 와 한 번에 비교하게 하는 helper. 엔티티가 없으면 REQUIRE 로 멈춘다.
 std::pair<std::optional<int>, std::optional<int>> xy(const msg::EntitySnapshot* e) {
     REQUIRE(e != nullptr);
     return {e->x, e->y};
@@ -25,6 +38,7 @@ std::pair<std::optional<int>, std::optional<int>> at(int x, int y) { return {x, 
 
 // ---------------------------------------------------------------- StateTests
 
+// (앱으로서 설명) C2S 0x30DE(전투 불가 공지)를 받으면 두 값을 5초 동안 표시하고, 판단 계층에 RejectionNoticeSeen 을 알린다.
 TEST_CASE("client battle rejection notice shows the two values for five seconds", "[state]") {
     Fixture f;
     f.ready();
@@ -47,6 +61,7 @@ TEST_CASE("client battle rejection notice shows the two values for five seconds"
     CHECK_FALSE(108 < f.snap().rejection_notice_until_mono);
 }
 
+// (앱으로서 설명) 공지는 클라이언트→서버 8000 포트의 것만 인정한다.
 TEST_CASE("rejection notice outside client port 8000 is not shown", "[state]") {
     Fixture f;
     f.ready();
@@ -57,6 +72,7 @@ TEST_CASE("rejection notice outside client port 8000 is not shown", "[state]") {
     CHECK(f.notices.empty());
 }
 
+// (앱으로서 설명) 포만감·전투모드 패킷이 없어도 필드면 전투 가능으로 시작하고, 귓속말 확인·전투모드 꺼짐만 그것을 바꾼다.
 TEST_CASE("field without satiety or combat mode is battle ready and only whisper or combat off change it", "[state]") {
     Fixture f;
     f.s2c(msg::PlayerIdCandidate{1});
@@ -73,6 +89,7 @@ TEST_CASE("field without satiety or combat mode is battle ready and only whisper
     CHECK(f.snap().blocked_reason.empty());
 }
 
+// (앱으로서 설명) 한 전투 주기 전체(요청 → 거절 → 진입 → 종료 → 포만감 0)의 Phase 변화를 순서대로 따라간다.
 TEST_CASE("display cycle goes through request rejection entry end and satiety zero", "[state]") {
     Fixture f;
     f.ready();
@@ -100,6 +117,7 @@ TEST_CASE("display cycle goes through request rejection entry end and satiety ze
     CHECK(f.snap().blocked_reason == "포만감 0");
 }
 
+// (앱으로서 설명) 로그인 단계 패킷과 UI 수동 플래그(사망·귓속말 확인)가 스냅숏에 반영된다.
 TEST_CASE("login steps and manual observations are reflected", "[state]") {
     Fixture f;
     f.s2c(msg::SecondaryLoginScreenCandidate{});
@@ -118,6 +136,7 @@ TEST_CASE("login steps and manual observations are reflected", "[state]") {
     CHECK(g.snap().blocked_reason == "본캐릭터 사망");
 }
 
+// (앱으로서 설명) 다른 캐릭터의 전투모드 패킷은 무시하고, 내 캐릭터의 전투모드와 서버 연결 종료만 Phase 를 바꾼다.
 TEST_CASE("other entity combat mode is ignored and only own mode or connection close change phase", "[state]") {
     Fixture f;
     f.ready();
@@ -141,6 +160,7 @@ TEST_CASE("other entity combat mode is ignored and only own mode or connection c
     CHECK(f.snap().cause.source == msg::StateCause::Source::Connection);
 }
 
+// (앱으로서 설명) 전투가 끝나면 바로 필드로 돌아오고, 전투 전에 저장해 둔 내 필드 좌표를 복원한다.
 TEST_CASE("battle end immediately returns to field and keeps the field position", "[state]") {
     Fixture f;
     f.ready();
@@ -155,6 +175,7 @@ TEST_CASE("battle end immediately returns to field and keeps the field position"
     CHECK(f.phase() == Phase::FieldReady);
 }
 
+// (앱으로서 설명) 16초 퇴각 감시의 기준인 전투 진입 시각은 캡처 시각(steady)이고, 중복 진입 패킷은 그 시각을 다시 잡지 않는다.
 TEST_CASE("battle entry timer uses capture time and duplicate entry does not reset it", "[state]") {
     Fixture f;
     f.ready();
@@ -166,8 +187,10 @@ TEST_CASE("battle entry timer uses capture time and duplicate entry does not res
     CHECK_FALSE(f.snap().battle_entered_mono.has_value());
 }
 
+// (앱으로서 설명) 종료 kind 세 가지(0x308C·0x32DF·0x0FA4) 모두 다음 위치 패킷 없이도 필드로 돌아온다.
 TEST_CASE("each end signal returns to field without a next position packet", "[state]") {
     for (int which = 0; which < 3; ++which) {
+        // (언어/문법 설명) DYNAMIC_SECTION: 반복마다 새 이름의 SECTION 을 만든다. Catch2 는 SECTION 마다 TEST_CASE 를 처음부터 다시 실행한다.
         DYNAMIC_SECTION("end kind " << which) {
             Fixture f;
             f.ready();
@@ -187,6 +210,7 @@ TEST_CASE("each end signal returns to field without a next position packet", "[s
     }
 }
 
+// (앱으로서 설명) 종료 패킷을 놓쳐도 같은 세션의 일반 필드 몬스터 이동 패킷이 오면 전투가 끝난 것으로 본다(field_return_signal).
 TEST_CASE("field monster movement ends battle without experience packet", "[state]") {
     Fixture f;
     f.ready();
@@ -211,6 +235,7 @@ TEST_CASE("field monster movement ends battle without experience packet", "[stat
     CHECK(f.entity(0x8001) != nullptr);
 }
 
+// (앱으로서 설명) 추론으로 전투를 끝낸 뒤 온 필드 몬스터 묶음 패킷도 월드에 반영된다.
 TEST_CASE("field monster container is applied after inferred end", "[state]") {
     Fixture f;
     f.ready();
@@ -222,12 +247,14 @@ TEST_CASE("field monster container is applied after inferred end", "[state]") {
     CHECK(f.entity(0x8009)->type_code == 0x44);
 }
 
+// (앱으로서 설명) 본캐 ID 를 모르는 상태로 전투가 끝나도 일반 필드 상태를 보고한다.
 TEST_CASE("end without known player still reports general field", "[state]") {
     Fixture f;
     f.s2c(msg::BattleEndCandidate{});
     CHECK(f.phase() == Phase::FieldUnconfirmed);
 }
 
+// (앱으로서 설명) 맵 이동·재접속은 이전 맵의 판단 근거(전투 가능 확인 등)를 무효로 만든다.
 TEST_CASE("map transition and reconnect invalidate permissions", "[state]") {
     Fixture f;
     f.ready();
@@ -244,6 +271,7 @@ TEST_CASE("map transition and reconnect invalidate permissions", "[state]") {
 
 namespace {
 
+// (개발지식을 위한 설명) 월드 테스트의 공통 준비: 본캐(1)와 몬스터(0x8001, 유형 0x44)를 한 마리 배치한다.
 void world_setup(Fixture& f) {
     f.s2c(msg::PlayerIdCandidate{1});
     f.s2c(moves({ref(1, 10, 10)}), 100);
@@ -254,6 +282,7 @@ void move_monster(Fixture& f, double stamp = 100.1) { f.s2c(moves({ref(0x8001, 1
 
 }  // namespace
 
+// (앱으로서 설명) 처음 보이거나 같은 좌표를 다시 받는 것은 이동이 아니다(사냥의 "최근 0.5초 무이동 제외" 규칙의 근거).
 TEST_CASE("first sighting and unchanged refresh are not movement", "[state][world]") {
     Fixture f;
     world_setup(f);
@@ -266,6 +295,7 @@ TEST_CASE("first sighting and unchanged refresh are not movement", "[state][worl
     CHECK(f.entity(0x8001)->seen == 100.9);
 }
 
+// (앱으로서 설명) seen 보다 이른 시각의 위치 패킷(순서가 뒤바뀐 패킷)은 좌표와 이동 시각을 덮어쓰지 않는다.
 TEST_CASE("stale position packets do not overwrite coordinates or movement time", "[state][world]") {
     Fixture f;
     world_setup(f);
@@ -275,6 +305,7 @@ TEST_CASE("stale position packets do not overwrite coordinates or movement time"
     CHECK(f.entity(0x8001)->moved_at == 100.1);
 }
 
+// (앱으로서 설명) 직접 대기 신호(0x0622)는 2초 교전으로 기록되고, 그 사이 이동해도 교전이 유지된다(사냥이 그 몬스터를 고르지 않게).
 TEST_CASE("direct wait signal records a two second engagement that movement within hold keeps", "[state][world]") {
     Fixture f;
     world_setup(f);
@@ -290,6 +321,7 @@ TEST_CASE("direct wait signal records a two second engagement that movement with
     CHECK(f.entity(0x8001)->engagement.has_value());
 }
 
+// (앱으로서 설명) 다른 유저-몬스터 교전 짝은 11초 유지 시간이 지난 뒤 이동해야 풀린다.
 TEST_CASE("other player pair stays engaged until movement after the hold", "[state][world]") {
     Fixture f;
     world_setup(f);
@@ -312,6 +344,7 @@ TEST_CASE("other player pair stays engaged until movement after the hold", "[sta
     CHECK(f.entity(0x8001)->paired_signal_at == 100.21);
 }
 
+// (앱으로서 설명) 유저 ID 뒤 20ms 를 넘겨 온 몬스터 ID 는 교전 짝으로 보지 않는다.
 TEST_CASE("pair outside twenty milliseconds is not an engagement", "[state][world]") {
     Fixture f;
     world_setup(f);
@@ -321,6 +354,7 @@ TEST_CASE("pair outside twenty milliseconds is not an engagement", "[state][worl
     CHECK_FALSE(f.entity(0x8001)->paired_signal_at.has_value());
 }
 
+// (앱으로서 설명) 0x03FA 엔티티 갱신과 맵 이동은 이동 기록·교전 신호를 지운다(ID 재사용 가능성 때문).
 TEST_CASE("entity update and map transition clear motion and engagement", "[state][world]") {
     Fixture f;
     world_setup(f);
@@ -340,6 +374,7 @@ TEST_CASE("entity update and map transition clear motion and engagement", "[stat
     CHECK(f.snap().entities.empty());
 }
 
+// (앱으로서 설명) 필드 몬스터 유형 기억은 30초가 지나거나 맵이 바뀌면 쓰지 않는다.
 TEST_CASE("field type memory expires after thirty seconds and cannot cross map transition", "[state][world]") {
     Fixture f;
     world_setup(f);
@@ -356,6 +391,7 @@ TEST_CASE("field type memory expires after thirty seconds and cannot cross map t
     CHECK_FALSE(f.entity(0x8001)->type_code.has_value());
 }
 
+// (앱으로서 설명) 위치 패킷만 받은 몬스터라도 30초 안에 같은 맵에서 다시 보이면 확인된 유형을 복원한다.
 TEST_CASE("position only return within thirty seconds restores the verified type", "[state][world]") {
     Fixture f;
     world_setup(f);
@@ -369,6 +405,7 @@ TEST_CASE("position only return within thirty seconds restores the verified type
 
 // ---------------------------------------------------------------- HuntTests 가 기대는 상태 전이
 
+// (앱으로서 설명) 첫 전투 결과 패킷의 압축 엔티티 중 내 맵 그룹과 맞는 몬스터를 필드에 다시 채운다.
 TEST_CASE("first end result repopulates matching compact monsters of the own map group", "[state][world]") {
     Fixture f;
     f.ready();
@@ -389,6 +426,7 @@ TEST_CASE("first end result repopulates matching compact monsters of the own map
     CHECK(f.phase() == Phase::FieldReady);
 }
 
+// (앱으로서 설명) 유형은 복원하되 옛 좌표는 재사용하지 않는다(위치는 새 패킷으로만 정한다).
 TEST_CASE("position only return recovers verified field type without reusing coordinates", "[state][world]") {
     Fixture f;
     f.ready();
@@ -405,6 +443,7 @@ TEST_CASE("position only return recovers verified field type without reusing coo
     CHECK_FALSE(f.entity(replaced)->type_code.has_value());
 }
 
+// (앱으로서 설명) 수동 전투의 상대(battle_target)는 내 캐릭터와 짝지어진 몬스터일 때만 확정한다. 사냥은 이 유형을 기준으로 삼는다.
 TEST_CASE("manual battle confirms the target paired with the own character only", "[state][world]") {
     Fixture f;
     f.ready();
@@ -424,6 +463,7 @@ TEST_CASE("manual battle confirms the target paired with the own character only"
     CHECK(f.snap().battle_target->subtype == 110);
 }
 
+// (앱으로서 설명) 내 짝이 둘이면 어느 쪽인지 모르므로 상대를 확정하지 않는다.
 TEST_CASE("two own pairs leave the battle target unconfirmed", "[state][world]") {
     Fixture f;
     f.ready();
@@ -438,6 +478,7 @@ TEST_CASE("two own pairs leave the battle target unconfirmed", "[state][world]")
 
 // ---------------------------------------------------------------- 좌상단 보정(test_corner_calibration.py)이 기대는 상태
 
+// (앱으로서 설명) 클라이언트 이동 패킷도 스냅숏을 만들고, cause 에 목적지가 담겨 좌표 보정이 패킷을 따로 구독하지 않아도 된다.
 TEST_CASE("client movement packets produce a snapshot whose cause names the destination", "[state][corner]") {
     Fixture f;
     f.ready();
@@ -453,6 +494,7 @@ TEST_CASE("client movement packets produce a snapshot whose cause names the dest
     CHECK(f.snap().server_ip == "server");
 }
 
+// (앱으로서 설명) 내 캐릭터의 위치 갱신만 seen 을 패킷 시각으로 바꾼다. 보정 기록이 "도착"을 판정하는 근거다.
 TEST_CASE("own position updates set seen to the packet time and other entities do not", "[state][corner]") {
     Fixture f;
     f.ready();
@@ -464,6 +506,7 @@ TEST_CASE("own position updates set seen to the packet time and other entities d
     CHECK(f.changes.last().snapshot->cause.kind == "entity_position_updates");
 }
 
+// (앱으로서 설명) 맵 이동·캐릭터 선택·본캐 ID 변경은 CharacterOrMapChanged 로 상태 변경보다 먼저 알린다(진행 중 보정 기록 취소용).
 TEST_CASE("map transition character selection and player id are announced before the state changes", "[state][corner]") {
     Fixture f;
     f.ready();
@@ -480,6 +523,7 @@ TEST_CASE("map transition character selection and player id are announced before
                        "changed:player_id_candidate", "state:player_id_candidate", "state:client_movement_candidate"});
 }
 
+// (앱으로서 설명) 전투 시작이 스냅숏에 드러나 보정 기록이 전투 중 기록을 버릴 수 있다.
 TEST_CASE("battle start is visible to the corner record through the snapshot", "[state][corner]") {
     Fixture f;
     f.ready();
@@ -491,6 +535,7 @@ TEST_CASE("battle start is visible to the corner record through the snapshot", "
 
 // ---------------------------------------------------------------- 버스 규칙
 
+// (앱으로서 설명) 같은 패킷이 만든 BattleEnded 등의 사건은 StateChanged 보다 먼저 publish 된다(판단 계층이 모아 두었다가 스냅숏과 함께 처리).
 TEST_CASE("events are published before the state change of the same packet", "[state][bus]") {
     Fixture f;
     f.ready();
@@ -504,6 +549,7 @@ TEST_CASE("events are published before the state change of the same packet", "[s
     CHECK(order == std::vector<std::string>{"state", "ended", "state", "rejected", "state"});
 }
 
+// (앱으로서 설명) 다른 세션의 거절은 알리지 않는다(재접속 전 연결의 늦은 패킷 등).
 TEST_CASE("rejection from another session is not announced", "[state][bus]") {
     Fixture f;
     f.ready();
@@ -512,6 +558,7 @@ TEST_CASE("rejection from another session is not announced", "[state][bus]") {
     CHECK_FALSE(f.snap().rejected);
 }
 
+// (앱으로서 설명) 사용자가 사냥을 다시 켜면 판단 계층이 AcknowledgeRejection 을 보내 거부 표시를 푼다.
 TEST_CASE("acknowledge rejection clears the rejected flag", "[state][bus]") {
     Fixture f;
     f.ready();
@@ -524,6 +571,7 @@ TEST_CASE("acknowledge rejection clears the rejected flag", "[state][bus]") {
     CHECK(f.snap().cause.source == msg::StateCause::Source::Command);
 }
 
+// (앱으로서 설명) 캡처를 다시 시작하면 상태를 새로 만들고 capture_epoch 를 올린다(이전 캡처 기준의 계획·프레임을 버리는 세대 번호).
 TEST_CASE("capture restart resets the state and raises the capture epoch", "[state][bus]") {
     Fixture f;
     f.ready();
@@ -539,6 +587,7 @@ TEST_CASE("capture restart resets the state and raises the capture epoch", "[sta
     CHECK(f.phase() == Phase::Unknown);
 }
 
+// (앱으로서 설명) 이전 캡처의 패킷이나 캡처 종료 뒤의 패킷은 무시한다.
 TEST_CASE("packets of an earlier capture or after capture end are ignored", "[state][bus]") {
     Fixture f;
     f.ready();
@@ -560,6 +609,7 @@ TEST_CASE("packets of an earlier capture or after capture end are ignored", "[st
     CHECK(f.snap().player == 1);
 }
 
+// (앱으로서 설명) 캡처 종료 알림을 두 번 미뤄, 큐에서 그보다 앞서 있던 패킷 사건이 Offline 전에 반영되게 한다.
 TEST_CASE("packet events queued behind the capture end are applied before the capture goes offline", "[state][bus]") {
     Fixture f;
     f.ready();
@@ -572,6 +622,7 @@ TEST_CASE("packet events queued behind the capture end are applied before the ca
     CHECK(f.phase() == Phase::Offline);
 }
 
+// (앱으로서 설명) 엔티티 표는 처음 본 순서를 지키고, 전투가 끝나면 내 캐릭터를 맨 앞에 복원한다(Python dict 순서와 같게).
 TEST_CASE("entities keep first seen order and battle end restores the own entity first", "[state][bus]") {
     Fixture f;
     f.ready();
@@ -590,6 +641,7 @@ TEST_CASE("entities keep first seen order and battle end restores the own entity
     CHECK(ids == std::vector<std::uint16_t>{1});
 }
 
+// (앱으로서 설명) 필드 몬스터로 보는 유형 코드 목록이 Python 상수와 같은지 확인한다.
 TEST_CASE("monster type candidates match the python constant", "[state]") {
     CHECK(state::MONSTER_TYPE_CANDIDATES == std::array<int, 5>{0x44, 0x48, 0x49, 0x4A, 0x4D});
     CHECK(state::is_monster_type(0x4A));

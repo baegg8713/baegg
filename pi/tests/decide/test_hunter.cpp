@@ -1,6 +1,15 @@
 // 필드 자동 우클릭(Hunter) 시나리오 테스트(legacy/tests/test_pi_app.py HuntTests, test_targeting.py 를 옮긴 것).
 // 엔진을 버스에 붙여 상태·시각을 메시지로 넣고, 제출은 SubmitSequence 로 받고 결과는 SequenceFinished 로 준다.
 // 상태 계층이 패킷으로 만들던 상태(전투 결과 복원·짝 신호 등)는 그 결과 스냅숏을 직접 만들어 넣는다(상태 계층 테스트가 따로 본다).
+/*
+ * [파일 개요] tests/decide/test_hunter.cpp
+ * (앱으로서 설명) 필드 자동 사냥(Hunter)의 판단 규칙을 시험한다: 가장 가까운 같은 유형 몬스터를 우클릭,
+ *   유저·교전 중·안 움직이는 대상 제외, 포만감 회복 시퀀스, 전투모드(A/F 키) 준비, 5분 정체 복구, 실패 시 사냥 끄기.
+ * (개발지식을 위한 설명) HuntFixture 가 "보정 끝·BLE 연결·몬스터 2,3 과 유저 4" 장면을 만든다.
+ *   흐름: f.tick(시각) → 엔진이 SubmitSequence 를 냄 → f.finish(결과) 로 HID 결과를 돌려줌 → 다음 tick 에서 결과를 반영.
+ *   제출 간격 0.70~0.80초의 무작위 값은 FixedRandom 의 uniform_default(0.75)로 고정되어 결과가 늘 같다.
+ *   기대 좌표는 계수(10, 5)와 y_offset(10)으로 손계산할 수 있게 일부러 단순한 숫자를 쓴다.
+ */
 #include <catch2/catch_test_macros.hpp>
 
 #include "decide/targeting.hpp"
@@ -29,6 +38,7 @@ struct HuntFixture : EngineFixture {
         hunter.field_character = CharacterKey{state.capture_epoch, state.session, state.player};
         hunter.prepared_epoch = state.combat_epoch;
     }
+    // (언어/문법 설명) 멤버 함수 뒤의 const 는 이 함수가 객체를 바꾸지 않는다는 약속이다(const fixture 에서도 부를 수 있다).
     std::size_t calls() const { return submits.size(); }
     const msg::Json& call(std::size_t index) const { return submits.messages.at(index).steps; }
 };
@@ -37,6 +47,7 @@ json goto_json(int x, int y) { return json{{"goto", {{"x", x}, {"y", y}}}}; }
 
 }  // namespace
 
+// (앱으로서 설명) 가장 가까운 몬스터를 Y 보정을 더한 좌표로 우클릭하고, 다음 클릭까지 지터 섞인 간격을 기다린다.
 TEST_CASE("hunter clicks the nearest monster with the y offset and waits for the jittered interval") {
     HuntFixture f;
     f.tick(1);
@@ -56,6 +67,7 @@ TEST_CASE("hunter clicks the nearest monster with the y offset and waits for the
     CHECK(f.calls() == 2);
 }
 
+// (앱으로서 설명) 한 번 클릭한 몬스터 유형을 기준으로 기억해, 더 가까워도 다른 유형·미확인 유형은 고르지 않는다.
 TEST_CASE("clicked monster type survives a battle and rejects closer different or unknown monsters") {
     HuntFixture f;
     find_entity(f.state, 3)->subtype = 5;
@@ -80,6 +92,7 @@ TEST_CASE("clicked monster type survives a battle and rejects closer different o
     CHECK(f.engine.hunter().target_id == std::optional<std::uint16_t>(8));
 }
 
+// (앱으로서 설명) 전투 뒤 첫 결과로 같은 유형의 움직이는 몬스터를 다음 대상으로 다시 채운다.
 TEST_CASE("first result after a battle repopulates a matching moving monster as the next target") {
     // Python: 0x0FA4 결과 스냅숏의 compact 엔트리로 복원된 몬스터 두 개가 이어서 움직인 뒤의 상태.
     HuntFixture f;
@@ -95,6 +108,7 @@ TEST_CASE("first result after a battle repopulates a matching moving monster as 
     CHECK(f.call(f.calls() - 1).back() == json{{"click", 1}});
 }
 
+// (앱으로서 설명) 위치 패킷만 받은 객체도 확인된 필드 유형을 복원하되 옛 좌표는 다시 쓰지 않는다.
 TEST_CASE("position only return recovers a verified field type without reusing old coordinates") {
     HuntFixture f;
     const std::uint16_t matching = 0x9BE0, replaced = 0x9DCA;
@@ -109,6 +123,7 @@ TEST_CASE("position only return recovers a verified field type without reusing o
     CHECK(f.engine.hunter().target_id == std::optional<std::uint16_t>(matching));
 }
 
+// (앱으로서 설명) 수동으로 시작한 전투의 상대 유형을 새 기준으로 삼고, 다른 유저가 싸우는 대상은 무시한다.
 TEST_CASE("confirmed manual battle adopts the new monster type and ignores other players' targets") {
     HuntFixture f;
     const std::uint16_t new_target = 0x9BE0, other_target = 0x9DCA, same_type = 0xB220;
@@ -139,6 +154,7 @@ TEST_CASE("confirmed manual battle adopts the new monster type and ignores other
     CHECK(f.engine.hunter().target_id == std::optional<std::uint16_t>(same_type));
 }
 
+// (앱으로서 설명) 포만감 부족·BLE 끊김·연결 종료·사냥 중지 상태에서는 아무 입력도 보내지 않는다.
 TEST_CASE("hunter sends nothing for low satiety, missing BLE, closed connection or after stop") {
     HuntFixture f;
     f.engine.hunter().min_satiety = 1;
@@ -163,6 +179,7 @@ TEST_CASE("hunter sends nothing for low satiety, missing BLE, closed connection 
     CHECK(f.calls() == 1);
 }
 
+// (앱으로서 설명) 전투가 시작되면 실행 중인 클릭은 취소하지만 사냥 자체는 켜 둔다.
 TEST_CASE("battle cancels the running click without disarming the hunter") {
     HuntFixture f;
     f.tick(1);
@@ -176,6 +193,7 @@ TEST_CASE("battle cancels the running click without disarming the hunter") {
     CHECK(f.calls() == 1);
 }
 
+// (앱으로서 설명) 커서 확인을 기다리는 사이 '최근 이동' 기준이 지나도 클릭을 취소하지 않는다.
 TEST_CASE("movement freshness expiring during the cursor wait does not cancel the click") {
     HuntFixture f;
     f.tick(1, 100.49);
@@ -184,6 +202,7 @@ TEST_CASE("movement freshness expiring during the cursor wait does not cancel th
     CHECK(f.cancels.empty());
 }
 
+// (앱으로서 설명) BLE 전송 실패(Failed)는 사냥을 끈다(입력이 엉뚱하게 반복되지 않게).
 TEST_CASE("transport failure disables the hunter") {
     HuntFixture f;
     f.tick(1);
@@ -192,6 +211,7 @@ TEST_CASE("transport failure disables the hunter") {
     CHECK_FALSE(f.engine.hunter().enabled);
 }
 
+// (앱으로서 설명) 커서 위치를 확인하지 못하면 그 클릭 한 번만 건너뛰고 사냥과 유형 기준은 유지한다.
 TEST_CASE("unconfirmed cursor skips one click without disabling or locking the type") {
     HuntFixture f;
     f.tick(1);
@@ -207,6 +227,7 @@ TEST_CASE("unconfirmed cursor skips one click without disabling or locking the t
     CHECK(f.calls() == 2);
 }
 
+// (앱으로서 설명) 정지한 엔티티는 만료되지 않고, 포만감을 모르면 클릭을 허용한다.
 TEST_CASE("stationary entities do not expire and unknown satiety allows clicking") {
     HuntFixture f;
     f.state.satiety.reset();
@@ -219,6 +240,7 @@ TEST_CASE("stationary entities do not expire and unknown satiety allows clicking
     CHECK(f.calls() == 1);
 }
 
+// (앱으로서 설명) 전투모드를 모르면 A 를 누르고 서버 확인을 기다린 뒤 F 로 준비하고 나서 클릭한다.
 TEST_CASE("unknown combat mode presses a then waits for my packet and prepares with f before clicking") {
     HuntFixture f;
     f.state.combat.reset();
@@ -245,6 +267,7 @@ TEST_CASE("unknown combat mode presses a then waits for my packet and prepares w
     CHECK(f.call(f.calls() - 1).back() == json{{"click", 1}});
 }
 
+// (앱으로서 설명) 전투모드가 명시적으로 꺼져 있으면 클릭하지 않고 정해진 간격으로 A 를 다시 시도한다.
 TEST_CASE("explicitly disabled combat mode never clicks and retries a at the retry interval") {
     HuntFixture f;
     f.state.combat = false;
@@ -260,6 +283,7 @@ TEST_CASE("explicitly disabled combat mode never clicks and retries a at the ret
     CHECK(f.call(1) == json::array({json{{"keyboard", "a"}}}));
 }
 
+// (앱으로서 설명) 포만감이 낮아지는 구간마다 한 번 확률 추첨해 포만감.json 시퀀스를 실행한다.
 TEST_CASE("satiety recovery rolls once per lower band and uses the satiety json") {
     HuntFixture f;
     f.state.entities = {f.state.entities[0]};
@@ -279,6 +303,7 @@ TEST_CASE("satiety recovery rolls once per lower band and uses the satiety json"
     CHECK(f.call(0) == satiety_file());
 }
 
+// (앱으로서 설명) 필드에서 전투 없이 5분이 지나면 Esc 두 번 뒤 포만감 시퀀스를 실행해 정체를 푼다.
 TEST_CASE("five minutes on the field runs escape twice and then the satiety sequence") {
     HuntFixture f;
     f.state.entities = {f.state.entities[0]};
@@ -298,6 +323,7 @@ TEST_CASE("five minutes on the field runs escape twice and then the satiety sequ
     CHECK(f.calls() == 1);
 }
 
+// (앱으로서 설명) 조건에 맞는 가장 가까운 몬스터만 클릭하고, 그 대상에 전투 신호가 걸리면 취소한다.
 TEST_CASE("hunter clicks only the nearest eligible monster and cancels when it gets a battle signal") {
     EngineFixture f;
     f.hid(true, true, true);
@@ -324,6 +350,7 @@ TEST_CASE("hunter clicks only the nearest eligible monster and cancels when it g
     CHECK(f.cancels.size() > 0);
 }
 
+// (앱으로서 설명) 처음 보이거나 같은 좌표를 다시 받은 것은 '움직임'이 아니다(targeting 판정).
 TEST_CASE("first sighting and unchanged refresh are not movement") {
     msg::StateSnapshot world = ready_state();
     auto monster = entity(0x8001, 12, 10, 100.2, 0x44);
@@ -332,6 +359,7 @@ TEST_CASE("first sighting and unchanged refresh are not movement") {
     CHECK(exclusion_reason(world, monster, 100.9));
 }
 
+// (앱으로서 설명) 최근 0.5초 안에 움직인 객체만 후보가 된다(멈춘 몬스터는 이미 다른 사람과 싸우는 중일 수 있다).
 TEST_CASE("only movement inside the half second window makes a candidate") {
     msg::StateSnapshot world = ready_state();
     const auto monster = entity(0x8001, 13, 10, 100.1, 0x44, std::nullopt, 100.1);
@@ -340,6 +368,7 @@ TEST_CASE("only movement inside the half second window makes a candidate") {
     CHECK(exclusion_reason(world, monster, 100.0));  // 미래 시각의 이동도 제외한다
 }
 
+// (앱으로서 설명) 유저(0x42)는 제외하고 분류가 없는 객체는 몬스터 후보로 본다.
 TEST_CASE("users are excluded and unclassified objects are monster candidates") {
     msg::StateSnapshot world = ready_state();
     auto monster = entity(0x8001, 13, 10, 100.1, 0x44, std::nullopt, 100.1);
@@ -355,6 +384,7 @@ TEST_CASE("users are excluded and unclassified objects are monster candidates") 
     CHECK(exclusion_reason(world, *world.own(), 100.2) == std::optional<std::string>("내 캐릭터"));
 }
 
+// (앱으로서 설명) 교전·대기 신호가 걸린 몬스터는 최근에 움직였어도 제외한다.
 TEST_CASE("battle signals exclude even a recently moving monster") {
     msg::StateSnapshot world = ready_state();
     auto monster = entity(0x8001, 14, 10, 100.4, 0x44, std::nullopt, 100.4);

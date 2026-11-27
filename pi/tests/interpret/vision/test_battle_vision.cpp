@@ -1,5 +1,14 @@
 // legacy/tests/test_battle_vision.py 의 판독 시나리오(합성 이미지)를 옮긴 테스트.
 // 조준 계산(visible_enemy_group·attack_cursor) 시나리오는 판단 계층 담당이 옮긴다.
+/*
+ * [파일 개요] tests/interpret/vision/test_battle_vision.cpp
+ * (앱으로서 설명) 전투 화면 판독(미니맵의 흰 시점 사각형·부대 점, 체력바, 퇴각 창)을 검사한다.
+ *   판단 계층은 이 판독 결과로 전투 배치(내 위치·상대 방향)를 정하고 시점 이동·조준·퇴각을 진행한다.
+ * (개발지식을 위한 설명) 실제 게임 캡처 대신 OpenCV 로 검은 1280x720 프레임에 사각형·선을 그린 합성 이미지를 쓴다.
+ *   입력을 정확히 통제할 수 있어 "이 모양이면 이렇게 읽어야 한다"는 규칙 하나씩을 검사하기 좋다.
+ *   JPEG 로 인코딩해서 넣는 것은 실제 경로(노트북이 JPEG 를 보냄)의 압축 손실까지 포함하려는 것이다.
+ * (언어/문법 설명) catch_approx.hpp 의 Approx(값).margin(m) 은 실수 비교에서 ±m 오차를 허용한다.
+ */
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
@@ -14,22 +23,27 @@
 #include "interpret/vision/frame_analysis.hpp"
 #include "interpret/vision/minimap.hpp"
 
+// (언어/문법 설명) 이름공간 별칭: 긴 pi::interpret::vision 을 vision 으로 부른다.
 namespace vision = pi::interpret::vision;
 namespace msg = pi::msg;
 using Catch::Approx;
 
 namespace {
 
+// (개발지식을 위한 설명) OpenCV 의 색 순서는 RGB 가 아니라 BGR 이다. cv::Scalar(B, G, R).
 const cv::Scalar kGray(200, 200, 200);
 
-cv::Mat blank_roi() { return cv::Mat::zeros(110, 219, CV_8UC3); }
+// (언어/문법 설명) cv::Mat::zeros(행, 열, CV_8UC3) 는 0 으로 채운 8비트 3채널(BGR) 이미지다. 행이 y(높이), 열이 x(폭)다.
+cv::Mat blank_roi() { return cv::Mat::zeros(110, 219, CV_8UC3); }  // (앱으로서 설명) 미니맵 ROI 크기 219x110.
 
 cv::Mat blank_frame() { return cv::Mat::zeros(720, 1280, CV_8UC3); }
 
+// (개발지식을 위한 설명) frame(Range, Range) 는 복사 없이 원본의 부분 영역을 가리키는 뷰(ROI)를 만든다. ROI 에 그리면 원본 프레임에 그려진다.
 cv::Mat roi_of(cv::Mat& frame) {
     return frame(cv::Range(vision::kCropY1, vision::kCropY2), cv::Range(vision::kCropX1, vision::kCameraX2));
 }
 
+// (개발지식을 위한 설명) 테스트 helper 안에서도 REQUIRE 를 쓸 수 있다. 실패하면 이 helper 를 부른 TEST_CASE 가 멈춘다.
 std::vector<std::uint8_t> jpeg(const cv::Mat& frame, int quality = 95) {
     std::vector<std::uint8_t> data;
     REQUIRE(cv::imencode(".jpg", frame, data, {cv::IMWRITE_JPEG_QUALITY, quality}));
@@ -55,16 +69,19 @@ cv::Mat opening_frame(const std::vector<int>& others) {
 
 }  // namespace
 
+// (앱으로서 설명) 부대 점이 사각형 아래로 붙어 있어도 시점 사각형의 실제 아래 변으로 중심을 계산하는지 확인한다.
 TEST_CASE("Minimap rectangle uses the real bottom when unit dots extend the bounds") {
     cv::Mat roi = blank_roi();
     cv::rectangle(roi, {110, 42}, {173, 85}, kGray, 1);
     cv::line(roi, {110, 86}, {110, 89}, kGray, 1);
     const auto camera = vision::observe_camera(roi);
+    // (언어/문법 설명) camera.center 는 optional 이라 -> 로 안의 값에 접근한다(값이 없으면 정의되지 않은 동작이므로 앞에서 has_value 를 REQUIRE).
     REQUIRE(camera.center.has_value());
     CHECK(camera.center->x == Approx(141.5).margin(1));
     CHECK(camera.center->y == Approx(63.5).margin(1));
 }
 
+// (앱으로서 설명) 어두운 부대 점은 그 방향을 찾으라고 지시받았을 때만 부대로 센다(잡음 오검출 방지).
 TEST_CASE("Dim minimap group is found only with dim directions and the white viewport is not counted") {
     cv::Mat roi = blank_roi();
     cv::rectangle(roi, {110, 42}, {173, 85}, kGray, 1);
@@ -77,6 +94,7 @@ TEST_CASE("Dim minimap group is found only with dim directions and the white vie
     CHECK(camera.groups.at(9) == std::vector<msg::PointF>{{75, 63}});
 }
 
+// (앱으로서 설명) 전투 시작 배치(Pattern) 판독: 내 위치 12시, 상대 3·6시를 읽고 "10번" 패턴 문구를 만든다.
 TEST_CASE("Opening pattern keeps a compact merged ally group") {
     cv::Mat frame = blank_frame();
     cv::Mat roi = roi_of(frame);
@@ -97,6 +115,7 @@ TEST_CASE("Opening pattern keeps a compact merged ally group") {
     CHECK(result.direction == 12);
 }
 
+// (앱으로서 설명) 시점 사각형의 한 변이 거의 안 보여도 나머지 세 변으로 중심을 구한다.
 TEST_CASE("Camera reads a full size viewport with one faint side") {
     cv::Mat roi = blank_roi();
     cv::line(roi, {103, 57}, {166, 57}, kGray, 1);
@@ -108,6 +127,7 @@ TEST_CASE("Camera reads a full size viewport with one faint side") {
     CHECK(camera.center->y == Approx(79).margin(1));
 }
 
+// (앱으로서 설명) 체력바는 붉은 줄 + 바로 아래 줄무늬 쌍으로 판정한다. 줄무늬가 없는 붉은 효과는 체력바가 아니다.
 TEST_CASE("Detects two bar sizes including a partly depleted bar") {
     cv::Mat frame = blank_frame();
     fill(frame, 250, 254, 605, 662, {43, 90, 220});
@@ -122,6 +142,7 @@ TEST_CASE("Detects two bar sizes including a partly depleted bar") {
     CHECK(result.scene->bars[1].w == Approx(57).margin(2));
 }
 
+// (앱으로서 설명) 화면 중앙에 창(오버레이)이 떠 있으면 체력바 조준을 하지 않는다(창을 클릭하는 사고 방지).
 TEST_CASE("Center overlay suppresses health bar aim") {
     cv::Mat frame = blank_frame();
     fill(frame, 320, 400, 520, 760, {187, 222, 239});
@@ -131,8 +152,10 @@ TEST_CASE("Center overlay suppresses health bar aim") {
     CHECK(scene.bars.empty());
 }
 
+// (앱으로서 설명) 정상 전투는 "나 + 상대 두 부대" 뿐이다. 그 외 개수는 예외 패턴으로 보고 판단 계층이 퇴각한다.
 TEST_CASE("Opening patterns allow only me and two other groups") {
     // Python 은 판독 함수를 patch 했다. C++ 는 상대 묶음 수가 다른 실제 프레임을 그려 같은 문구를 확인한다.
+    // (언어/문법 설명) 범위 기반 for 에 임시 벡터를 바로 넣어 여러 입력 사례를 돈다(간단한 표 테스트).
     for (const auto& others : std::vector<std::vector<int>>{{}, {3}, {3, 6}, {3, 6, 9}}) {
         INFO("others " << others.size());
         const auto result = vision::classify_battle_frame(jpeg(opening_frame(others)), msg::ReadingMode::Pattern);
@@ -143,12 +166,14 @@ TEST_CASE("Opening patterns allow only me and two other groups") {
             CHECK_FALSE(result.pattern.has_value());
             const std::string expected = "아군 포함 " + std::to_string(others.size() + 1) + "부대 감지";
             CHECK(result.detail.find(expected) != std::string::npos);
+            // (언어/문법 설명) std::string::starts_with 는 C++20 에 추가된 멤버 함수다.
             CHECK(result.detail.starts_with("예외 패턴 · "));
             CHECK(result.direction == 12);
         }
     }
 }
 
+// (앱으로서 설명) 게임 영역 오른쪽 끝 가까이의 체력바도 판독 범위에 들어가는지 확인한다.
 TEST_CASE("Reads health bars near the right edge of the playfield") {
     cv::Mat frame = blank_frame();
     fill(frame, 180, 185, 1024, 1110, {43, 90, 220});
@@ -158,6 +183,7 @@ TEST_CASE("Reads health bars near the right edge of the playfield") {
     CHECK(scene.bars[0].anchor.x == 1067);
 }
 
+// (앱으로서 설명) 크기가 다르거나 JPEG 가 깨진 입력은 판독하지 않고 Python 과 같은 사유 문구를 낸다.
 TEST_CASE("Frames that are not 1280x720 are rejected with the Python reason") {
     const cv::Mat small = cv::Mat::zeros(360, 640, CV_8UC3);
     const auto result = vision::classify_battle_frame(jpeg(small), msg::ReadingMode::Camera);
@@ -171,6 +197,7 @@ TEST_CASE("Frames that are not 1280x720 are rejected with the Python reason") {
     CHECK(analysis.roi.rows == 110);
 }
 
+// (앱으로서 설명) 내 위치와 상대 방향 조합을 허용된 배치 목록의 번호(1..12)로 바꾼다. 허용되지 않은 조합은 0.
 TEST_CASE("Pattern numbers follow the sorted allowed placements") {
     CHECK(vision::pattern_number(3, {6, 9}) == 1);
     CHECK(vision::pattern_number(6, {3, 9}) == 4);
@@ -181,6 +208,7 @@ TEST_CASE("Pattern numbers follow the sorted allowed placements") {
     CHECK(vision::pattern_number(12, {6, 3}) == 0);
 }
 
+// (앱으로서 설명) 미니맵 마름모 중심 근처는 방향을 정하지 않고, 바깥은 3·6·9·12시로 나눈다.
 TEST_CASE("Direction is undefined near the diamond center and split by normalized axes") {
     CHECK_FALSE(vision::direction_at(117, 61).has_value());
     CHECK(vision::direction_at(176, 61) == 3);
@@ -189,9 +217,11 @@ TEST_CASE("Direction is undefined near the diamond center and split by normalize
     CHECK(vision::direction_at(117, 31) == 12);
 }
 
+// (앱으로서 설명) 퇴각(Retreat) 모드에서 Esc 메뉴·확인창 윤곽을 그려 퇴각 확인창을 읽어 내는지 확인한다.
 TEST_CASE("Retreat mode reports the overlay with the Python detail text") {
     cv::Mat frame = blank_frame();
     const cv::Scalar light(220, 220, 220);
+    // (언어/문법 설명) {300, 419} 는 std::initializer_list<int> 라 범위 기반 for 로 바로 돌 수 있다.
     for (int y : {300, 419}) cv::line(frame, {548, y}, {730, y}, light, 1);
     for (int x : {535, 744}) cv::line(frame, {x, 305}, {x, 412}, light, 1);
     for (int y : {389, 405}) {

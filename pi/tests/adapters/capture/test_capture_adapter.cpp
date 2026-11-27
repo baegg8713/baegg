@@ -1,4 +1,16 @@
 // 캡처 adapter 버스 종단 테스트: pcap 파일("file:<경로>")을 만들어 캡처 경로를 그대로 돌린다.
+/*
+ * [파일 개요] tests/adapters/capture/test_capture_adapter.cpp
+ * (앱으로서 설명) 캡처 adapter 는 앱의 첫 번째 입력 통로다. 노트북이 Pi 를 거쳐 게임 서버와 주고받는 TCP 패킷(포트 8000·4011)을
+ *   libpcap 으로 잡아 CapturedPacket 메시지로 버스에 올린다. 여기서는 그 경로 전체(시작·필터·링크 형식 해석·최근 패킷 저장·
+ *   역압·중지)를 시험한다.
+ * (개발지식을 위한 설명) 실제 네트워크 대신 "file:<경로>" 캡처를 쓴다. 테스트가 바이트 단위로 IPv4/TCP 패킷을 조립해
+ *   pcap 파일로 쓰고(write_pcap), adapter 는 운영과 같은 libpcap 코드로 그 파일을 읽는다(외부 경계를 실제와 가까운 것으로 시험).
+ *   adapter 는 자기 캡처 스레드를 돌리므로 결과가 비동기로 온다. pump() 가 조건이 참이 될 때까지 bus.wait + dispatch 를
+ *   되풀이하고 제한 시간(5초)을 넘기면 false 를 돌려준다(sleep 으로 막연히 기다리지 않는 폴링 패턴).
+ *   TempDir 은 RAII 로 임시 디렉터리를 만들고 소멸자에서 지운다.
+ * (언어/문법 설명) TEST_CASE 의 두 번째 인자 "[capture]" 는 Catch2 태그다. ./test_adapters "[capture]" 처럼 골라 실행할 수 있다.
+ */
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -26,21 +38,25 @@
 #include "messages/storage.hpp"
 #include "messages/ui.hpp"
 
+// (언어/문법 설명) namespace 별칭: std::filesystem 을 fs 로 짧게 부른다.
 namespace fs = std::filesystem;
 using namespace pi;
 using Bytes = std::vector<std::uint8_t>;
 
 namespace {
 
+// (언어/문법 설명) RAII: 생성자에서 자원을 얻고(mkdtemp) 소멸자(~TempDir)에서 돌려준다. 테스트가 실패해 중간에 빠져나가도 정리된다.
 struct TempDir {
     fs::path path;
     TempDir() {
+        // (언어/문법 설명) mkdtemp 는 XXXXXX 를 바꿔 쓰므로 문자열 리터럴이 아니라 수정 가능한 char 배열이어야 한다.
         char pattern[] = "/tmp/pi_capture_test_XXXXXX";
         path = mkdtemp(pattern);
     }
     ~TempDir() { fs::remove_all(path); }
 };
 
+// (개발지식을 위한 설명) pump 는 비동기 결과를 기다리는 폴링 helper 다. Pred 는 "다 됐나?"를 묻는 람다다.
 template <class Pred>
 bool pump(bus::Bus& bus, Pred pred, double seconds = 5) {
     auto deadline = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
@@ -52,6 +68,8 @@ bool pump(bus::Bus& bus, Pred pred, double seconds = 5) {
     return true;
 }
 
+// (개발지식을 위한 설명) 네트워크 바이트 순서는 big-endian(상위 바이트 먼저)이다. put16·put32 가 그 순서로 쓴다.
+// (언어/문법 설명) v >> 8 은 오른쪽 시프트로 상위 바이트를 꺼내고, static_cast<uint8_t> 는 하위 8비트만 남긴다.
 void put16(Bytes& out, unsigned v) {
     out.push_back(static_cast<std::uint8_t>(v >> 8));
     out.push_back(static_cast<std::uint8_t>(v));
@@ -62,6 +80,7 @@ void put32(Bytes& out, std::uint32_t v) {
     put16(out, v & 0xFFFF);
 }
 
+// (개발지식을 위한 설명) Seg 는 TCP 세그먼트 하나의 필드다. flags 0x10 = ACK, protocol 6 = TCP. 기본값을 두고 테스트가 필요한 것만 바꾼다.
 struct Seg {
     std::array<std::uint8_t, 4> src{192, 0, 2, 1};
     std::array<std::uint8_t, 4> dst{192, 0, 2, 2};
@@ -75,6 +94,7 @@ struct Seg {
     std::uint8_t protocol = 6;
 };
 
+// (개발지식을 위한 설명) ipv4 는 IPv4 헤더(20바이트, 0x45 = 버전4·헤더길이5워드) + TCP 헤더(20바이트, 0x50) + payload 를 직접 조립한다.
 Bytes ipv4(const Seg& s) {
     Bytes tcp;
     put16(tcp, s.sport);
@@ -100,6 +120,7 @@ Bytes ipv4(const Seg& s) {
     return ip;
 }
 
+// (개발지식을 위한 설명) 링크 계층 헤더 세 가지를 만든다: Ethernet(+VLAN 태그), Linux cooked SLL·SLL2. 캡처 인터페이스마다 형식이 다르다.
 Bytes ethernet(const Bytes& ip, int vlans = 0, std::uint16_t ethertype = 0x0800) {
     Bytes out(12, 0xAA);
     for (int i = 0; i < vlans; ++i) {
@@ -137,6 +158,7 @@ struct Frame {
     Bytes bytes;
 };
 
+// (개발지식을 위한 설명) pcap_open_dead + pcap_dump 로 실제 장치 없이 pcap 파일을 만든다. 캡처 adapter 가 읽을 입력 파일이다.
 void write_pcap(const fs::path& path, int linktype, const std::vector<Frame>& frames) {
     pcap_t* dead = pcap_open_dead(linktype, 262144);
     pcap_dumper_t* dumper = pcap_dump_open(dead, path.c_str());
@@ -146,6 +168,7 @@ void write_pcap(const fs::path& path, int linktype, const std::vector<Frame>& fr
         header.ts.tv_sec = static_cast<time_t>(frame.time);
         header.ts.tv_usec = static_cast<suseconds_t>(std::llround((frame.time - header.ts.tv_sec) * 1e6));
         header.caplen = header.len = static_cast<bpf_u_int32>(frame.bytes.size());
+        // (언어/문법 설명) reinterpret_cast 는 포인터 타입을 비트 그대로 바꿔 읽는다. C 라이브러리 API 의 타입 요구 때문에 쓴다.
         pcap_dump(reinterpret_cast<u_char*>(dumper), &header, frame.bytes.data());
     }
     pcap_dump_close(dumper);
@@ -164,6 +187,10 @@ std::vector<Frame> python_snapshot_frames() {
     return frames;
 }
 
+/*
+ * (개발지식을 위한 설명) Harness 는 버스 + 캡처 adapter 하나 + 출력 Recorder 들의 묶음이다. 다른 계층(패킷 해석 등)은 붙이지 않는다.
+ *   그래서 이 테스트는 "캡처 adapter 가 버스에 무엇을 내는가"만 본다. start() 는 UI 의 StartCapture 명령을 흉내 낸다.
+ */
 struct Harness {
     bus::Bus bus;
     TempDir dir;
@@ -190,6 +217,7 @@ struct Harness {
 
 }  // namespace
 
+// (앱으로서 설명) '최근 패킷 저장' 기능은 원본 세그먼트 마지막 50개를 캡처 순서대로 파일에 남긴다(문제 분석용).
 TEST_CASE("Snapshot keeps last fifty raw segments in capture order", "[capture]") {
     Harness h;
     fs::path file = h.dir.path / "snapshot.pcap";
@@ -235,6 +263,7 @@ TEST_CASE("Snapshot keeps last fifty raw segments in capture order", "[capture]"
                         "\"payload_len\": 2, \"payload_hex\": \"0017\"}") != std::string::npos);
 }
 
+// (앱으로서 설명) 캡처 패킷에 pcap 시각·steady 시각·프레임 번호·캡처 세대가 실린다(세대로 이전 캡처의 늦은 패킷을 버린다).
 TEST_CASE("Captured packets carry pcap time, steady time, frame number and capture generation", "[capture]") {
     Harness h;
     Seg s;
@@ -267,6 +296,7 @@ TEST_CASE("Captured packets carry pcap time, steady time, frame number and captu
     CHECK(h.reply(1)->ok);
 }
 
+// (앱으로서 설명) 캡처 필터가 게임 포트(8000·4011)와 지정한 서버 주소만 남긴다.
 TEST_CASE("Capture filter keeps only game ports and the given server host", "[capture]") {
     Harness h;
     Seg game;
@@ -291,6 +321,7 @@ TEST_CASE("Capture filter keeps only game ports and the given server host", "[ca
     CHECK(h.packets.messages[1].frame == 2);
 }
 
+// (앱으로서 설명) Linux cooked(SLL) 형식 파일도 libpcap 으로 읽는다.
 TEST_CASE("Linux cooked capture files are read through libpcap", "[capture]") {
     Harness h;
     Seg s;
@@ -303,6 +334,7 @@ TEST_CASE("Linux cooked capture files are read through libpcap", "[capture]") {
     CHECK(*h.packets.last().payload == Bytes{9});
 }
 
+// (앱으로서 설명) 프레임 해석기가 VLAN 태그 Ethernet, SLL, SLL2, raw IP 에서 IP/TCP 를 찾아낸다.
 TEST_CASE("Frame parser handles Ethernet with VLAN tags, SLL, SLL2 and raw IP", "[capture]") {
     using adapters::capture_detail::parse_tcp_frame;
     Seg s;
@@ -324,6 +356,7 @@ TEST_CASE("Frame parser handles Ethernet with VLAN tags, SLL, SLL2 and raw IP", 
     }
 }
 
+// (앱으로서 설명) IP 조각의 뒷부분·IPv6·UDP·잘린 헤더는 버린다(게임 해석에 쓸 수 없는 입력).
 TEST_CASE("Frame parser drops later IP fragments, IPv6, UDP and truncated headers", "[capture]") {
     using adapters::capture_detail::parse_tcp_frame;
     Seg later;
@@ -345,6 +378,7 @@ TEST_CASE("Frame parser drops later IP fragments, IPv6, UDP and truncated header
     CHECK_FALSE(parse_tcp_frame(DLT_RAW, raw6.data(), raw6.size()).has_value());
 }
 
+// (앱으로서 설명) 캡처 중 다시 시작하면 거부되고, 중지하면 빈 사유로 CaptureEnded 를 낸다.
 TEST_CASE("Start is rejected while a capture is active and stop ends it with an empty reason", "[capture]") {
     Harness h;
     fs::path fifo = h.dir.path / "live.fifo";
@@ -381,6 +415,7 @@ TEST_CASE("Start is rejected while a capture is active and stop ends it with an 
     CHECK(h.ended.last().capture == 2);
 }
 
+// (앱으로서 설명) 패킷 해석 계층이 해석 실패(PacketDecodeFailed)를 알리면 현재 캡처를 그 사유로 멈춘다.
 TEST_CASE("Decode failure for the current capture stops it with the decode reason", "[capture]") {
     Harness h;
     fs::path fifo = h.dir.path / "decode.fifo";
@@ -404,6 +439,7 @@ TEST_CASE("Decode failure for the current capture stops it with the decode reaso
     CHECK(h.ended.last().reason == "패킷 해석 오류 · opcode 0x1234 길이 오류");
 }
 
+// (앱으로서 설명) 없는 캡처 파일을 열면 읽을 수 있는 오류 문구로 캡처를 끝낸다.
 TEST_CASE("Opening a missing capture file ends the capture with a readable error", "[capture]") {
     Harness h;
     h.start("file:" + (h.dir.path / "missing.pcap").string());
@@ -413,6 +449,7 @@ TEST_CASE("Opening a missing capture file ends the capture with a readable error
     CHECK(h.logs.last().text == "캡처 오류: " + h.ended.last().reason);
 }
 
+// (앱으로서 설명) 시작 명령의 인터페이스 이름·서버 주소를 검증한다.
 TEST_CASE("Start validates interface and server address", "[capture]") {
     Harness h;
     h.start("", "", 1);
@@ -425,6 +462,7 @@ TEST_CASE("Start validates interface and server address", "[capture]") {
     CHECK(h.started.empty());
 }
 
+// (앱으로서 설명) 저장할 패킷이 없으면 Python 판과 같은 문구로 실패한다.
 TEST_CASE("Saving with no packets fails with the Python message", "[capture]") {
     Harness h;
     h.bus.publish(msg::SaveRecentPackets{5});
@@ -434,6 +472,7 @@ TEST_CASE("Saving with no packets fails with the Python message", "[capture]") {
     CHECK(h.reply(5)->error == "저장할 패킷이 없습니다. 패킷 캡처를 먼저 시작하세요.");
 }
 
+// (앱으로서 설명) 새 캡처는 최근 패킷 버퍼를 비운다.
 TEST_CASE("A new capture clears the recent packet buffer", "[capture]") {
     Harness h;
     fs::path first = h.dir.path / "first.pcap";
@@ -452,6 +491,7 @@ TEST_CASE("A new capture clears the recent packet buffer", "[capture]") {
     CHECK(h.reply(3)->message.rfind("최근 패킷 2개 저장 · ", 0) == 0);
 }
 
+// (앱으로서 설명) 인터페이스 목록 요청은 목록이나 읽을 수 있는 오류로 답한다(UI 의 인터페이스 선택 상자).
 TEST_CASE("Listing interfaces answers with a list or a readable error", "[capture]") {
     Harness h;
     bus::Recorder<msg::InterfacesListed> listed(h.bus);
@@ -464,6 +504,7 @@ TEST_CASE("Listing interfaces answers with a list or a readable error", "[captur
     if (listed.last().error.empty()) CHECK_FALSE(listed.last().names.empty());
 }
 
+// (앱으로서 설명) 저장 파일의 시각 문자열이 Python isoformat(밀리초·시간대 오프셋)과 같다.
 TEST_CASE("Local time matches Python isoformat with milliseconds and offset", "[capture]") {
     auto text = adapters::capture_detail::local_time(1780000000.9995);
     CHECK(std::regex_match(text, std::regex(R"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.999[+-]\d\d:\d\d)")));
@@ -487,6 +528,11 @@ std::vector<Frame> many_frames(std::uint32_t count) {
 
 }  // namespace
 
+/*
+ * (앱으로서 설명) 역압(backpressure): 해석 계층이 PacketsInterpreted 로 처리했다고 알려 주기 전에는 4096 개 넘게 앞서 보내지 않는다.
+ * (개발지식을 위한 설명) 생산자(캡처 스레드)가 소비자(엔진)보다 빠를 때 메모리가 끝없이 늘지 않게 하는 흐름 제어다.
+ *   이 테스트는 해석 계층 없이 adapter 만 붙여 4096 에서 멈추는지, 확인 메시지를 직접 보내면 다시 흐르는지 본다.
+ */
 TEST_CASE("Capture stops sending at the backlog limit until interpretation is acknowledged", "[capture]") {
     Harness h;
     fs::path file = h.dir.path / "many.pcap";
@@ -516,6 +562,7 @@ TEST_CASE("Capture stops sending at the backlog limit until interpretation is ac
         CHECK(h.packets.messages[i].frame == static_cast<std::int64_t>(i + 1));
 }
 
+// (앱으로서 설명) 역압으로 기다리던 캡처도 중지 명령으로 풀린다.
 TEST_CASE("Stop command releases a capture waiting on the backlog", "[capture]") {
     Harness h;
     fs::path file = h.dir.path / "many.pcap";
@@ -528,6 +575,7 @@ TEST_CASE("Stop command releases a capture waiting on the backlog", "[capture]")
     CHECK(h.packets.size() == 4096);
 }
 
+// (앱으로서 설명) 엔진이 없어도 adapter 의 stop() 이 기다리던 캡처를 풀어 종료가 멈추지 않는다.
 TEST_CASE("Adapter stop releases a capture waiting on the backlog without the engine", "[capture]") {
     Harness h;
     fs::path file = h.dir.path / "many.pcap";
@@ -541,6 +589,7 @@ TEST_CASE("Adapter stop releases a capture waiting on the backlog without the en
     CHECK(h.ended.last().reason.empty());
 }
 
+// (앱으로서 설명) 새 캡처는 역압 카운트를 0 부터 다시 센다.
 TEST_CASE("A new capture starts the backlog count from zero", "[capture]") {
     Harness h;
     fs::path first = h.dir.path / "first.pcap";

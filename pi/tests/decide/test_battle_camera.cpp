@@ -1,5 +1,16 @@
 // BattleCamera 시나리오 테스트(legacy/tests/test_battle_camera.py BattleCameraTests 를 옮긴 것).
 // 관측·장면을 직접 넣고, 입력 결과는 input_submitted·deliver 로 흉내 낸다(Python Future.set_result).
+/*
+ * [파일 개요] tests/decide/test_battle_camera.cpp
+ * (앱으로서 설명) 전투 자동화의 핵심인 BattleCamera(전투 계획 상태 기계)를 시험한다.
+ *   시작 시퀀스(q, 6, 내 쪽 안쪽 우클릭) → 대상 부대마다 시계 방향으로: 시점 이동(화살표) → 조준 공격(e) → 복귀 → 퇴각(Esc→클릭→Enter).
+ *   화면이 안 보이면 화살표로 시점을 옮기며 이동 속도를 배우고, 6초 무진척·16초 제한이면 퇴각한다.
+ * (개발지식을 위한 설명) 버스 없이 BattleCamera 객체 하나를 직접 몬다. Battle 도구가 "입력 제출(submit) → 결과 전달(finish)"을
+ *   흉내 내고, 관측(obs: 미니맵 점)·장면(actor_at: 체력바)·퇴각 화면(view)을 직접 만들어 next() 에 넣는다.
+ *   상태 기계 테스트의 기본: (현재 상태 + 입력 + 시각) → 다음 행동(시퀀스 또는 없음)을 한 단계씩 확인한다.
+ *   나오는 시퀀스는 validate(=common::validate_sequence)로 실제 HID 가 받을 수 있는 형식인지도 검사한다.
+ * (언어/문법 설명) Catch::Approx 는 부동소수 근사 비교 도구다: CHECK(x == Approx(0.3)).
+ */
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
@@ -22,16 +33,20 @@ using Catch::Approx;
 namespace {
 
 // Battle 은 설정과 계획을 함께 들고 있는 테스트 도구입니다(Python battle_camera(key, now): lead_px=0).
+// (개발지식을 위한 설명) Battle 은 BattleCamera 와 설정·제출 id 를 묶은 테스트 전용 운전석이다. lead_px=0 으로 조준 계산을 단순하게 만든다.
 struct Battle {
     BattleInputs settings;
+    // (언어/문법 설명) unique_ptr: 단독 소유 스마트 포인터. Battle 이 사라지면 BattleCamera 도 자동으로 지워진다.
     std::unique_ptr<BattleCamera> plan;
     std::int64_t next_id = 0;
 
+    // (언어/문법 설명) explicit 생성자: Battle b = 3.0; 같은 암묵적 변환을 막는다.
     explicit Battle(double now, bool zero_lead = true) {
         if (zero_lead)
             for (auto& target : settings.data["targets"]) target["lead_px"] = 0;
         plan = std::make_unique<BattleCamera>(BattleKey{1, 1, 1}, now, settings);
     }
+    // (언어/문법 설명) operator-> 오버로드: battle->x 라고 쓰면 plan->x 로 전달되어 BattleCamera 멤버를 바로 쓸 수 있다.
     BattleCamera* operator->() { return plan.get(); }
     std::int64_t submit() {
         plan->input_submitted(++next_id);
@@ -49,12 +64,14 @@ json pulse(const char* arrow, long long hold = 50) { return arrow_pulse(arrow, h
 
 RetreatView view(double stamp, msg::RetreatOverlay overlay) { return RetreatView{stamp, overlay}; }
 
+// (언어/문법 설명) using 별칭: 긴 타입 이름에 짧은 이름을 붙인다(typedef 의 현대식 표현).
 using Groups = std::vector<std::pair<int, std::vector<msg::PointF>>>;
 
 void validate(const json& steps) { common::validate_sequence(steps, 1920, 1080); }
 
 }  // namespace
 
+// (앱으로서 설명) 계산한 대상 위치가 화면 밖일 때만 화살표를 눌러 시점을 옮긴다.
 TEST_CASE("plan_approach presses an arrow only to bring the projected target into view") {
     struct Case {
         msg::PointF center, target;
@@ -69,6 +86,7 @@ TEST_CASE("plan_approach presses an arrow only to bring the projected target int
     CHECK_FALSE(plan_approach(P(840, 420), {}, {}, 50));
 }
 
+// (앱으로서 설명) 전투 시작 시퀀스: q, 6 을 누른 뒤 내 진영 안쪽 지점을 우클릭한다.
 TEST_CASE("startup sequence presses q and six then right clicks the inward point of my side") {
     const std::map<int, std::pair<int, int>> points{{3, {760, 540}}, {6, {960, 340}}, {9, {1160, 540}}, {12, {960, 740}}};
     for (const auto& [me, xy] : points) {
@@ -85,6 +103,7 @@ TEST_CASE("startup sequence presses q and six then right clicks the inward point
     }
 }
 
+// (앱으로서 설명) 공격 순서는 내 쪽에서 시계 방향이고 정반대 부대는 마지막이다.
 TEST_CASE("attack order is clockwise from my side with the opposite group last") {
     struct Case {
         int me;
@@ -99,6 +118,7 @@ TEST_CASE("attack order is clockwise from my side with the opposite group last")
     }
 }
 
+// (앱으로서 설명) 화살표 입력 뒤의 새 프레임으로 이동량을 재고, 맵 축척이 다르면 속도를 다시 배운다.
 TEST_CASE("camera uses fresh feedback frames and relearns a different map scale") {
     for (double displacement : {4.0, 8.0}) {
         Battle battle(1);
@@ -125,6 +145,7 @@ TEST_CASE("camera uses fresh feedback frames and relearns a different map scale"
     }
 }
 
+// (앱으로서 설명) 피드백 프레임은 적 부대 위치를 갱신하지만 처음 정한 내 중심은 유지한다.
 TEST_CASE("feedback frame updates the group but keeps the opening own center") {
     Battle battle(1);
     const auto before = P(117, 80);
@@ -143,6 +164,7 @@ TEST_CASE("feedback frame updates the group but keeps the opening own center") {
     CHECK(battle->allies == std::vector<msg::PointF>{P(117, 79)});
 }
 
+// (앱으로서 설명) 화살표를 눌러도 화면이 움직이지 않으면 다른 축으로 바꾸고 속도 0 을 배우지 않는다.
 TEST_CASE("no camera movement switches to another axis and does not learn a zero rate") {
     Battle battle(1);
     const auto center = P(175, 61), target = P(117, 85);
@@ -159,6 +181,7 @@ TEST_CASE("no camera movement switches to another axis and does not learn a zero
     CHECK(battle->last_feedback["sample_px_per_ms"].is_null());
 }
 
+// (앱으로서 설명) 공격이 중간에 실패하면 남은 대기만 다시 보내고 e(공격 키)를 두 번 보내지 않는다.
 TEST_CASE("attack retry keeps the remaining wait and does not resend e") {
     const json returning = json::array({json{{"keyboard", "3"}}, json{{"wait", 50}}, json{{"keyboard", "3"}}});
     for (int completed : {3, 4}) {
@@ -176,6 +199,7 @@ TEST_CASE("attack retry keeps the remaining wait and does not resend e") {
     }
 }
 
+// (앱으로서 설명) 키를 뗄 때 실패했어도 이미 수락된 누름은 다시 보내지 않는다.
 TEST_CASE("attack retry does not repeat a press accepted before the keyup failed") {
     Battle battle(0);
     const Groups points{{3, {P(140, 61)}}};
@@ -193,6 +217,7 @@ TEST_CASE("attack retry does not repeat a press accepted before the keyup failed
     CHECK(battle.next(std::nullopt, 3) == json::array({json{{"wait", 2000}}}));
 }
 
+// (앱으로서 설명) 저장된 전투 입력 설정이 부대마다 적용되고, 대기 중인 입력을 바꾸지 않으며, 잘못된 값은 거부된다.
 TEST_CASE("saved battle inputs apply to each group without replacing queued inputs and invalid values are rejected") {
     Battle battle(0, false);
     const std::map<int, msg::PointF> points{{3, P(175, 65)}, {9, P(59, 65)}, {12, P(117, 33)}};
@@ -245,6 +270,7 @@ TEST_CASE("saved battle inputs apply to each group without replacing queued inpu
     CHECK(battle.settings.data["targets"][0]["attack"][1] == json{{"wait", 3500}});
 }
 
+// (앱으로서 설명) 각 부대는 공격·복귀를 한 번씩만 하고, 모두 끝나면 퇴각을 시작한다.
 TEST_CASE("each group is attacked and returned from once before the retreat starts") {
     const std::map<int, msg::PointF> points{{3, P(175, 65)}, {9, P(59, 65)}, {12, P(117, 33)}};
     for (const std::vector<int>& directions : {std::vector<int>{3, 9}, std::vector<int>{3, 9, 12}}) {
@@ -284,6 +310,7 @@ TEST_CASE("each group is attacked and returned from once before the retreat star
     }
 }
 
+// (앱으로서 설명) 6초 동안 배치나 대상을 못 찾으면 전투를 빠져나간다.
 TEST_CASE("battle exits after six seconds without a pattern or target") {
     for (bool has_pattern : {false, true}) {
         Battle battle(10);
@@ -298,6 +325,7 @@ TEST_CASE("battle exits after six seconds without a pattern or target") {
     }
 }
 
+// (앱으로서 설명) 감시 퇴각은 화면이 없어도 직전 입력이 성공했을 때만 다음 단계로 넘어간다.
 TEST_CASE("watchdog retreat moves to the next step without frames only after a successful input") {
     Battle battle(0);
     CHECK(battle.next(std::nullopt, 6) == retreat_open());
@@ -315,6 +343,7 @@ TEST_CASE("watchdog retreat moves to the next step without frames only after a s
     CHECK(battle.next(std::nullopt, 9.6) == retreat_confirm());
 }
 
+// (앱으로서 설명) 시작 탐색은 새 프레임 하나를 한 번만 쓴다(같은 프레임으로 두 번 판단하지 않게).
 TEST_CASE("opening search uses each fresh frame only once") {
     Battle battle(1);
     const auto frame = obs(1.05, std::nullopt);
@@ -325,6 +354,7 @@ TEST_CASE("opening search uses each fresh frame only once") {
     CHECK(battle.next(std::nullopt, 9) == retreat_open());
 }
 
+// (앱으로서 설명) 감시가 걸려도 진행 중인 이동이 끝나기를 기다렸다가 퇴각을 한 번만 시작한다.
 TEST_CASE("watchdog waits for the pending movement and then exits only once") {
     Battle battle(0);
     battle.submit();
@@ -338,6 +368,7 @@ TEST_CASE("watchdog waits for the pending movement and then exits only once") {
     CHECK_FALSE(battle.next(std::nullopt, 8.4));
 }
 
+// (앱으로서 설명) 퇴각은 메뉴 창·확인 창이 새 프레임에 보일 때까지 기다린다.
 TEST_CASE("retreat waits for new menu and confirmation frames") {
     using msg::RetreatOverlay;
     Battle battle(0);
@@ -358,6 +389,7 @@ TEST_CASE("retreat waits for new menu and confirmation frames") {
     for (const auto& sequence : {retreat_open(), retreat_click(), retreat_confirm()}) validate(sequence);
 }
 
+// (앱으로서 설명) 시스템 메뉴가 안 보이면 Esc 를 한 번 더 보내고 그래도 없으면 클릭 없이 실패로 끝낸다.
 TEST_CASE("missing system menu retries escape once and then fails without clicking") {
     using msg::RetreatOverlay;
     Battle battle(0);
@@ -368,6 +400,7 @@ TEST_CASE("missing system menu retries escape once and then fails without clicki
     CHECK(battle->detail.find("시스템 메뉴 미검출") != std::string::npos);
 }
 
+// (앱으로서 설명) 확인 창이 안 보이면 메뉴가 보이는 동안에만 클릭을 다시 시도한다.
 TEST_CASE("missing confirmation retries the click only while the menu is visible") {
     using msg::RetreatOverlay;
     Battle battle(0);
@@ -379,6 +412,7 @@ TEST_CASE("missing confirmation retries the click only while the menu is visible
     CHECK(battle->detail.find("확인창 미검출") != std::string::npos);
 }
 
+// (앱으로서 설명) 나중 부대가 방향 구역을 넘어가도 계속 추적하고 처음 후보를 다시 정하지 않는다.
 TEST_CASE("later group is tracked across sectors without reseeding the opening candidates") {
     Battle battle(1);
     const Groups opening{{3, {P(150, 60)}}, {9, {P(82, 60), P(74, 60)}}};
@@ -399,6 +433,7 @@ TEST_CASE("later group is tracked across sectors without reseeding the opening c
     CHECK(battle->last_aim["candidate_points"] == points_json({P(82, 60), P(74, 60)}));
 }
 
+// (앱으로서 설명) 화면 안에 있는 적은 시점 이동 없이 마우스 조준만으로 공격한다.
 TEST_CASE("off-center enemy is attacked with mouse aim without measuring or panning") {
     Battle battle(1);
     const Groups groups{{3, {P(143, 70)}}, {9, {P(68, 61)}}};
@@ -412,6 +447,7 @@ TEST_CASE("off-center enemy is attacked with mouse aim without measuring or pann
     validate(*sequence);
 }
 
+// (앱으로서 설명) 화면 밖 적 쪽으로 시점을 옮기다가 가장자리에 체력바가 보이면 멈춘다.
 TEST_CASE("camera pans toward an off-screen enemy and stops when its bar appears at the edge") {
     Battle battle(1);
     const Groups groups{{3, {P(153, 61)}}, {9, {P(70, 61)}}};
@@ -425,6 +461,7 @@ TEST_CASE("camera pans toward an off-screen enemy and stops when its bar appears
     CHECK(battle.next(obs(2.12, P(123, 61), groups), 2.12, actor_at(1104, 360)) == attack_at(1656, 540));
 }
 
+// (앱으로서 설명) 추정 위치는 화면 안인데 체력바로 확인되지 않으면 움직이지 않고 기다린다.
 TEST_CASE("camera holds when the estimated target is in view but not confirmed") {
     Battle battle(1);
     const Groups groups{{3, {P(132, 61)}}, {9, {P(68, 61)}}};
@@ -437,6 +474,7 @@ TEST_CASE("camera holds when the estimated target is in view but not confirmed")
     CHECK_FALSE(battle->attack_pending);
 }
 
+// (앱으로서 설명) 처음 구역을 벗어난 부대도 체력바로 조준한다.
 TEST_CASE("health bar aims at a group that left its opening sector") {
     Battle battle(1);
     const Groups original{{9, {P(85, 61)}}, {3, {P(154, 61)}}};
@@ -448,6 +486,7 @@ TEST_CASE("health bar aims at a group that left its opening sector") {
     CHECK(battle->last_aim["live_group_points"] == points_json({P(96, 61)}));
 }
 
+// (앱으로서 설명) 공격에는 새 프레임·적 체력바·마우스 연결이 모두 필요하다.
 TEST_CASE("centered bar attack needs a fresh frame, an enemy bar and a mouse") {
     Battle battle(1);
     const Groups opening{{3, {P(140, 61)}}, {9, {P(134, 61)}}};
@@ -459,6 +498,7 @@ TEST_CASE("centered bar attack needs a fresh frame, an enemy bar and a mouse") {
     CHECK(battle.next(obs(2.60, P(140, 61), opening), 2.60, actor_at()) == attack_at());
 }
 
+// (앱으로서 설명) 이전 부대의 공격·복귀가 끝난 뒤에만 다음 부대를 계획한다.
 TEST_CASE("next group is planned only after the previous attack and return finish") {
     Battle battle(1);
     const Groups points{{3, {P(150, 60)}}, {9, {P(60, 60)}}};
@@ -480,6 +520,7 @@ TEST_CASE("next group is planned only after the previous attack and return finis
     CHECK(battle->last_aim["center"] == point_json(P(100, 84)));
 }
 
+// (앱으로서 설명) 미니맵 점이 잠시 사라져도 마지막 부대 안내를 유지해 시점 탐색을 이어 간다.
 TEST_CASE("missing dots keep the last group guide for the camera search") {
     Battle battle(1);
     const Groups opening{{12, {P(120, 32)}}, {9, {P(70, 60), P(64, 63)}}};
@@ -491,6 +532,7 @@ TEST_CASE("missing dots keep the last group guide for the camera search") {
     CHECK_FALSE(battle->attack_pending);
 }
 
+// (앱으로서 설명) 후보 안내는 부대 전체 점을, 내 중심은 내 점들을 쓴다.
 TEST_CASE("candidate guide uses the whole group and my center uses my dots") {
     Battle battle(0);
     const std::vector<msg::PointF> own{P(110, 90), P(130, 90)};
@@ -502,6 +544,7 @@ TEST_CASE("candidate guide uses the whole group and my center uses my dots") {
     CHECK_FALSE(battle->target);
 }
 
+// (앱으로서 설명) 보이는 몬스터들의 평균 위치로 한 번 조준한다.
 TEST_CASE("camera aims once at the average of the visible monsters") {
     Battle battle(0);
     const auto camera = P(117, 61);

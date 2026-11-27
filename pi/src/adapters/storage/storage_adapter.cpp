@@ -1,9 +1,29 @@
+/*
+ * [파일 개요] adapters/storage/storage_adapter.cpp
+ *
+ * (앱으로서 설명)
+ *   StorageAdapter 구현. 읽는 순서 추천:
+ *     생성자(구독·스레드) → on_reload/load_config(설정 읽기) → on_save_config(원자적 저장)
+ *     → on_trace_*(전투 진단 폴더) → on_frame(거절 사진·영상 기록) → process_reason(외부 프로세스) → on_log.
+ *
+ * (개발지식을 위한 설명)
+ *   - 스레드 4종: 일반 I/O(work), 진단 TraceWriter, 영상 TraceWriter, 거절 후처리(reason_work).
+ *   - work 는 "큐 대기 + 주기 작업(1초마다 포만감.json 감시)" 을 한 루프에서 한다: wait_for 의 시간 제한을
+ *     다음 주기 작업 시각까지로 잡는 기법이다(별도 타이머 스레드가 필요 없다).
+ *   - 외부 프로세스: posix_spawnp 로 띄우고(fork+exec 를 한 번에, 메모리 복사 비용이 적다), waitpid(WNOHANG) 로
+ *     20ms 마다 끝났는지 확인하며, 제한 시간이 지나면 kill(-pid) 로 프로세스 그룹 전체를 죽인다.
+ *   - OpenCV 로 JPEG → PNG 변환(cv::imdecode / cv::imencode).
+ *
+ * (언어/문법 설명)
+ *   extern 선언, using 선언(using storage_detail::steady_now), 이니셜라이저 리스트 for, std::make_unique,
+ *   const_cast(C API 가 const 가 아닌 포인터를 요구할 때) 등이 나온다.
+ */
 #include "adapters/storage/storage_adapter.hpp"
 
-#include <signal.h>
-#include <spawn.h>
-#include <sys/stat.h>
-#include <sys/wait.h>
+#include <signal.h>    // (개발지식을 위한 설명) kill, SIGKILL
+#include <spawn.h>     // (개발지식을 위한 설명) posix_spawnp: 새 프로세스 실행
+#include <sys/stat.h>  // (개발지식을 위한 설명) stat: 파일 정보(mtime·크기)
+#include <sys/wait.h>  // (개발지식을 위한 설명) waitpid, WIFEXITED 등 자식 종료 상태 매크로
 #include <unistd.h>
 
 #include <cerrno>
@@ -15,18 +35,21 @@
 #include <filesystem>
 #include <stdexcept>
 
-#include <opencv2/imgcodecs.hpp>
+#include <opencv2/imgcodecs.hpp>  // (개발지식을 위한 설명) OpenCV 이미지 인코딩·디코딩 모듈
 
 #include "adapters/storage/file_util.hpp"
 #include "common/py_json.hpp"
 
+// (언어/문법 설명) extern: "이 변수는 다른 곳(C 런타임)에 정의되어 있다" 는 선언. environ 은 현재 프로세스의 환경 변수 배열이다.
+//   자식 프로세스에 같은 환경 변수를 넘기려고 쓴다.
 extern char** environ;
 
 namespace pi::adapters {
 
 namespace fs = std::filesystem;
-using storage_detail::steady_now;
+using storage_detail::steady_now;  // (언어/문법 설명) using 선언: 이 파일 안에서 steady_now 를 네임스페이스 없이 부를 수 있게
 
+// (언어/문법 설명) const char* home 이 nullptr 이 아니고(home) 빈 문자열도 아니면(*home) 그 값을, 아니면 "." 을 쓴다.
 std::string default_config_dir() {
     const char* home = std::getenv("HOME");
     return (fs::path(home && *home ? home : ".") / ".config" / "pi-packet").string();
@@ -34,6 +57,8 @@ std::string default_config_dir() {
 
 namespace storage_detail {
 
+// (언어/문법 설명) enum class 의 모든 값을 switch 로 다루면, 값이 추가될 때 컴파일러가 빠진 case 를 경고해 준다(-Wswitch).
+//   함수 끝의 return ""; 은 잘못된 값이 들어온 경우를 위한 안전장치다.
 const char* config_file_name(msg::ConfigName name) {
     switch (name) {
         case msg::ConfigName::Mapping: return "mapping.json";
@@ -51,6 +76,7 @@ namespace {
 
 // kAllConfigs 는 ReloadConfigs 가 읽는 설정 목록과 순서입니다.
 // 받는 계층이 설정마다 ConfigLoaded 를 한 번씩 받게 한다.
+// (언어/문법 설명) constexpr C 배열. 크기 [] 를 비우면 초기화 목록 개수(5)로 정해진다.
 constexpr msg::ConfigName kAllConfigs[] = {msg::ConfigName::Mapping, msg::ConfigName::CornerRecords,
                                            msg::ConfigName::BattleInputs, msg::ConfigName::SequenceButtons,
                                            msg::ConfigName::SatietySequence};
@@ -73,6 +99,8 @@ struct FileState {
 
 // stat_file 은 path 의 FileState 를 읽습니다.
 // 읽을 수 없으면 없는 파일로 본다.
+// (언어/문법 설명) struct stat st {}; 의 struct 키워드는 같은 이름의 함수 stat() 과 구분하려고 붙인다(C 이름 충돌).
+//   return {}; 는 반환형(FileState)의 기본값을 돌려준다.
 FileState stat_file(const std::string& path) {
     struct stat st {};
     if (::stat(path.c_str(), &st) != 0) return {};
@@ -82,6 +110,7 @@ FileState stat_file(const std::string& path) {
 
 // strip_bom 은 UTF-8 BOM 을 뗍니다(Python encoding='utf-8-sig').
 // Windows 편집기가 붙인 BOM 이 있는 포만감.json 도 읽게 한다.
+// (개발지식을 위한 설명) BOM(Byte Order Mark) EF BB BF: 일부 Windows 편집기가 UTF-8 파일 맨 앞에 붙이는 표시. JSON 파서는 이를 거부한다.
 std::string strip_bom(std::string text) {
     if (text.rfind("\xEF\xBB\xBF", 0) == 0) text.erase(0, 3);
     return text;
@@ -91,12 +120,20 @@ std::string strip_bom(std::string text) {
 // 타임아웃 로그를 "60초" 처럼 보이게 한다.
 std::string seconds_text(double seconds) {
     char out[32];
-    std::snprintf(out, sizeof out, "%g", seconds);
+    std::snprintf(out, sizeof out, "%g", seconds);  // (언어/문법 설명) %g: 불필요한 0 을 빼는 실수 서식(60.0 → "60")
     return out;
 }
 
 }  // namespace
 
+/*
+ * (앱으로서 설명) 구독 10개 → 설정·로그 디렉터리 생성 → TraceWriter 2개(진단·영상) → 일반 I/O·거절 후처리 스레드.
+ *   진단 기록을 버리면 TraceStats 로 판단 계층에 알리고(진단 'end' 에 남김), 영상 기록을 버리면 처음 한 번만 로그.
+ * (언어/문법 설명)
+ *   - for (const auto& directory : {a, b}) 는 중괄호 목록(std::initializer_list)을 바로 순회한다.
+ *   - std::make_unique<T>(인자...) 는 T 를 만들어 unique_ptr 로 돌려준다(new 를 직접 쓰지 않는 권장 방식).
+ *   - 람다를 std::function 매개변수에 넘기면 자동으로 감싸진다.
+ */
 StorageAdapter::StorageAdapter(bus::Bus& bus, StoragePaths paths) : bus_(bus), paths_(std::move(paths)) {
     bus_.subscribe<msg::ReloadConfigs>([this](const msg::ReloadConfigs& m) { on_reload(m); });
     bus_.subscribe<msg::SaveConfig>([this](const msg::SaveConfig& m) { on_save_config(m); });
@@ -132,6 +169,11 @@ StorageAdapter::StorageAdapter(bus::Bus& bus, StoragePaths paths) : bus_(bus), p
 
 StorageAdapter::~StorageAdapter() { stop(); }
 
+/*
+ * (앱으로서 설명) 종료 순서가 의미 있다: 진단·영상 기록을 먼저 다 쓰고 → 후처리 프로세스를 끊고 →
+ *   마지막에 일반 I/O 스레드(application.log 포함)를 닫는다. 그래야 다른 단계가 남긴 로그 줄까지 파일에 남는다.
+ * (언어/문법 설명) trace_->join() 의 -> 는 포인터(unique_ptr)가 가리키는 객체의 멤버 호출.
+ */
 void StorageAdapter::stop() {
     stopping_ = true;
     if (trace_) trace_->join();
@@ -167,6 +209,10 @@ void StorageAdapter::post(std::function<void()> task) {
 
 // work 는 일반 I/O 스레드 본문입니다. 받은 순서대로 일을 하고, 1초마다 포만감.json 변경을 확인한다.
 // 순서를 지켜야 같은 설정의 저장·읽기가 뒤바뀌지 않는다. 닫힐 때 남은 일은 다 하고 끝난다.
+/*
+ * (개발지식을 위한 설명) wait_for 의 시간 제한 = "다음 감시 시각까지 남은 시간". 일이 오면 바로 깨고,
+ *   안 오면 시간이 되어 깨서 watch_satiety 를 한다. 일 하나가 예외를 던져도 스레드가 죽지 않게 try/catch 로 감싼다.
+ */
 void StorageAdapter::work() {
     double next_watch = steady_now() + storage_detail::kSatietyPollS;
     for (;;) {
@@ -183,7 +229,7 @@ void StorageAdapter::work() {
                 return;
             }
         }
-        if (task) {
+        if (task) {  // (언어/문법 설명) std::function 은 bool 로 변환되어 "담긴 함수가 있는가" 를 알려 준다
             try {
                 task();
             } catch (const std::exception& error) {
@@ -197,6 +243,8 @@ void StorageAdapter::work() {
     }
 }
 
+// (앱으로서 설명) 포만감.json 만 pi/ 디렉터리(사용자가 직접 고치는 시퀀스)에 있고 나머지는 ~/.config/pi-packet/ 에 있다.
+// (언어/문법 설명) 멤버 함수 끝의 const: 이 함수 안에서 멤버를 바꾸지 않는다.
 std::string StorageAdapter::config_path(msg::ConfigName name) const {
     if (name == msg::ConfigName::SatietySequence) return paths_.satiety_sequence;
     return (fs::path(paths_.config_dir) / storage_detail::config_file_name(name)).string();
@@ -204,6 +252,12 @@ std::string StorageAdapter::config_path(msg::ConfigName name) const {
 
 // load_config 는 설정 파일 하나를 읽어 ConfigLoaded 를 만듭니다(일반 I/O 스레드).
 // 검증은 받는 계층이 한다. 파일이 없으면 exists=false, 읽기·JSON 오류면 error 를 채우고 data 는 null 이다.
+/*
+ * (앱으로서 설명) "설정이 깨져도 앱은 뜬다" 의 핵심: 오류를 예외로 던지지 않고 ConfigLoaded.error 에 담아 보낸다.
+ *   받는 계층(판단·UI)은 기본값을 쓰고 로그를 남긴다.
+ * (언어/문법 설명) msg::Json::parse(text) 는 nlohmann::json 의 정적 함수로 문자열을 JSON 값으로 파싱한다(실패 시 예외).
+ *   loaded.data = nullptr; 은 JSON null 값을 넣는다.
+ */
 msg::ConfigLoaded StorageAdapter::load_config(msg::ConfigName name) {
     msg::ConfigLoaded loaded;
     loaded.name = name;
@@ -248,6 +302,11 @@ void StorageAdapter::on_reload(const msg::ReloadConfigs&) {
 // on_save_config 는 설정을 원자적으로 저장하거나(data 가 null 이면) 지웁니다.
 // Python 의 mapping·corner_records 는 덮어쓰기였지만 여기서는 모두 임시 파일 → rename 이다.
 // 형식은 Python json.dumps(indent=2, ensure_ascii=False) 이고 battle_inputs.json 만 끝에 줄바꿈을 붙인다(Python 과 같다).
+/*
+ * (앱으로서 설명) 보낸 쪽: 판단 계층(Mapping·CornerRecords·BattleInputs, request_id 0 = 답 필요 없음),
+ *   UI(SequenceButtons, request_id ≠ 0 = ConfigSaved 로 답). request_id 0 인데 실패하면 로그로만 알린다.
+ * (언어/문법 설명) [this, request] 는 request 를 값으로 복사 캡처한다(handler 가 끝나도 작업 스레드에서 쓸 수 있게).
+ */
 void StorageAdapter::on_save_config(const msg::SaveConfig& request) {
     post([this, request] {
         msg::ConfigSaved saved{request.name, request.request_id, false, ""};
@@ -256,6 +315,7 @@ void StorageAdapter::on_save_config(const msg::SaveConfig& request) {
             if (request.name == msg::ConfigName::SatietySequence)
                 throw std::runtime_error("포만감.json 은 읽기 전용입니다.");
             if (request.data.is_null()) {
+                // (개발지식을 위한 설명) ENOENT(파일 없음)는 "이미 지워진 것" 이라 성공으로 본다(멱등 삭제).
                 if (::unlink(path.c_str()) != 0 && errno != ENOENT)
                     throw std::runtime_error("[Errno " + std::to_string(errno) + "] " + std::strerror(errno) + ": '" +
                                              path + "'");
@@ -308,6 +368,8 @@ void StorageAdapter::on_write_json(const msg::WriteJsonFile& request) {
 
 // on_trace_open 은 전투 하나의 진단 폴더 경로를 정합니다(Python BattleTrace.new_battle).
 // 시각을 앞에 두어 이름순 정렬이 곧 시간순이고, 같은 번호의 전투가 반복돼도 겹치지 않는다. 폴더는 첫 기록 때 만든다.
+// (앱으로서 설명) 판단 계층(BattleTraceRecorder)이 전투 시작 때 보낸다. trace_id → 폴더 경로를 map 에 기억한다.
+// (언어/문법 설명) trace_dirs_[key] = value; map 의 [] 는 키가 없으면 새로 만들고 값을 대입한다.
 void StorageAdapter::on_trace_open(const msg::TraceOpen& request) {
     std::string path = (fs::path(paths_.log_dir) / "battle_diagnostics" /
                         (storage_detail::stamp_local_now() + "_battle_" + std::to_string(request.battle_number)))
@@ -319,6 +381,11 @@ void StorageAdapter::on_trace_open(const msg::TraceOpen& request) {
 
 // on_trace_event 는 trace.jsonl 한 줄을 기록 큐에 넣습니다(Python BattleTrace.record).
 // time·monotonic 은 받은 순간의 값이고 필드는 그 뒤에 이어 붙인다. 닫힌·모르는 trace_id 는 버린다.
+/*
+ * (언어/문법 설명)
+ *   - auto it = map.find(key); if (it == map.end()) ... : 키 검색의 표준 관용구. it->second 가 값이다.
+ *   - JSON 객체 반복자: field.key() 로 키, field.value() 로 값. 순서를 지키는 ordered_json 으로 옮기려고 dump→parse 로 복사한다.
+ */
 void StorageAdapter::on_trace_event(const msg::TraceEvent& event) {
     auto it = trace_dirs_.find(event.trace_id);
     if (it == trace_dirs_.end()) return;
@@ -339,6 +406,12 @@ void StorageAdapter::on_trace_close(const msg::TraceClose& request) { trace_dirs
 // on_frame 은 받은 프레임 가운데 보관할 것을 처리합니다.
 // 거절 14 사진(reason)은 PNG 저장·후처리 스레드로, 전투 불가 기록 구간 프레임은 video_rx/rejection_<ID>/ 로 보낸다
 // (Python archive_received_frame: 파일명에 노트북 시퀀스·송신 시각을 넣어 노트북 쪽 기록과 1:1 대조한다).
+/*
+ * (앱으로서 설명) 화면 adapter 가 보낸 모든 FrameReceived 가 여기 오지만 대부분은 바로 return 된다.
+ *   보관 대상은 둘뿐: (1) 거절 14 증거 사진, (2) C2S 0x30DE(전투 불가 알림) 뒤 20초 기록 구간의 프레임.
+ * (언어/문법 설명) 삼항으로 JSON null 만들기: nlohmann::ordered_json() 기본 생성은 null 값이다.
+ *   std::llround 는 가장 가까운 정수(long long)로 반올림한다.
+ */
 void StorageAdapter::on_frame(const msg::FrameReceived& frame) {
     if (!frame.jpeg) return;
     if (frame.reason) {
@@ -361,6 +434,7 @@ void StorageAdapter::on_frame(const msg::FrameReceived& frame) {
     if (!frame.recording) return;
     const auto& timing = frame.timing;
     char name[96];
+    // (개발지식을 위한 설명) %08lld: 8자리 0 채움이라 파일 이름순 정렬이 시퀀스 순서와 같다.
     std::snprintf(name, sizeof name, "%08lld_%lld.jpg", static_cast<long long>(timing.sequence),
                   static_cast<long long>(timing.sender_ns));
     std::string directory =
@@ -389,6 +463,7 @@ void StorageAdapter::on_frame(const msg::FrameReceived& frame) {
 
 // on_log 는 로그 한 줄을 application.log 에 시각과 함께 덧붙입니다(Python Application.log 의 파일 쓰기).
 // 시각은 받은 순간의 로컬 시각이다. 파일 쓰기 실패는 로그로 다시 알리지 않는다(무한 반복 방지).
+// (개발지식을 위한 설명) 로그 쓰기 실패를 다시 LogLine 으로 보내면 그것도 실패해 끝없이 되풀이된다. 그래서 stderr 로만 남긴다.
 void StorageAdapter::on_log(const msg::LogLine& line) {
     std::string text = storage_detail::clock_local_now() + " " + line.text + "\n";
     post([this, text = std::move(text)] {
@@ -409,6 +484,7 @@ void StorageAdapter::on_shutdown(const msg::Shutdown&) {
 
 // reason_work 는 거절 사진 후처리 스레드 본문입니다.
 // 외부 프로세스를 기다리는 동안 다른 저장이 멈추지 않게 따로 둔다.
+// (개발지식을 위한 설명) 다른 작업 루프와 달리 닫히면 남은 사진을 처리하지 않고 바로 끝난다(종료가 60초씩 늦어지지 않게).
 void StorageAdapter::reason_work() {
     for (;;) {
         msg::Bytes jpeg;
@@ -426,6 +502,23 @@ void StorageAdapter::reason_work() {
 // process_reason 은 거절 14 사진을 logs/14/reason.png 로 원자적으로 저장하고 외부 후처리를 실행합니다(Python save_rejection_reason).
 // 후처리(stprocess.py)가 항상 같은 경로의 마지막 사진을 읽으므로 임시 파일 → rename 으로 바꾼다.
 // Python 은 후처리를 타임아웃 없이 기다렸다. 여기서는 reason_timeout_s 가 지나면 프로세스 그룹을 SIGKILL 한다.
+/*
+ * (앱으로서 설명) 서버가 "전투 거절 코드 14" 를 보내면 판단 계층이 모든 자동 입력을 멈추고 화면 사진을 요청한다.
+ *   그 사진을 PNG 로 저장하고 외부 OCR 프로그램(stprocess.py)으로 화면 문구를 읽게 한다.
+ * (개발지식을 위한 설명)
+ *   1) JPEG → cv::imdecode → cv::Mat(픽셀 행렬) → cv::imencode(".png") → write_atomic.
+ *   2) posix_spawnp: PATH 에서 실행 파일을 찾아 새 프로세스로 실행. POSIX_SPAWN_SETPGROUP + pgroup 0 으로
+ *      자식이 새 프로세스 그룹의 리더가 되게 한다(그룹 id = 자식 pid).
+ *   3) waitpid(pid, &status, WNOHANG): 기다리지 않고 "끝났나?" 만 확인(폴링). 끝났으면 status 에 종료 정보.
+ *   4) 시간 초과/앱 종료면 kill(-pid, SIGKILL): 음수 pid 는 "그 프로세스 그룹 전체" 를 뜻한다(손자 프로세스까지).
+ *      죽인 뒤 waitpid 로 회수(reap)해야 좀비 프로세스가 남지 않는다.
+ *   5) WIFEXITED/WEXITSTATUS(정상 종료와 종료 코드), WIFSIGNALED/WTERMSIG(시그널로 죽음) 매크로로 결과를 해석한다.
+ * (언어/문법 설명)
+ *   - cv::Mat encoded(1, n, CV_8U, ptr): 기존 버퍼를 복사 없이 1×n 바이트 행렬로 감싼다. OpenCV 가 non-const 포인터를
+ *     요구해 const_cast 로 const 를 뗀다(실제로 쓰지는 않으므로 안전).
+ *   - argv 는 C 식 "char* 배열 + 끝 nullptr" 이어야 해 vector<char*> 를 만들고 .data() 로 넘긴다.
+ *   - while (...) { } 의 빈 본문: EINTR 이면 다시 waitpid 를 부르는 것만 반복한다.
+ */
 void StorageAdapter::process_reason(const msg::Bytes& jpeg) {
     std::string path = (fs::path(paths_.log_dir) / "14" / "reason.png").string();
     try {
@@ -478,6 +571,7 @@ void StorageAdapter::process_reason(const msg::Bytes& jpeg) {
             }
             break;
         }
+        // (개발지식을 위한 설명) sleep 대신 condition_variable 로 20ms 대기: 앱 종료(stopping_)면 바로 깬다.
         std::unique_lock lock(reason_mutex_);
         reason_wake_.wait_for(lock, std::chrono::duration<double>(kReasonPollS), [this] { return stopping_.load(); });
     }
@@ -488,6 +582,7 @@ void StorageAdapter::process_reason(const msg::Bytes& jpeg) {
     } else if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
         log("전투 거절 14 사진 후처리 완료");
     } else {
+        // (언어/문법 설명) 중첩 삼항: 정상 종료면 종료 코드, 시그널로 죽었으면 -시그널 번호, 그 밖은 -1.
         int code = WIFEXITED(status) ? WEXITSTATUS(status) : WIFSIGNALED(status) ? -WTERMSIG(status) : -1;
         log("전투 거절 14 사진 후처리 실패 · 종료 코드 " + std::to_string(code));
     }

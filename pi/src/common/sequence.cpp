@@ -1,3 +1,22 @@
+/*
+ * [파일 개요] src/common/sequence.cpp — 시퀀스 검증·인코딩 구현
+ *
+ * (앱으로서 설명)
+ *   사용자가 만든 JSON 시퀀스를 한 단계씩 검사하고, 키 이름("ctrl+a", "esc", "f1")을 USB HID 키 번호로,
+ *   문자열 타이핑(keyboard_string)을 글자마다의 키 입력 목록으로 바꾼다. 한글(ko_2set)은 음절을 초성·중성·종성으로 쪼개
+ *   두벌식 자판 키(ㄱ=r, ㅏ=k …)로 바꿔 노트북 IME 가 조합하게 한다.
+ *   오류 문장은 Python 판과 한 글자까지 같아야 해서, Python 의 repr/strip/lower 를 흉내 내는 작은 UTF-8 도구도 들어 있다.
+ *
+ * (개발지식을 위한 설명)
+ *   - USB HID 는 "문자" 가 아니라 "키 위치 번호(usage ID)" 를 보낸다. 'A' 는 a 키 + Shift 비트로 표현된다.
+ *   - 한글 음절 분해: 유니코드 한글 음절(가=0xAC00 ~ 힣)은 (초성×21 + 중성)×28 + 종성 순서로 배열되어 있어 나눗셈·나머지로 분해된다.
+ *   - UTF-8 디코딩: 첫 바이트의 상위 비트로 몇 바이트짜리 글자인지 알고, 이어지는 바이트는 10xxxxxx 형식이다.
+ *   - 골든 테스트(tests/golden/sequence.py)가 Python 결과와 비교하므로 검사 "순서" 까지 맞춘다.
+ *
+ * (언어/문법 설명)
+ *   익명 네임스페이스(namespace { }), 함수 안 static 지역 변수 + 즉시 실행 람다, 구조화된 바인딩(auto [a, b]),
+ *   char32_t/U'ㄱ' 유니코드 문자 리터럴, std::u32string, if 초기화문(if (auto x = ...; cond)), switch 와 case 블록이 쓰인다.
+ */
 // 시퀀스 검증·인코딩 구현입니다(common/sequence.hpp).
 // 규칙과 오류 문장은 legacy/hid_sequence.py(validate_sequence 등)와 한 글자까지 같아야 한다.
 // 판단 계층이 보여 주는 오류와 기록이 Python 판과 같아야 하고, tests/golden/sequence.py 가 만든 골든과 비교하기 때문이다.
@@ -13,6 +32,7 @@
 #include <utility>
 
 namespace pi::common {
+// (언어/문법 설명) 이름 없는(익명) 네임스페이스: 안의 함수·변수는 이 .cpp 파일 안에서만 보인다(C 의 static 과 같은 내부 연결). 다른 파일과 이름 충돌이 없다.
 namespace {
 
 // ------------------------------------------------------------------ 키 표 (hid_sequence.py 와 같다)
@@ -20,6 +40,14 @@ namespace {
 // kKeys 는 시퀀스 키 이름(소문자) → USB HID Keyboard 페이지 usage ID 입니다.
 // 보고서에는 문자가 아니라 키 위치 번호가 실리므로 이름을 번호로 바꿔야 한다.
 // LETTER a..z → 4..29, DIGIT 1..9 → 30..38·0 → 39, SPECIAL(Shift 없는 US 기호), 이름 붙은 특수 키.
+/*
+ * (개발지식을 위한 설명) 표를 처음 부를 때 한 번만 만든다(지연 초기화). C++11 부터 함수 안 static 지역 변수의 초기화는 스레드 안전이 보장된다.
+ * (언어/문법 설명)
+ *   - static const ... table = [] { ...; return t; }(); 는 "즉시 실행 람다(IIFE)" 로 복잡한 const 값을 한 번에 만드는 관용구다.
+ *   - static_cast<char>('a' + i): 정수 → char 명시 변환. C 식 (char) 캐스트보다 의도가 분명하고 안전하다.
+ *   - for (const auto& [name, usage] : special): 구조화된 바인딩(C++17). pair 의 first/second 에 이름을 붙여 꺼낸다.
+ *   - 반환형이 const 참조(const std::map&)라 호출마다 복사하지 않는다(static 이라 수명이 프로그램 끝까지라 안전).
+ */
 const std::map<std::string, std::uint8_t>& keys_table() {
     static const std::map<std::string, std::uint8_t> table = [] {
         std::map<std::string, std::uint8_t> t;
@@ -45,17 +73,20 @@ const std::map<std::string, std::uint8_t>& keys_table() {
 
 // kMods 는 수정키 이름 → 키보드 보고서 첫 바이트 비트입니다(Ctrl=1, Shift=2, Alt=4, GUI=8).
 // 수정키는 6개 키 칸이 아니라 이 비트로만 보내야 호스트가 조합키로 인식한다.
+// (언어/문법 설명) 중괄호 초기화 목록으로 map 을 만든다. 익명 네임스페이스 안의 const 전역이라 이 파일 전용이다.
 const std::map<std::string, std::uint8_t> kMods{
     {"ctrl", 1}, {"control", 1}, {"shift", 2}, {"alt", 4}, {"win", 8}, {"meta", 8}};
 
 // shifted_base 는 Shift 와 함께 눌러야 나오는 US 기호의 기본 문자를 돌려줍니다(없으면 0).
 // 기호마다 usage 를 따로 두지 않고 기본 문자의 usage + Shift 로 만들기 때문이다(Python SHIFTED).
+// (언어/문법 설명) char32_t 는 유니코드 코드 포인트 하나를 담는 32비트 문자 타입, U'!' 는 그 리터럴이다.
 char shifted_base(char32_t ch) {
     static const std::map<char32_t, char> table{
         {U'!', '1'}, {U'@', '2'}, {U'#', '3'}, {U'$', '4'}, {U'%', '5'}, {U'^', '6'},
         {U'&', '7'}, {U'*', '8'}, {U'(', '9'}, {U')', '0'}, {U'_', '-'}, {U'+', '='},
         {U'{', '['}, {U'}', ']'}, {U'|', '\\'}, {U':', ';'}, {U'"', '\''}, {U'~', '`'},
         {U'<', ','}, {U'>', '.'}, {U'?', '/'}};
+        // (언어/문법 설명) 삼항 연산자 조건 ? A : B. find 가 end() 면 "없음" 이다.
     const auto found = table.find(ch);
     return found == table.end() ? 0 : found->second;
 }
@@ -76,6 +107,7 @@ const char* ko_jamo(char32_t ch) {
     return found == table.end() ? nullptr : found->second;
 }
 
+// (언어/문법 설명) constexpr 배열: 컴파일 시간에 값이 정해지는 상수 배열.
 // kCho·kJung·kJong 은 한글 음절 분해용 초성(19)·중성(21)·종성(28, 첫 칸은 받침 없음 0) 순서표입니다.
 // 순서가 유니코드 표준 배치와 같아야 (음절-0xAC00) 의 몫·나머지로 자모를 찾을 수 있다.
 constexpr char32_t kCho[19] = {U'ㄱ', U'ㄲ', U'ㄴ', U'ㄷ', U'ㄸ', U'ㄹ', U'ㅁ', U'ㅂ', U'ㅃ', U'ㅅ',
@@ -88,6 +120,7 @@ constexpr char32_t kJong[28] = {0,     U'ㄱ', U'ㄲ', U'ㄳ', U'ㄴ', U'ㄵ', U
 
 // kButtons 는 시퀀스 버튼 번호·이름 → HID 마우스 버튼 비트입니다(1=오른쪽→2, 2=왼쪽→1, 3=가운데→4).
 // 시퀀스 번호는 이 앱의 약속이고 HID 비트 순서와 달라 이곳 한 군데에서만 바꾼다(Python BUTTONS).
+// (언어/문법 설명) std::optional<std::uint8_t> 반환: 유효하지 않으면 std::nullopt(값 없음). nlohmann 은 부호 없는/있는 정수를 따로 저장해 둘 다 처리한다.
 std::optional<std::uint8_t> button_bits(const Json& value) {
     if (value.is_number_integer()) {
         if (value.is_number_unsigned()) {
@@ -104,6 +137,7 @@ std::optional<std::uint8_t> button_bits(const Json& value) {
         return std::nullopt;
     }
     if (value.is_string()) {
+                // (언어/문법 설명) get_ref<const std::string&>(): 복사 없이 JSON 안의 문자열을 참조로 꺼낸다(타입이 다르면 예외).
         const auto& s = value.get_ref<const std::string&>();
         if (s == "right") return 2;
         if (s == "left") return 1;
@@ -117,6 +151,12 @@ std::optional<std::uint8_t> button_bits(const Json& value) {
 // decode 는 UTF-8 바이트열을 코드 포인트 목록으로 바꿉니다.
 // Python 의 len·문자 순회가 코드 포인트 단위라서 같은 단위로 세야 2000자 제한이 같아진다.
 // nlohmann 이 파싱한 문자열은 유효한 UTF-8 이라 잘못된 바이트는 U+FFFD 로만 바꾼다.
+/*
+ * (개발지식을 위한 설명)
+ *   UTF-8 규칙: 0xxxxxxx(1바이트, ASCII), 110xxxxx 10xxxxxx(2바이트), 1110xxxx +2, 11110xxx +3.
+ *   (c >> 5) == 0x6 은 "상위 3비트가 110" 인지 검사하는 것이다. 이어지는 바이트의 하위 6비트를 cp 에 붙여 나간다.
+ * (언어/문법 설명) std::string_view: 문자열을 복사하지 않고 "보기만" 하는 가벼운 타입. std::u32string 은 char32_t 문자열.
+ */
 std::u32string decode(std::string_view text) {
     std::u32string out;
     for (std::size_t i = 0; i < text.size();) {
@@ -142,6 +182,7 @@ std::u32string decode(std::string_view text) {
 
 // encode 는 코드 포인트 목록을 UTF-8 로 되돌립니다.
 // 오류 문장에 넣는 repr 결과를 std::string(UTF-8) 예외 메시지로 만들기 위해 필요하다.
+// (개발지식을 위한 설명) decode 의 역과정. 코드 포인트 크기(0x80, 0x800, 0x10000 미만)에 따라 1~4바이트로 나눠 쓴다.
 std::string encode(std::u32string_view text) {
     std::string out;
     for (char32_t cp : text) {
@@ -211,6 +252,7 @@ bool is_printable(char32_t cp) {
 // py_repr 은 Python repr(str) 과 같은 따옴표·이스케이프 문자열을 만듭니다.
 // "unknown command 'x'" 같은 오류 문장이 Python 판과 글자까지 같아야 하기 때문이다.
 // 따옴표: ' 가 있고 " 가 없으면 ", 아니면 ' 이고 그 따옴표만 \ 로 막는다. \t \n \r, 나머지 비출력 글자는 \xNN·\uNNNN·\UNNNNNNNN.
+// (언어/문법 설명) std::snprintf: C 의 형식 문자열 출력. 버퍼 크기를 넘지 않게 쓴다. sizeof buffer 는 배열 크기(16).
 std::string py_repr(std::u32string_view text) {
     const bool has_single = text.find(U'\'') != std::u32string_view::npos;
     const bool has_double = text.find(U'"') != std::u32string_view::npos;
@@ -242,10 +284,12 @@ std::string py_repr_utf8(std::string_view text) { return py_repr(decode(text)); 
 
 // Stroke 는 키 입력 한 번(수정키 비트, usage)입니다.
 // keyboard_string 의 글자마다 이 목록을 미리 만들어 둬, 지원하지 않는 글자를 실행 전에 잡는다.
+// (언어/문법 설명) using Stroke = std::pair<...>: (수정키, usage) 두 바이트 쌍에 이름을 붙인 별칭.
 using Stroke = std::pair<std::uint8_t, std::uint8_t>;
 
 // encode_ascii_char 는 US 배열 문자 하나를 (수정키, usage) 로 바꿉니다(Python _encode_ascii_char).
 // Shift 가 필요한 기호·대문자는 수정키 2 로 표현해 한 번의 키 누름으로 보낸다. 지원하지 않으면 SequenceError.
+// (언어/문법 설명) return {0, keys.at(...)}; 중괄호로 반환형(pair)을 바로 만든다. map::at 은 키가 없으면 std::out_of_range 예외를 던진다.
 Stroke encode_ascii_char(char32_t ch) {
     const auto& keys = keys_table();
     if (ch >= U'a' && ch <= U'z') return {0, keys.at(std::string(1, static_cast<char>(ch)))};
@@ -256,6 +300,7 @@ Stroke encode_ascii_char(char32_t ch) {
         const bool special = std::string_view(" \n-=[]\\;'`,./").find(static_cast<char>(ch)) != std::string_view::npos;
         if (digit || special) return {0, keys.at(key)};
     }
+        // (언어/문법 설명) if (const char base = shifted_base(ch)) : 조건 안에서 변수를 선언하고, 그 값이 0 이 아니면 참이다.
     if (const char base = shifted_base(ch)) return {2, keys.at(std::string(1, base))};
     if (ch >= U'A' && ch <= U'Z') return {2, keys.at(std::string(1, static_cast<char>(ch + 32)))};
     throw SequenceError("Unsupported character " + py_repr(std::u32string(1, ch)) +
@@ -265,6 +310,10 @@ Stroke encode_ascii_char(char32_t ch) {
 // ko_strokes 는 한글 음절·자모 하나를 두벌식 키 입력 목록으로 바꿉니다(Python _ko_strokes).
 // 음절: n = 음절-0xAC00(0..11171), 초성 n/588, 중성 (n%588)/28, 종성 n%28(0 은 받침 없음).
 // 숫자와 일부 기호(' .,!?\n-')는 한글 모드에서도 그대로 나오므로 US 인코딩을 쓴다.
+/*
+ * (앱으로서 설명) 예: '한' → n = 0xD55C - 0xAC00 = 10588 → 초성 10588/588=18(ㅎ→g), 중성 (10588%588)/28=0(ㅏ→k), 종성 10588%28=4(ㄴ→s) → "gks".
+ *   노트북이 한글 입력 모드여야 "g k s" 키가 '한' 으로 조합된다.
+ */
 std::vector<Stroke> ko_strokes(char32_t ch) {
     std::string keys;
     const long n = static_cast<long>(ch) - 0xAC00;
@@ -287,6 +336,7 @@ std::vector<Stroke> ko_strokes(char32_t ch) {
 // plain_int 는 JSON 값이 bool 이 아닌 정수이고 int64 로 담기는지 돌려줍니다(Python _plain_int).
 // true·1.0 이 좌표·밀리초로 통과하지 않게 한다. uint64 를 넘는 큰 정수는 nlohmann 이 실수로 읽으므로 여기서 걸러지고,
 // Python 에서는 범위 검사로 걸러지는데 두 경우 모두 같은 오류 문장이 나간다.
+// (앱으로서 설명) 좌표·밀리초 값에 true 나 1.5 같은 값이 들어오면 거부한다. INT64_MAX 는 <cstdint> 의 int64 최댓값 매크로.
 std::optional<std::int64_t> plain_int(const Json& value) {
     if (!value.is_number_integer()) return std::nullopt;
     if (value.is_number_unsigned()) {
@@ -307,6 +357,13 @@ SequenceError step_error(std::size_t index, const std::string& message) {
 
 // parse_combo 는 Python _parse_combo 와 같은 규칙으로 조합 문자열을 나눕니다.
 // '+' 로 나눈 조각마다 strip·lower 를 하고, 빈 조각이 있으면 'Empty key combination', 같은 키는 한 번만 넣는다.
+/*
+ * (앱으로서 설명) "ctrl+shift+a" → modifiers=Ctrl|Shift(1|2=3), keys=[a 의 usage 4]. 'Ctrl + A ' 처럼 공백·대문자도 허용한다.
+ * (언어/문법 설명)
+ *   - std::any_of(시작, 끝, 술어): 하나라도 조건을 만족하면 true(<algorithm>). [](const auto& p) 는 C++14 제네릭 람다.
+ *   - if (const auto mod = kMods.find(name); mod != kMods.end()) : C++17 if 초기화문. 변수 범위가 if/else 블록으로 제한된다.
+ *   - |= 는 비트 OR 대입. 수정키 비트를 하나씩 켜 나간다.
+ */
 KeyCombo parse_combo(const std::string& text) {
     std::vector<std::u32string> pieces;
     {
@@ -346,6 +403,18 @@ KeyCombo parse_combo(const std::string& text) {
 
 // validate_sequence 는 Python validate_sequence 와 같은 순서로 검사합니다(헤더 주석 참고).
 // 검사 순서까지 같아야 여러 오류가 겹친 시퀀스에서 같은 첫 오류 문장이 나온다.
+/*
+ * (앱으로서 설명)
+ *   한 단계씩: (1) 객체이고 명령이 하나인지 (2) 아는 명령인지 (3) wait 규칙 (4) 명령별 인자 검사 후 CompiledStep 으로 변환.
+ *   클릭류 앞에는 goto 가 꼭 있어야 한다(절대좌표 마우스라 위치를 모르면 누를 수 없다).
+ * (언어/문법 설명)
+ *   - result.reserve(n): 벡터 용량을 미리 잡아 push_back 때 재할당을 줄인다.
+ *   - raw.begin().key()/value(): 원소가 하나뿐인 JSON 객체의 키(명령 이름)와 값(인자).
+ *   - switch 의 case 안에서 지역 변수를 선언하려면 { } 블록으로 감싸야 한다(점프가 초기화를 건너뛰는 것을 막는 규칙).
+ *   - case A: case B: 처럼 여러 case 를 나란히 쓰면 같은 처리를 공유한다.
+ *   - step.text.emplace_back(): 빈 원소를 벡터 끝에 바로 만들고 그 참조를 돌려준다(C++17).
+ *   - result.push_back(std::move(step)): 다 만든 step 을 복사 대신 이동해 넣는다.
+ */
 std::vector<CompiledStep> validate_sequence(const Json& sequence, int width, int height, bool require_wait) {
     if (!sequence.is_array() || sequence.empty())
         throw SequenceError("sequence must be a nonempty list of one-key dictionaries");
@@ -453,6 +522,7 @@ std::vector<CompiledStep> validate_sequence(const Json& sequence, int width, int
 
 // needs_mouse 는 goto·click·mousedown·mouseup 이 하나라도 있는지입니다(Python decision.run_sequence).
 // 마우스 보고서 구독이 없을 때 제출 전에 거절하려고 쓴다.
+// (언어/문법 설명) 람다를 술어로 넘긴다. 매개변수 타입을 명시한 일반 람다다.
 bool needs_mouse(const std::vector<CompiledStep>& steps) {
     return std::any_of(steps.begin(), steps.end(), [](const CompiledStep& s) {
         return s.kind == StepKind::Goto || s.kind == StepKind::Click || s.kind == StepKind::MouseDown ||
@@ -471,6 +541,7 @@ bool needs_keyboard(const std::vector<CompiledStep>& steps) {
 
 // absolute_axis 는 픽셀 × 32767 / (크기 − 1) 을 짝수 반올림(Python round)한 값입니다.
 // Report Map 의 절대 좌표 논리 범위가 0..32767 이고 양 끝 픽셀이 범위 양 끝에 와야 Windows 가 같은 픽셀로 되돌린다.
+// (언어/문법 설명) std::nearbyint: 현재 반올림 모드(기본: 짝수 반올림, banker's rounding)로 정수에 가까운 값. Python round 와 같은 결과를 내려고 쓴다.
 std::uint16_t absolute_axis(int pixel, int size) {
     return static_cast<std::uint16_t>(std::nearbyint(pixel * 32767.0 / (size - 1)));
 }

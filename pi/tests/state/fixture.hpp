@@ -1,5 +1,12 @@
 // 테스트 전용: StateModel 하나를 버스에 붙이고 사건을 넣어 스냅숏·사건을 확인하는 도구입니다.
-#pragma once
+/*
+ * [파일 개요] tests/state/fixture.hpp
+ * (앱으로서 설명) 상태 계층(StateModel) 테스트의 공용 준비 장치다. 패킷 사건(PacketEvent)·UI 수동 플래그·Tick 을 넣고
+ *   나오는 StateChanged(스냅숏)·BattleEnded·BattleRejected 등을 Recorder 로 모은다.
+ * (개발지식을 위한 설명) 해석 계층 없이 "이미 해석된 타입 있는 사건"을 직접 만들어 넣는다. 그래서 상태 규칙만 따로 검사할 수 있다.
+ *   send·s2c·c2s 가 publish 와 dispatch 를 함께 해 주므로 테스트 본문은 "사건 → 확인" 으로 짧게 읽힌다.
+ */
+#pragma once  // (언어/문법 설명) 헤더 중복 포함 방지.
 
 #include <cstdint>
 #include <string>
@@ -11,8 +18,10 @@
 #include "messages/state.hpp"
 #include "state/state_model.hpp"
 
+// (언어/문법 설명) C++17 중첩 이름공간 정의: namespace a::b::c { } 는 세 번 중첩한 것과 같다.
 namespace pi::state::test {
 
+// (개발지식을 위한 설명) kind_name 은 variant 의 대안 번호(index)를 해석 계층이 붙이는 kind 문자열로 바꾼다. 표 순서가 Decoded 정의 순서와 같아야 한다.
 inline std::string kind_name(const msg::Decoded& decoded) {
     static const char* names[] = {
         "other", "player_id_candidate", "character_selection_candidate", "secondary_login_screen_candidate",
@@ -22,10 +31,12 @@ inline std::string kind_name(const msg::Decoded& decoded) {
         "battle_participants_candidate", "battle_entry_candidate", "battle_end_candidate", "battle_end_notice_candidate",
         "battle_result_snapshot_candidate", "satiety_candidate", "combat_mode", "battle_start_request_candidate",
         "battle_rejection_notice_candidate", "battle_rejection_response", "client_movement_candidate"};
+    // (언어/문법 설명) static_assert 는 컴파일 시간 검사다. Decoded 에 대안을 더하고 표를 안 고치면 빌드가 실패해 실수를 바로 알려 준다.
     static_assert(std::size(names) == std::variant_size_v<msg::Decoded>);
     return names[decoded.index()];
 }
 
+// (개발지식을 위한 설명) 사건 메타데이터 기본값 묶음. 테스트는 바꿀 값만 지정한다(아래 지정 초기화 참고).
 struct PacketOptions {
     double stamp = 100;
     std::int64_t session = 1;
@@ -45,6 +56,7 @@ inline msg::EntityPositionUpdates moves(std::vector<msg::EntityRef> updates) {
     return msg::EntityPositionUpdates{std::move(updates)};
 }
 
+// (개발지식을 위한 설명) 멤버 선언 순서대로 생성된다: bus → model(상태 계층, bus 에 구독) → Recorder 들. 생성자에서 캡처를 시작해 둔다.
 struct Fixture {
     bus::Bus bus;
     StateModel model{bus};
@@ -62,6 +74,7 @@ struct Fixture {
         bus.dispatch();
     }
 
+    // (앱으로서 설명) 상태 계층은 실제 시계를 읽지 않고 Tick 의 단조 시각만 쓴다. 테스트는 Tick 으로 시간을 원하는 만큼 "점프"시킨다.
     void mono(double now) {
         bus.publish(msg::Tick{now + 1e9, now, 0, 0});
         bus.dispatch();
@@ -93,6 +106,7 @@ struct Fixture {
     }
 
     void s2c(msg::Decoded decoded, double stamp = 100, std::int64_t session = 1) {
+        // (언어/문법 설명) C++20 지정 초기화(designated initializer): PacketOptions{.stamp = ..., .session = ...}. 선언 순서대로 적어야 한다.
         send(std::move(decoded), PacketOptions{.stamp = stamp, .session = session});
     }
 
@@ -105,6 +119,7 @@ struct Fixture {
         bus.dispatch();
     }
 
+    // (언어/문법 설명) model.snapshot() 은 shared_ptr<const StateSnapshot> 이라 * 로 역참조해 참조를 돌려준다.
     const msg::StateSnapshot& snap() const { return *model.snapshot(); }
     msg::Phase phase() const { return snap().phase; }
     const msg::EntitySnapshot* entity(std::uint16_t id) const { return snap().find(id); }

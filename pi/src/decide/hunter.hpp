@@ -1,3 +1,17 @@
+/*
+ * [파일 개요: decide/hunter.hpp]
+ * (앱으로서 설명) 이 앱의 대표 기능인 "일반 필드 자동 사냥"의 두뇌입니다. 판단 엔진(DecisionEngine)이 Tick(10ms)마다
+ *   Hunter::tick 을 부르고, Hunter 는 상태 스냅숏을 보고 HID 입력을 최대 한 건 제출합니다. 우선순위:
+ *   (1) 5분간 전투가 없으면 정체 복구(Esc → 2초 → Esc → 250ms → 포만감 시퀀스)
+ *   (2) 포만감이 낮으면 확률 추첨 후 포만감 회복 시퀀스(포만감.json)
+ *   (3) 전투모드 준비: 전투모드 패킷이 안 오면 A(3초 간격), 확인되면 F 한 번
+ *   (4) 가장 가까운 같은 유형 몬스터를 우클릭(0.70~0.80초 간격) → 서버가 전투로 전환 → 전투는 BattleCamera 담당.
+ * (개발지식을 위한 설명) (1) 의존성 주입: InputPort(입력 통로)와 Random(난수)을 생성자로 받아 버스·HID·실제 난수 없이
+ *   테스트합니다. (2) 비동기 결과 처리: 제출 → id 를 받아 둠(future_id_) → HID 가 끝나면 deliver 로 결과 도착
+ *   → 다음 tick 에서 결과를 "거두어" 후속 상태를 바꿉니다(Python Future 를 흉내 낸 단순 상태 머신).
+ *   (3) 시계 두 개: now(epoch 초, 패킷 시각과 비교)와 monotonic(steady 초, 시스템 시계 변경에 영향받지 않는 간격 측정).
+ * (언어/문법 설명) 참조 멤버(InputPort& port_), 중첩 enum class, optional 멤버를 많이 씁니다.
+ */
 // 일반 필드 자동 사냥 정책입니다: 전투모드 준비, 포만감 회복, 5분 정체 복구, 가장 가까운 몬스터 우클릭.
 // 원본: legacy/pi_app/hunting.py(Hunter). 버스를 모르고 InputPort 로만 입력을 낸다.
 // 시간: now 는 epoch 초(패킷 시각과 비교), monotonic 은 steady 초(간격·타이머).
@@ -10,7 +24,7 @@
 
 #include <nlohmann/json.hpp>
 
-#include "decide/input_port.hpp"
+#include "decide/input_port.hpp"  // (개발지식을 위한 설명) input_port.hpp: Hunter 가 아는 유일한 "밖" - 제출/취소 함수만 있는 추상 통로.
 #include "decide/random.hpp"
 #include "decide/screen_mapping.hpp"
 #include "decide/targeting.hpp"
@@ -27,9 +41,13 @@ inline constexpr double kFieldIdleSeconds = 300;
 inline constexpr double kModeRetrySeconds = 3;
 // kClickIntervalSeconds·kClickJitterSeconds 는 자동 우클릭 제출 간격의 평균과 ± 폭(초)입니다.
 // 0.70~0.80초에서 매번 균등 추첨해 고정 주기를 피한다.
-inline constexpr double kClickIntervalSeconds = .75;
+inline constexpr double kClickIntervalSeconds = .75;  // (언어/문법 설명) .75 = 0.75. inline constexpr 로 헤더에 상수를 정의.
 inline constexpr double kClickJitterSeconds = .05;
 
+/*
+ * (앱으로서 설명) 아래 두 함수는 시퀀스(HID 입력 단계 목록)를 JSON 으로 만듭니다. 시퀀스 형식은 사용자가 편집기로 만드는
+ *   포만감.json 과 같아서(예: [{"keyboard":"f"}], [{"wait":2000}]) 하나의 검증·실행 경로(common::validate_sequence → HID)를 탑니다.
+ */
 // combat_setup_sequence 는 전투모드 확인 뒤 한 번 누르는 키(F) 시퀀스입니다.
 // 전투모드 확인 후 F 를 눌러야 몬스터 선택을 시작한다(README). 전투모드 epoch 마다 한 번만 보낸다.
 nlohmann::json combat_setup_sequence();
@@ -38,6 +56,11 @@ nlohmann::json combat_setup_sequence();
 // 열린 창·메뉴가 클릭을 가로막아 사냥이 멈춘 상태를 풀려는 것으로 보인다.
 nlohmann::json field_recovery_prefix();
 
+/*
+ * (앱으로서 설명) "같은 캐릭터인가"를 판단하는 키. 캡처를 다시 시작하거나(재연결), 다른 세션·다른 캐릭터로 바뀌면
+ *   이전 캐릭터에서 쌓은 유형 기준·타이머를 버려야 합니다.
+ * (개발지식을 위한 설명) 세대 번호(capture_epoch)를 키에 넣어 "이전 캡처의 늦은 결과"를 구별하는 것이 이 앱 전반의 패턴입니다.
+ */
 // CharacterKey 는 사냥 상태를 이어 쓸 수 있는 캐릭터 단위입니다(Python (state, session, player)).
 // 다른 캐릭터·세션·캡처의 유형 기준과 타이머를 이어 쓰지 않으려고 비교한다.
 struct CharacterKey {
@@ -47,6 +70,11 @@ struct CharacterKey {
     bool operator==(const CharacterKey&) const = default;
 };
 
+/*
+ * (앱으로서 설명) 진행 중인 제출이 우클릭이 아닌 "준비·회복" 입력일 때 그 종류. Mode=A(전투모드 토글), Prepare=F,
+ *   Feed=포만감 회복, Recovery=5분 정체 복구. 결과를 거둘 때 종류별 후속 처리(예: F 성공이면 prepared_epoch 기록)를 합니다.
+ * (언어/문법 설명) struct 안에 enum class Kind 를 정의하면서 동시에 멤버 kind 를 선언하고 기본값 Kind::Mode 를 준 형태입니다.
+ */
 // FieldAction 은 진행 중 제출의 종류입니다(Python field_action, 우클릭이면 None).
 // 결과를 거둘 때 종류에 따라 전투모드 준비 완료·포만감 처리 같은 후속 상태를 바꾼다.
 struct FieldAction {
@@ -54,13 +82,23 @@ struct FieldAction {
     int epoch = 0;   // Prepare 일 때 F 를 보낸 전투모드 epoch
 };
 
+/*
+ * (앱으로서 설명) 필드 자동 사냥의 상태 기계. 주요 상태:
+ *   enabled(사용자가 자동 우클릭을 켰는지), future_id_/future_result_(진행 중 제출과 그 결과),
+ *   target_id/target_type(지금 우클릭 중인 몬스터), last_clicked_type(유형 기준: 처음 누른 몬스터와 같은 종류만 노림),
+ *   field_idle_since(5분 정체 타이머), prepared_epoch(F 를 보낸 전투모드 세대), satiety_chance(이미 추첨한 포만감 구간),
+ *   reason(지금 무엇을 기다리는지 - UI 에 표시).
+ * (개발지식을 위한 설명) "한 번에 하나만": HID 는 시퀀스를 하나씩만 실행하므로(busy) Hunter 도 제출 하나만 추적합니다.
+ *   큐를 만들지 않아 오래된 입력이 늦게 실행되는 일이 없습니다(실시간 제어에서 중요한 설계).
+ * (언어/문법 설명) 대부분 상태가 public 데이터 멤버라 엔진·테스트가 직접 읽고 설정합니다. 주입받은 의존성은 private 참조입니다.
+ */
 // Hunter 는 일반 필드 자동 입력의 상태(진행 중 제출, 대상, 유형 기준, 타이머)를 들고 틱마다 다음 행동을 정합니다.
 // HID 는 한 번에 시퀀스 하나만 받으므로 제출 하나로 진행 중 입력을 추적하고, 끝난 결과를 보고 다음 판단을 한다.
 class Hunter {
 public:
     // Hunter 는 입력 통로와 난수 원천을 받아 꺼진 상태로 시작합니다.
     // 버스·HID 를 모르고 통로로만 입력을 내야 엔진 없이 테스트할 수 있어 둘 다 주입받는다.
-    Hunter(InputPort& port, Random& random);
+    Hunter(InputPort& port, Random& random);  // (언어/문법 설명) 참조 인자: 호출자가 가진 객체를 빌려 쓴다. Hunter 보다 그 객체들이 오래 살아야 한다(엔진이 보장).
 
     // tick 은 지난 제출 결과를 거두고 필드 조건을 확인한 뒤 필요한 입력 하나를 제출합니다.
     // 한 틱에 최대 한 건만 제출하고, 우선순위는 5분 복구 → 포만감 → 전투모드 준비 → 우클릭이다.
@@ -79,7 +117,7 @@ public:
     // has_future 는 거두지 않은 제출이 있는지(Python future is not None), running 은 아직 끝나지 않았는지입니다.
     // 수동 시퀀스·전투 입력이 겹치지 않게 다른 부품이 확인한다.
     bool has_future() const { return future_id_.has_value(); }
-    bool running() const { return future_id_.has_value() && !future_result_.has_value(); }
+    bool running() const { return future_id_.has_value() && !future_result_.has_value(); }  // (언어/문법 설명) && 로 두 조건 결합: 제출 id 는 있지만 결과는 아직 없음 = 실행 중.
     std::optional<std::int64_t> future_id() const { return future_id_; }
 
     // excluded_type 은 유형 서명이 지금 우클릭 기준과 맞지 않으면 그 사유를, 맞으면 비어 있음을 돌려줍니다.
@@ -112,7 +150,7 @@ public:
     // satiety_file 은 ConfigLoaded(SatietySequence) 로 받은 포만감.json 내용입니다(없으면 비어 있음).
     // satiety_error 는 읽기 실패 사유(파일 없음 등)이고, 시퀀스가 필요할 때 이 문구로 실패한다.
     std::optional<nlohmann::json> satiety_file;
-    std::string satiety_error = "[Errno 2] No such file or directory: '포만감.json'";
+    std::string satiety_error = "[Errno 2] No such file or directory: '포만감.json'";  // (앱으로서 설명) 기본값이 "파일 없음" 오류 문구: 설정을 받기 전에는 포만감 시퀀스를 쓸 수 없다.
 
 private:
     // submit_field·prepare_field·recover_satiety 는 Python 같은 이름의 메서드입니다(우클릭이 아닌 준비·회복 입력).
@@ -122,7 +160,7 @@ private:
                                              double monotonic);
     std::optional<std::string> recover_satiety(const std::optional<int>& satiety, const HidReadiness& status);
 
-    InputPort& port_;
+    InputPort& port_;  // (언어/문법 설명) 참조 멤버(T&): 생성 때 한 번 묶이면 다른 객체로 바꿀 수 없고 null 이 될 수 없다. 반드시 초기화 리스트에서 초기화.
     Random& random_;
     std::optional<std::int64_t> future_id_;
     std::optional<msg::SequenceResult> future_result_;

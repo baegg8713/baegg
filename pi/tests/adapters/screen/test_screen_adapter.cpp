@@ -1,4 +1,15 @@
 // 화면 adapter 버스 종단 테스트: 루프백 소켓으로 가짜 노트북 송신기를 만들어 와이어 바이트와 발행 메시지를 확인한다.
+/*
+ * [파일 개요] tests/adapters/screen/test_screen_adapter.cpp
+ * (앱으로서 설명) 화면 adapter 는 앱의 두 번째 입력 통로다. 노트북 송신기(send_gersang.py)가 Pi 의 TCP 9001 에 접속하면
+ *   Pi 가 필요할 때만 'F'(한 장)·'R'+ID(한 장 + 노트북도 저장)·'X'(커서 위치)를 요청하고, 노트북은 헤더 + JPEG 로 답한다.
+ *   판단 계층의 FramePolicy(초당 몇 장, 판독 종류)에 맞춰 요청 속도를 조절하고, HID 의 커서 확인 질의를 대신 묻는다.
+ * (개발지식을 위한 설명) 실제 노트북 대신 테스트 안의 Sender 가 루프백 소켓으로 접속해 송신기를 흉내 낸다.
+ *   ScreenOptions 의 포트 0 은 "OS 가 빈 포트를 골라라"라는 뜻이다. bound_port() 로 실제 포트를 알아내 접속하므로
+ *   여러 테스트가 동시에 돌아도 포트가 겹치지 않는다. 와이어 바이트(요청 문자·big-endian 헤더)를 직접 읽고 써서
+ *   프로토콜 계약(ARCHITECTURE §11.1)을 바이트 수준에서 확인한다.
+ * (언어/문법 설명) constexpr 은 컴파일 시간에 값이 정해지는 상수다. 1ULL << 62 는 unsigned long long 1 을 62비트 왼쪽으로 민 값(62번 비트 플래그)이다.
+ */
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <poll.h>
@@ -29,6 +40,7 @@ constexpr std::uint64_t kDesktop = 1ULL << 62;
 constexpr std::uint64_t kBattle = 1ULL << 63;
 const Bytes kJpeg{0xFF, 0xD8, 0x01, 0x02, 0xFF, 0xD9};
 
+// (개발지식을 위한 설명) steady_clock 은 벽시계를 바꿔도 거꾸로 가지 않는 단조 시계다. 제한 시간 계산에 쓴다.
 double mono() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
@@ -44,6 +56,12 @@ bool pump(bus::Bus& bus, Pred pred, double seconds = 3) {
     return true;
 }
 
+/*
+ * (개발지식을 위한 설명) Sender 는 노트북 송신기 역할을 하는 최소 TCP 클라이언트다(POSIX 소켓 API: socket → connect → recv/send → close).
+ *   poll 로 읽을 데이터가 있는지 제한 시간 안에서 기다리고, read(n) 은 n 바이트가 모일 때까지 recv 를 되풀이한다(TCP 는 경계가 없는 바이트 흐름이라서).
+ * (언어/문법 설명) ::socket 처럼 앞에 :: 를 붙이면 전역 이름공간의 C 함수를 뜻한다(멤버 send/read 와 헷갈리지 않게).
+ *   htons/htonl 은 호스트 바이트 순서를 네트워크 바이트 순서(big-endian)로 바꾼다.
+ */
 struct Sender {
     int fd = -1;
     explicit Sender(std::uint16_t port) {
@@ -81,7 +99,9 @@ struct Sender {
         // 읽지 않은 바이트가 남은 채 닫히면 FIN 대신 RST 가 온다(ECONNRESET).
         return ::recv(fd, &b, 1, 0) <= 0;
     }
+    // (언어/문법 설명) MSG_NOSIGNAL: 상대가 닫은 소켓에 써도 SIGPIPE 로 프로세스가 죽지 않게 한다.
     void send(const Bytes& bytes) { REQUIRE(::send(fd, bytes.data(), bytes.size(), MSG_NOSIGNAL) == ssize_t(bytes.size())); }
+    // (앱으로서 설명) frame 은 송신기의 응답 헤더(!4sQQI: magic 4바이트, sequence 8, sender_ns 8, size 4, big-endian) + JPEG 본문을 보낸다.
     void frame(const std::string& magic, std::uint64_t sequence, std::uint64_t sender_ns, const Bytes& body,
                std::optional<std::uint32_t> size = std::nullopt) {
         Bytes out(magic.begin(), magic.end());
@@ -100,6 +120,7 @@ struct Sender {
     }
 };
 
+// (개발지식을 위한 설명) Harness 는 버스 + 화면 adapter + Recorder 묶음이다. 소멸자에서 adapter->stop() 으로 리슨 스레드를 정리한다.
 struct Harness {
     bus::Bus bus;
     bus::Recorder<msg::FrameReceived> frames{bus};
@@ -119,6 +140,7 @@ struct Harness {
         return sender;
     }
     // 첫 요청(rate 0 이어도 한 장)에 답해 협상을 끝낸다.
+    // (앱으로서 설명) 접속 직후 'P' 를 받고, 첫 'F' 에 답해 송신기가 데스크톱 제어(R·X)를 지원하는지 알려 주는 협상 단계.
     std::unique_ptr<Sender> negotiated(bool desktop) {
         auto sender = connect();
         REQUIRE(sender->command() == 'F');
@@ -145,6 +167,7 @@ struct Harness {
 
 }  // namespace
 
+// (앱으로서 설명) 요청 속도가 0 이어도 첫 한 장은 요청하고, 응답 헤더를 올바르게 읽는다.
 TEST_CASE("First request is sent even at rate zero and the header is parsed", "[screen]") {
     Harness h;
     REQUIRE(h.status.size() == 1);
@@ -180,6 +203,7 @@ TEST_CASE("First request is sent even at rate zero and the header is parsed", "[
     CHECK(h.previews.last().frame_id == 1);
 }
 
+// (앱으로서 설명) 요청 속도 1 은 조건(policy)마다 정확히 한 장만 요청한다('사진 한 장').
 TEST_CASE("Rate one asks for exactly one frame per policy", "[screen]") {
     Harness h;
     auto sender = h.negotiated(false);
@@ -196,6 +220,7 @@ TEST_CASE("Rate one asks for exactly one frame per policy", "[screen]") {
     CHECK(sender->command() == 'F');
 }
 
+// (앱으로서 설명) 프레임은 요청할 때의 policy_id 를 유지한다(늦게 온 프레임을 판단 계층이 버릴 수 있게).
 TEST_CASE("A frame keeps the policy it was requested under even if the policy changed meanwhile", "[screen]") {
     Harness h;
     auto sender = h.negotiated(false);
@@ -212,6 +237,7 @@ TEST_CASE("A frame keeps the policy it was requested under even if the policy ch
     CHECK(h.frames.last().policy_id == 2);
 }
 
+// (앱으로서 설명) NONE·FAIL 응답은 JPEG 가 없고, 사진 한 장 요청은 다시 시도한다.
 TEST_CASE("Empty NONE and FAIL replies carry no JPEG and the single shot is retried", "[screen]") {
     Harness h;
     auto sender = h.negotiated(false);
@@ -235,6 +261,7 @@ TEST_CASE("Empty NONE and FAIL replies carry no JPEG and the single shot is retr
     CHECK_FALSE(sender->readable(0.3));
 }
 
+// (앱으로서 설명) 녹화 요청 'R'+ID 는 송신기가 데스크톱 제어를 지원한다고 알린 뒤에만 보낸다(구버전 송신기 보호).
 TEST_CASE("Recording requests use R with a big-endian id only after desktop control is seen", "[screen]") {
     Harness h;
     auto sender = h.negotiated(true);
@@ -249,6 +276,7 @@ TEST_CASE("Recording requests use R with a big-endian id only after desktop cont
     CHECK(h.frames.last().timing.expected_fps == 20);
 }
 
+// (앱으로서 설명) 구버전 송신기에는 'F' 를 보내되 받은 프레임에는 녹화 표시를 붙인다.
 TEST_CASE("Recording without desktop control sends F but still marks the frame", "[screen]") {
     Harness h;
     auto sender = h.negotiated(false);
@@ -261,6 +289,7 @@ TEST_CASE("Recording without desktop control sends F but still marks the frame",
     CHECK(h.frames.last().timing.frame_request == "F");
 }
 
+// (앱으로서 설명) 녹화 구간이 끝나면 판독이 있으면 10 FPS, 없으면 쉼으로 내려간다.
 TEST_CASE("After the recording window the rate drops to ten with a reading mode and to rest without", "[screen]") {
     Harness h;
     auto sender = h.negotiated(true);
@@ -274,6 +303,7 @@ TEST_CASE("After the recording window the rate drops to ten with a reading mode 
     CHECK(h.frames.last().timing.expected_fps == 10);
 }
 
+// (앱으로서 설명) 요청은 속도를 따르고 늦어진 만큼 따라잡되 최대 반 간격만 당긴다.
 TEST_CASE("Requests follow the rate with at most half an interval of catch up", "[screen]") {
     Harness h;
     auto sender = h.negotiated(false);
@@ -293,6 +323,7 @@ TEST_CASE("Requests follow the rate with at most half an interval of catch up", 
     CHECK(h.previews.size() < h.frames.size());
 }
 
+// (앱으로서 설명) 잘못된 헤더는 연결을 끊고 새 연결을 받는다.
 TEST_CASE("An invalid header drops the connection and a new connection is accepted", "[screen]") {
     Harness h;
     {
@@ -313,6 +344,7 @@ TEST_CASE("An invalid header drops the connection and a new connection is accept
     CHECK(h.frames.last().connection == 3);
 }
 
+// (앱으로서 설명) 너무 크거나(16 MiB 초과) 크기 0 인 JPEG 헤더는 연결을 끊는다.
 TEST_CASE("Oversized and zero sized JPEG headers drop the connection", "[screen]") {
     Harness h;
     {
@@ -328,6 +360,7 @@ TEST_CASE("Oversized and zero sized JPEG headers drop the connection", "[screen]
     CHECK(h.frames.empty());
 }
 
+// (앱으로서 설명) 쉬는 중에 예상하지 않은 바이트가 오면 연결을 끊는다.
 TEST_CASE("Unexpected bytes while resting drop the connection", "[screen]") {
     Harness h;
     auto sender = h.negotiated(false);
@@ -337,6 +370,7 @@ TEST_CASE("Unexpected bytes while resting drop the connection", "[screen]") {
     CHECK(h.logs.last().text == "노트북 화면 연결 끊김 · Unexpected stream or disconnect");
 }
 
+// (앱으로서 설명) 거절 14 원인 사진은 한 번만 요청하고 원인 표시를 붙여 전달한다.
 TEST_CASE("Reason frame is requested once and delivered with the reason mark", "[screen]") {
     Harness h;
     auto sender = h.negotiated(true);
@@ -353,6 +387,7 @@ TEST_CASE("Reason frame is requested once and delivered with the reason mark", "
     CHECK_FALSE(sender->readable(0.3));
 }
 
+// (앱으로서 설명) 커서 확인: 커서가 목표 ±3px 안이면 성공이다.
 TEST_CASE("Cursor check succeeds within three pixels", "[screen]") {
     Harness h;
     auto sender = h.negotiated(true);
@@ -369,6 +404,7 @@ TEST_CASE("Cursor check succeeds within three pixels", "[screen]") {
     CHECK(r.detail == "Windows 실제 커서 (103,197)");
 }
 
+// (앱으로서 설명) 커서가 아직 도착하지 않았으면 마감 시각까지 다시 묻고 그 뒤 실패한다.
 TEST_CASE("Cursor check asks again until the deadline and then fails", "[screen]") {
     Harness h;
     auto sender = h.negotiated(true);
@@ -386,6 +422,7 @@ TEST_CASE("Cursor check asks again until the deadline and then fails", "[screen]
     REQUIRE(h.cursor.last().actual);
 }
 
+// (앱으로서 설명) 커서 위치가 무효(valid=0)라고 답하면 바로 멈춘다.
 TEST_CASE("Cursor check stops at an invalid position reply", "[screen]") {
     Harness h;
     auto sender = h.negotiated(true);
@@ -399,6 +436,7 @@ TEST_CASE("Cursor check stops at an invalid position reply", "[screen]") {
     CHECK_FALSE(sender->readable(0.2));
 }
 
+// (앱으로서 설명) 커서 질의를 모르는 구버전 송신기면 바로 실패한다.
 TEST_CASE("Cursor check fails at once with an old sender", "[screen]") {
     Harness h;
     auto sender = h.negotiated(false);
@@ -408,6 +446,7 @@ TEST_CASE("Cursor check fails at once with an old sender", "[screen]") {
     CHECK_FALSE(sender->readable(0.2));
 }
 
+// (앱으로서 설명) 송신기가 연결되어 있지 않으면 '연결 안 됨'으로 만료된다.
 TEST_CASE("Cursor check without a sender expires as not connected", "[screen]") {
     Harness h;
     h.check(1, 100, 200, 0.1);
@@ -416,6 +455,7 @@ TEST_CASE("Cursor check without a sender expires as not connected", "[screen]") 
     CHECK(h.cursor.last().detail == "노트북 송신기 미연결");
 }
 
+// (앱으로서 설명) 커서 확인 대기열은 4개이고 다섯 번째는 거부된다.
 TEST_CASE("Cursor check queue holds four requests and rejects the fifth", "[screen]") {
     Harness h;
     for (int i = 1; i <= 5; ++i) h.check(i, 0, 0, 0.3);
@@ -425,6 +465,7 @@ TEST_CASE("Cursor check queue holds four requests and rejects the fifth", "[scre
     REQUIRE(pump(h.bus, [&] { return h.cursor.size() == 5; }));
 }
 
+// (앱으로서 설명) 커서 질의에 답이 없으면 실패하고 연결을 끊는다.
 TEST_CASE("A silent cursor reply fails the check and drops the connection", "[screen]") {
     Harness h;
     auto sender = h.negotiated(true);
@@ -435,6 +476,7 @@ TEST_CASE("A silent cursor reply fails the check and drops the connection", "[sc
     CHECK(sender->closed_by_peer());
 }
 
+// (앱으로서 설명) 앱 종료 때 연결을 닫는다.
 TEST_CASE("Shutdown closes the connection", "[screen]") {
     Harness h;
     auto sender = h.negotiated(false);
@@ -443,6 +485,7 @@ TEST_CASE("Shutdown closes the connection", "[screen]") {
     CHECK(sender->closed_by_peer(1));
 }
 
+// (앱으로서 설명) 포트를 열지 못하면 FeedStatus 로 알린다(UI 에 표시).
 TEST_CASE("Bind failure is reported as a feed status", "[screen]") {
     bus::Bus bus;
     bus::Recorder<msg::FeedStatus> status(bus);

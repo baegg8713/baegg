@@ -1,3 +1,15 @@
+/*
+ * [파일 개요] ui/model.cpp
+ * (앱으로서 설명) UiModel 구현. 크게 네 덩어리:
+ *   1) 받은 메시지 반영(apply): 엔진이 보낸 화면 요약·로그·명령 응답·미리보기·HID 상태·설정을 표시 값에 반영.
+ *   2) 버튼 동작: 탭별 버튼이 명령 메시지(StartCapture, StartHunting, Corner*, SaveBattleInputs, RunSequence ...)를 버스로 보낸다.
+ *   3) 편집 창 세션: 시퀀스 버튼 편집·전투 시퀀스 편집 창의 열기/저장/닫기.
+ *   4) 표시 문구(*_text): 상단 상태 줄, 캡처·BLE 상태 문구 등.
+ * (개발지식을 위한 설명) 비동기 명령의 기본 흐름(send):
+ *   버튼 → request_id 발급 → pending_ 에 {오류 제목, 성공 콜백} 기억 → publish → (엔진 스레드에서 처리 계층이 실행)
+ *   → CommandReply{request_id, ok, error, message} → Inbox → apply(CommandReply) → 짝을 찾아 오류 창 또는 콜백.
+ *   UI 는 '보냈다'와 '성공했다'를 구분해, 성공 답을 받은 뒤에만 화면 목록을 바꾸거나 안내 로그를 남긴다.
+ */
 #include "ui/model.hpp"
 
 #include <algorithm>
@@ -22,6 +34,7 @@ using Json = nlohmann::json;
 
 // kRequestIdBase 는 UI 가 붙이는 request_id 의 시작값입니다.
 // 다른 부품이 같은 CommandReply 로 자기 명령의 답을 받더라도 번호가 겹쳐 UI 가 남의 답을 제 것으로 오인하지 않게 큰 값에서 시작한다.
+// (언어/문법 설명) 0x...ULL 은 16진수 unsigned long long 리터럴. 0x55='U', 0x49='I' 라서 디버깅 때 UI 가 보낸 id 임을 알아보기 쉽다.
 constexpr std::uint64_t kRequestIdBase = 0x5549000000000000ULL;   // 'UI'
 
 // python_bool 은 Python str(bool) 문구('True'·'False')입니다(BLE 상태 줄이 Python 과 같게).
@@ -31,6 +44,7 @@ const char* python_bool(bool value) {
 
 // python_float_text 는 Python str(float) 과 비슷한 문구입니다(정수 값이면 '-80.0').
 // 우클릭 Y 보정 입력칸 초기값이 Python 판처럼 보이게 한다.
+// (언어/문법 설명) "%.*g" 의 * 는 정밀도를 인자(precision)로 받는다는 printf 문법. strtod 로 되읽어 같은 값이 되는 가장 짧은 표현을 찾는다(왕복 정밀도).
 std::string python_float_text(double value) {
     if (std::isfinite(value) && value == std::floor(value) && std::fabs(value) < 1e16) {
         char buffer[64];
@@ -57,6 +71,7 @@ const Json& key_at(const Json& object, const char* key) {
 }
 
 // to_int 는 입력칸 정수를 int 범위로 읽습니다(넘치면 Python int 변환 실패와 같은 문구).
+// (언어/문법 설명) std::numeric_limits<int>::min()/max(): 타입의 표현 범위. int64 로 읽은 뒤 int 로 좁히기 전에 범위를 확인한다.
 int to_int(const std::string& text) {
     std::int64_t value = python_int(text);
     if (value < std::numeric_limits<int>::min() || value > std::numeric_limits<int>::max())
@@ -66,6 +81,7 @@ int to_int(const std::string& text) {
 
 }  // namespace
 
+// (앱으로서 설명) 자유 편집기의 경로 입력칸을 pi/ 폴더로 시작하게 한다(예: "/home/pi/pi/" 뒤에 파일 이름만 적으면 된다).
 UiModel::UiModel(bus::Bus& bus, std::string sequence_dir_value, ClockText clock)
     : sequence_dir(std::move(sequence_dir_value)), bus_(bus), clock_(clock ? std::move(clock) : ClockText(local_clock_text)) {
     std::string base = sequence_dir;
@@ -79,11 +95,18 @@ std::uint64_t UiModel::next_request_id() {
     return kRequestIdBase + next_request_++;
 }
 
+// (개발지식을 위한 설명) 답이 영영 오지 않는 명령(처리 계층이 없는 조립)도 있으므로 상한을 넘으면 가장 오래된 id(map 의 begin)를 버린다. 메모리 누수 방지.
 void UiModel::remember(std::map<std::uint64_t, Pending>::value_type entry) {
     pending_.insert(std::move(entry));
     while (pending_.size() > kPendingLimit) pending_.erase(pending_.begin());
 }
 
+/*
+ * (앱으로서 설명) 버튼 메서드 대부분이 이 send 하나로 명령을 보낸다. error_title 은 실패 시 오류 창 제목, on_ok 는 성공 시 할 일(안내 로그 등).
+ * (언어/문법 설명) 'message.request_id = id;' 는 M 이 request_id 필드를 가져야 컴파일된다(템플릿의 덕 타이핑 — 필요한 멤버만 있으면 된다).
+ *   remember({id, Pending{...}}) 의 중괄호는 map 의 value_type(pair)을 바로 만드는 목록 초기화.
+ *   std::move 로 문자열·함수 객체·메시지를 복사 없이 넘긴다.
+ */
 template <class M>
 std::uint64_t UiModel::send(M message, std::string error_title, std::function<void(const msg::CommandReply&)> on_ok) {
     std::uint64_t id = next_request_id();
@@ -101,6 +124,10 @@ void UiModel::popup(std::string title, std::string text, bool error) {
     popups.push_back(Popup{std::move(title), std::move(text), error});
 }
 
+/*
+ * (개발지식을 위한 설명) 입력 검증 실패를 예외로 던지고 한곳에서 잡아 '오류' 창 + 로그로 바꾸는 헬퍼. 버튼마다 try/catch 를 반복하지 않는다.
+ * (언어/문법 설명) 'guarded([&] { ... });' 처럼 람다를 넘긴다. [&] 는 바깥 변수 모두를 참조로 캡처. error.what() 은 예외 문구.
+ */
 void UiModel::guarded(const std::function<void()>& action) {
     try {
         action();
@@ -110,6 +137,7 @@ void UiModel::guarded(const std::function<void()>& action) {
     }
 }
 
+// (언어/문법 설명) std::filesystem::path 의 operator/ 는 경로 이어 붙이기(구분자 자동), += 는 문자열 덧붙이기(확장자).
 std::string UiModel::resolve_path(const std::string& input) const {
     std::string trimmed = python_strip(input);
     if (trimmed.empty()) return "";
@@ -121,6 +149,7 @@ std::string UiModel::resolve_path(const std::string& input) const {
     return path.string();
 }
 
+// (언어/문법 설명) 원시 포인터 반환: 소유권 없이 '있으면 가리키고 없으면 nullptr' 을 표현한다. button_session-> 는 optional 안의 값에 접근.
 SequenceEditorModel* UiModel::find_editor(std::uint64_t id) {
     if (free_editor.id() == id) return &free_editor;
     if (button_session && button_session->editor.id() == id) return &button_session->editor;
@@ -130,10 +159,21 @@ SequenceEditorModel* UiModel::find_editor(std::uint64_t id) {
 
 // ---------------------------------------------------------------- 받은 메시지
 
+/*
+ * (언어/문법 설명) std::visit(함수, variant): variant 에 실제로 든 타입으로 함수를 부른다.
+ *   람다 인자 'const auto& message' 는 제네릭 람다(C++14): 각 타입마다 따로 인스턴스화되고, 안의 apply(message) 는
+ *   오버로드 해석으로 해당 타입의 apply 를 고른다. variant 에 타입을 추가했는데 apply 가 없으면 컴파일 오류가 나서 누락을 막는다.
+ */
 void UiModel::apply(const InboxItem& item) {
     std::visit([this](const auto& message) { apply(message); }, item);
 }
 
+/*
+ * (앱으로서 설명) 판단 계층이 10Hz 로 보내는 화면 요약을 받아 둔다. 상단 안내 문구(reason_text) 우선순위:
+ *   거절 14 로 자동 입력이 멈춤(서버가 전투를 거절 — 사용자가 직접 확인해야 함) > 자동 사냥 사유.
+ *   선택해 둔 객체·보정 기록이 새 목록에 없으면 선택을 푼다(사라진 대상으로 미리보기하지 않게).
+ * (언어/문법 설명) std::any_of(시작, 끝, 조건): 하나라도 조건을 만족하면 true. 조건은 [&] 캡처 람다.
+ */
 void UiModel::apply(const msg::UiView& next) {
     bool first = !has_view;
     view = next;
@@ -160,12 +200,14 @@ void UiModel::apply(const msg::UiView& next) {
     if (selected_corner_record >= static_cast<int>(view.corner_records.size())) selected_corner_record = -1;
 }
 
+// (앱으로서 설명) 모든 계층의 로그가 아래 로그 창에 'HH:MM:SS 문구'로 쌓인다. 600줄을 넘으면 앞 99줄을 지운다. log_serial 은 자동 스크롤 판단용.
 void UiModel::apply(const msg::LogLine& line) {
     log_lines.push_back(clock_() + " " + line.text);
     if (log_lines.size() > kLogLimit) log_lines.erase(log_lines.begin(), log_lines.begin() + kLogTrim);
     log_serial++;
 }
 
+// (앱으로서 설명) 캡처 adapter 가 libpcap 으로 찾은 네트워크 인터페이스 목록. 노트북과 연결된 유선(eth0)을 기본 선택한다.
 void UiModel::apply(const msg::InterfacesListed& listed) {
     if (!listed.error.empty()) log("어댑터 목록 오류 · " + listed.error);
     interfaces.clear();
@@ -178,13 +220,18 @@ void UiModel::apply(const msg::InterfacesListed& listed) {
     bool present = std::any_of(interfaces.begin(), interfaces.end(),
                                [&](const InterfaceChoice& choice) { return choice.name == selected_interface; });
     if (!interfaces.empty() && !present) {
-        auto eth0 = std::find_if(interfaces.begin(), interfaces.end(), [](const InterfaceChoice& choice) {
+        auto eth0 = std::find_if(interfaces.begin(), interfaces.end(), [](const InterfaceChoice& choice) {  // (언어/문법 설명) find_if: 조건을 처음 만족하는 원소의 반복자(없으면 end()).
             return choice.label.find("eth0") != std::string::npos;
         });
         selected_interface = eth0 != interfaces.end() ? eth0->name : interfaces.front().name;
     }
 }
 
+/*
+ * (개발지식을 위한 설명) 요청-응답 짝짓기의 받는 쪽. request_id 로 pending_ 에서 찾아 지운 뒤 처리한다.
+ *   모르는 id(다른 부품의 명령이거나 상한으로 잊은 것)는 무시한다. 콜백을 부르기 전에 pending_ 에서 먼저 지우는 이유는,
+ *   콜백 안에서 다시 send 해 pending_ 이 바뀌어도 반복자가 무효화되지 않게 하기 위해서다.
+ */
 void UiModel::apply(const msg::CommandReply& reply) {
     auto it = pending_.find(reply.request_id);
     if (it == pending_.end()) return;
@@ -199,6 +246,7 @@ void UiModel::apply(const msg::CommandReply& reply) {
     if (pending.on_ok) pending.on_ok(reply);
 }
 
+// (개발지식을 위한 설명) JPEG 는 shared_ptr 로 공유되므로 여기서 복사 비용이 없다. preview_serial 만 올려 렌더 쪽이 새 텍스처를 올리게 한다.
 void UiModel::apply(const msg::LatestPreview& preview) {
     if (!preview.jpeg || preview.jpeg->empty()) return;
     preview_jpeg = preview.jpeg;
@@ -219,6 +267,11 @@ void UiModel::apply(const msg::BattleInputsView& next) {
     refresh_battle_fields();
 }
 
+/*
+ * (앱으로서 설명) 저장 adapter 가 ~/.config/pi-packet/sequence_buttons.json 을 읽어 보낸 시퀀스 버튼 목록.
+ *   파일 없음 → 빈 목록, 형식 오류 → 목록을 비우고 오류 표시(이때는 '버튼 추가'를 막아 원본 파일을 덮어쓰지 않게 함).
+ * (개발지식을 위한 설명) 전부 검사한 뒤에만 buttons 를 교체한다(all-or-nothing). 임시 vector 에 모으고 성공하면 move 로 바꾼다.
+ */
 void UiModel::apply(const msg::ConfigLoaded& loaded) {
     if (loaded.name != msg::ConfigName::SequenceButtons) return;
     buttons_loaded = true;
@@ -256,6 +309,7 @@ void UiModel::apply(const msg::ConfigLoaded& loaded) {
     }
 }
 
+// (앱으로서 설명) 편집기의 '열기' 결과. 요청 때 기억한 편집기 id 로 대상 편집기를 찾고, 그 사이 창이 닫혔으면 버린다.
 void UiModel::apply(const msg::JsonFileRead& read) {
     auto it = pending_files_.find(read.request_id);
     if (it == pending_files_.end()) return;
@@ -281,6 +335,7 @@ void UiModel::apply(const msg::JsonFileWritten& written) {
     if (!written.ok) popup("저장 오류", written.error);
 }
 
+// (개발지식을 위한 설명) 파일 저장 성공이 확인된 뒤에만 화면 목록을 바꾸는 '확인 후 반영'. 실패하면 편집 창이 열린 채 남아 다시 시도할 수 있다.
 void UiModel::apply(const msg::ConfigSaved& saved) {
     if (saved.name != msg::ConfigName::SequenceButtons || saved.request_id == 0) return;
     if (!button_session || button_session->save_request != saved.request_id) return;
@@ -294,7 +349,7 @@ void UiModel::apply(const msg::ConfigSaved& saved) {
     button_session.reset();
 }
 
-void UiModel::apply(const msg::Shutdown&) {
+void UiModel::apply(const msg::Shutdown&) {  // (언어/문법 설명) 쓰지 않는 인자는 이름을 생략해 unused 경고를 피한다.
     shutdown_received_ = true;
 }
 
@@ -305,6 +360,7 @@ void UiModel::start() {
     publish_video_mode();
 }
 
+// (앱으로서 설명) 창 닫기 → Shutdown 메시지 → 엔진·adapter 들이 키 해제·캡처 중지·로그 저장 후 종료(ARCHITECTURE §7.4).
 void UiModel::request_close() {
     if (close_requested_) return;
     close_requested_ = true;
@@ -313,6 +369,7 @@ void UiModel::request_close() {
 
 // ---------------------------------------------------------------- 상단
 
+// (앱으로서 설명) 켜기 시 '최소 포만감' 입력칸 값을 정수로 읽어 함께 보낸다. 캡처·BLE·보정이 준비되지 않았으면 판단 계층이 실패 답을 보내 오류 창이 뜬다.
 void UiModel::toggle_hunt() {
     if (has_view && view.hunting) {
         stop_inputs();
@@ -336,6 +393,7 @@ void UiModel::list_interfaces() {
     send(msg::ListInterfaces{});
 }
 
+// (앱으로서 설명) 선택한 인터페이스에서 게임 패킷(TCP 8000/4011) 캡처를 시작한다. 서버 IP 칸을 채우면 그 서버만 거른다. 게임에 이미 접속해 있으면 연결 시작(SYN)을 못 봐서 재접속이 필요하다.
 void UiModel::start_capture() {
     guarded([&] {
         if (selected_interface.empty()) throw std::invalid_argument("어댑터를 선택하세요.");
@@ -359,6 +417,7 @@ void UiModel::save_recent_packets() {
     send(msg::SaveRecentPackets{});
 }
 
+// (앱으로서 설명) Pi 를 블루투스 키보드+마우스(BLE HID, 이름 Pi5-ABS-HID)로 광고·등록한다. 노트북이 이 장치를 페어링하면 Pi 가 입력을 보낼 수 있다. 답이 없는 명령이라 send 대신 publish.
 void UiModel::ble_start() {
     bus_.publish(msg::HidControl{msg::HidControl::Action::Start});
 }
@@ -368,6 +427,7 @@ void UiModel::ble_disconnect() {
     bus_.publish(msg::HidControl{msg::HidControl::Action::Stop});
 }
 
+// (앱으로서 설명) 화면 중앙으로 커서만 옮기는 한 단계 시퀀스를 실행해 BLE 절대좌표 마우스가 동작하는지 확인한다.
 void UiModel::test_mouse() {
     msg::RunSequence command;
     command.steps = Json::array({Json{{"goto", {{"x", 960}, {"y", 540}}}}});
@@ -376,6 +436,7 @@ void UiModel::test_mouse() {
     });
 }
 
+// (앱으로서 설명) 노트북 화면을 얼마나 자주 받아 올지(자동/20 FPS/사진 한 장/무시). 판단 계층의 VideoPolicy 가 이 값과 게임 상황으로 실제 요청 FPS 를 정한다.
 void UiModel::publish_video_mode() {
     msg::SetVideoMode command;
     command.mode = video_mode;
@@ -405,6 +466,7 @@ void UiModel::show_frame() {
 
 // ---------------------------------------------------------------- 보정 탭
 
+// (앱으로서 설명) 보정 기록 1회 = 시작 → (사용자가 게임 좌상단 (240,0) 을 우클릭해 캐릭터 이동) → 도착 후 종료. 여러 회 기록 후 '적용'으로 변환 계수를 구한다.
 void UiModel::corner_begin() {
     send(msg::CornerBegin{}, "오류", [this](const msg::CommandReply&) {
         log("1회 기록 시작 · 게임 좌상단 (240,0)을 우클릭하고 실제 도착 후 이동 종료를 누르세요.");
@@ -441,6 +503,7 @@ void UiModel::corner_clear() {
     selected_corner_record = -1;
 }
 
+// (앱으로서 설명) 우클릭 Y 보정: 몬스터 좌표(발밑) 대신 몸통을 클릭하도록 화면 Y 를 위로 올리는 값(기본 -80px).
 void UiModel::save_click_offset() {
     guarded([&] {
         double offset = python_float(offset_text);
@@ -460,6 +523,7 @@ void UiModel::reset_mapping() {
     offset_text = "-80";
 }
 
+// (앱으로서 설명) 고른 몬스터 위치로 커서만 옮겨, 보정이 맞는지(커서가 몬스터 위에 가는지) 눈으로 확인한다.
 void UiModel::preview_selected() {
     guarded([&] {
         if (!selected_entity) throw std::invalid_argument("객체를 먼저 선택하세요.");
@@ -471,6 +535,7 @@ void UiModel::preview_selected() {
 
 // ---------------------------------------------------------------- 전투 탭
 
+// (언어/문법 설명) (*battle_data)["targets"] : optional 을 * 로 풀어 JSON 에 접근. target.value("키", 기본) 은 없으면 기본값.
 void UiModel::refresh_battle_fields() {
     battle_targets.clear();
     retreat_gap_text.clear();
@@ -491,6 +556,7 @@ void UiModel::refresh_battle_fields() {
     if (battle_data->contains("retreat_gap_ms")) retreat_gap_text = text_of((*battle_data)["retreat_gap_ms"]);
 }
 
+// (언어/문법 설명) data[pointer] = steps : JSON Pointer 로 깊은 위치를 바로 덮어쓴다. data 는 사본이라 원본 battle_data 는 그대로다.
 Json UiModel::battle_updated(const Json::json_pointer& pointer, const Json& steps) const {
     Json data = battle_data ? *battle_data : Json::object();
     data[pointer] = steps;
@@ -517,6 +583,13 @@ void UiModel::save_battle_numbers() {
     }
 }
 
+/*
+ * (앱으로서 설명) 전투 탭의 '편집' 버튼. 편집하는 위치(시작/대상별 공격·복귀/퇴각 단계)에 맞는 편집 창을 연다.
+ *   시작 시퀀스에서만 goto 에 'inward'(내 부대 쪽 안쪽 지점)라는 이름을 쓸 수 있다.
+ * (개발지식을 위한 설명) 편집기의 검사 함수로 '이 단계를 끼운 전체 설정을 검사'하는 람다를 넣는다. 부분만 보면 맞아도
+ *   결합하면 틀리는 경우를 편집 중에 잡는다(클로저로 문맥을 담은 전략 주입).
+ * (언어/문법 설명) optional::emplace(...) 는 optional 안에 객체를 바로 만든다. [this, pointer] 는 this 와 pointer 사본을 캡처.
+ */
 void UiModel::open_battle_edit(const std::string& title, const std::string& pointer_text) {
     if (!battle_data || session_open()) return;
     Json::json_pointer pointer(pointer_text);
@@ -530,6 +603,7 @@ void UiModel::open_battle_edit(const std::string& title, const std::string& poin
     battle_session->editor.path = free_editor.path;
 }
 
+// (개발지식을 위한 설명) 성공 콜백이 '이 저장 요청이 아직 현재 세션의 것인지(save_request == id)' 확인한 뒤에만 창을 닫는다. 그 사이 창을 닫고 새로 열었을 때 엉뚱한 창이 닫히는 경쟁을 막는다.
 void UiModel::save_battle_edit() {
     if (!battle_session) return;
     try {
@@ -556,6 +630,7 @@ void UiModel::close_battle_edit() {
     battle_session.reset();
 }
 
+// (앱으로서 설명) 패킷으로 알 수 없는 상태(본캐 사망, 귓속말 확인 중)를 사람이 표시한다. 상태 계층이 받아 캐릭터 Phase 에 반영하고, 사냥·전투 판단이 이를 존중한다.
 void UiModel::toggle_flag(msg::SetManualFlag::Flag flag) {
     msg::SetManualFlag command;
     command.flag = flag;
@@ -564,6 +639,7 @@ void UiModel::toggle_flag(msg::SetManualFlag::Flag flag) {
 
 // ---------------------------------------------------------------- 시퀀스 탭
 
+// (앱으로서 설명) 시퀀스 버튼 실행 → RunSequence → 판단 계층이 다른 입력과 겹치지 않는지 검사(InputArbiter) → HID 가 실행.
 void UiModel::run_button(int index) {
     if (index < 0 || index >= static_cast<int>(buttons.size())) return;
     // 누르는 시점의 목록을 읽어, 편집 저장 뒤에도 최신 단계가 실행된다.
@@ -585,6 +661,7 @@ void UiModel::add_button() {
     edit_button(static_cast<int>(buttons.size()));
 }
 
+// (개발지식을 위한 설명) 편집기에 '사본'을 넣어, 저장하지 않고 닫으면 원본이 그대로 남는다(취소 가능한 편집).
 void UiModel::edit_button(int index) {
     if (session_open() || index < 0 || index > static_cast<int>(buttons.size())) return;
     ButtonEditSession session{index, "", SequenceEditorModel(), 0, {}};
@@ -604,6 +681,7 @@ Json UiModel::buttons_json(const std::vector<SequenceButton>& items) const {
     return out;
 }
 
+// (앱으로서 설명) 버튼 목록 전체를 SaveConfig(SequenceButtons)로 보내 저장 adapter 가 원자적으로(임시 파일 → rename) 쓴다. 결과는 ConfigSaved 로 돌아온다.
 void UiModel::save_button_edit() {
     if (!button_session) return;
     try {
@@ -633,6 +711,7 @@ void UiModel::close_button_edit() {
 
 // ---------------------------------------------------------------- 시퀀스 편집기
 
+// (개발지식을 위한 설명) 편집기 모델은 예외만 던지고, 사용자에게 어떻게 보일지(어떤 제목의 창)는 이 계층이 정한다(관심사 분리).
 void UiModel::editor_add(SequenceEditorModel& editor, bool replace) {
     try {
         editor.add(replace);
@@ -650,6 +729,7 @@ void UiModel::editor_validate(SequenceEditorModel& editor) {
     }
 }
 
+// (개발지식을 위한 설명) UI 스레드에서 파일을 직접 읽지 않는다. 파일 I/O 는 저장 adapter 의 작업 스레드가 하고 결과만 메시지로 받는다(렌더가 멈추지 않게).
 void UiModel::editor_open(SequenceEditorModel& editor) {
     std::string path = resolve_path(editor.path);
     if (path.empty()) return;
@@ -689,10 +769,11 @@ void UiModel::editor_run(SequenceEditorModel& editor) {
 
 // ---------------------------------------------------------------- 표시 값
 
+// (앱으로서 설명) 상단 상태 줄 예: '[전투 가능] ... | 캐릭터 이름 · (x,y) · 포만감 · 맵'. 모든 재료는 판단 계층의 UiView 에서 온다.
 std::string UiModel::status_text() const {
     if (!has_view) return "엔진 상태 대기 중";
     std::string header;
-    for (const std::string& part : {"[" + view.stage + "]", view.rejection_tag, view.reason}) {
+    for (const std::string& part : {"[" + view.stage + "]", view.rejection_tag, view.reason}) {  // (언어/문법 설명) 임시 문자열 세 개로 된 initializer_list 를 돌며 비어 있지 않은 것만 공백으로 잇는다.
         if (part.empty()) continue;
         if (!header.empty()) header += ' ';
         header += part;
@@ -709,6 +790,7 @@ std::string UiModel::capture_text() const {
     return has_view && view.capturing ? "캡처 중" : "캡처 중지됨";
 }
 
+// (앱으로서 설명) BLE 상태 줄: 광고 중인지, 노트북이 마우스·키보드 보고서를 구독(연결)했는지, HID 전용 CPU 번호. HidStatus 가 오기 전엔 UiView 의 값으로 보인다.
 std::string UiModel::ble_text() const {
     bool running = false, mouse = false, keyboard = false;
     std::optional<int> cpu;

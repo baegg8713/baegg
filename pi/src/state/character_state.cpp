@@ -1,3 +1,12 @@
+/*
+ * [파일 개요] src/state/character_state.cpp
+ * (앱으로서 설명) 내 캐릭터 상태 머신의 구현입니다. apply() 는 한 패킷을 받을 때마다
+ *   (1) C2S 알림 처리 → (2) 월드 반영 "전" 에 종료 신호 확인·필드 좌표 백업 → (3) GameState::apply → (4) 반영 "후" 상태와 비교해
+ *   세션 변경·로그인 단계·전투 거절·전투 진입·전투모드·대기·종료 후 좌표·필드 확정을 정리합니다.
+ *   반영 전후 비교가 필요해서 이 순서가 중요합니다(예: 결과 패킷에 이미 새 필드 객체가 들어 있으면 종료 처리를 먼저 해야 객체가 지워지지 않음).
+ * (개발지식을 위한 설명) "전 상태 스냅숏 → 갱신 → 후 상태와 비교해 전이(transition) 감지" 는 상태 머신 구현의 정석 패턴입니다.
+ *   w.battle && !was_battle 같은 "상승 엣지(rising edge)" 검출로 전투 진입 순간을 한 번만 잡습니다.
+ */
 // CharacterState 구현입니다(Python legacy/pi_app/state.py). 분기 순서와 조건은 원본과 같게 둔다.
 #include "state/character_state.hpp"
 
@@ -19,6 +28,7 @@ bool is_battle_end(const msg::Decoded& decoded) {
 // 결과 패킷이 내 필드 좌표를 담고 있을 수 있어 종료 처리 뒤 그 좌표를 반영하려고 꺼냅니다.
 std::vector<msg::EntityRef> end_entities(const msg::Decoded& decoded) {
     std::vector<msg::EntityRef> all;
+    // (언어/문법 설명) 제네릭 람다(auto 매개변수, C++14): 세 가지 사건 타입 모두 embedded/compact 멤버가 있어 하나의 람다로 처리한다(컴파일 시점 덕 타이핑)
     auto take = [&](const auto& event) {
         all.insert(all.end(), event.embedded_entities.begin(), event.embedded_entities.end());
         all.insert(all.end(), event.compact_entities.begin(), event.compact_entities.end());
@@ -37,8 +47,9 @@ bool owns(const GameState& world, std::uint32_t entity_id) {
 
 }  // namespace
 
+// (앱으로서 설명) 종료 패킷을 놓쳐도 "필드 몬스터가 다시 보이면 전투가 끝난 것" 이라는 보조 판정. 종료 신호가 하나만 있을 때보다 견고하다
 std::optional<std::uint16_t> CharacterState::field_return_signal(const msg::Decoded& decoded) const {
-    const GameState& w = world;
+    const GameState& w = world;  // (언어/문법 설명) 긴 이름 대신 짧은 별칭 참조. 복사가 아니라 같은 객체를 가리킨다
     auto is_player = [&](std::uint16_t ident) { return w.player && ident == *w.player; };
     if (auto* u = std::get_if<msg::EntityPositionUpdates>(&decoded)) {
         for (const auto& update : u->updates) {
@@ -52,7 +63,7 @@ std::optional<std::uint16_t> CharacterState::field_return_signal(const msg::Deco
         if (auto* d = std::get_if<msg::EntityDetailCandidate>(&decoded)) {
             details.push_back(d->entity);
         } else {
-            const auto& c = std::get<msg::EntityContainerCandidate>(decoded);
+            const auto& c = std::get<msg::EntityContainerCandidate>(decoded);  // (언어/문법 설명) std::get<T>: 타입이 다르면 예외(bad_variant_access). 앞의 holds_alternative 검사로 안전함이 보장된다
             details = c.embedded_entities;
             details.insert(details.end(), c.compact_entities.begin(), c.compact_entities.end());
         }
@@ -71,7 +82,7 @@ void CharacterState::finish_battle(double now_mono) {
     field_confirmed = true;
     battle_started_at.reset();
     battle_entered_monotonic.reset();
-    if (in_battle_cycle) {
+    if (in_battle_cycle) {  // (개발지식을 위한 설명) 한 주기에 한 번만 실행되게 하는 가드 플래그(멱등성). 종료 패킷이 세 종류라 중복으로 올 수 있다
         ended_until = now_mono + ENDED_DISPLAY_SECONDS;
         w.entities.clear();
         if (w.player && field_position) w.entities.assign(*w.player, *field_position);
@@ -103,7 +114,7 @@ std::optional<EndEvidence> CharacterState::apply(const msg::PacketEvent& event, 
     const double stamp = meta.unix_s;
     const auto old_session = w.session;
     const auto old_player = w.player;
-    const Entity* own_before = w.player ? w.entities.find(*w.player) : nullptr;
+    const Entity* own_before = w.player ? w.entities.find(*w.player) : nullptr;  // (언어/문법 설명) 포인터는 w.apply 뒤 무효화될 수 있어 반영 전에만 쓴다(값이 필요하면 *own_before 로 복사)
     const bool was_battle = w.battle;
     std::optional<EndEvidence> end_evidence;
     if (field_confirmed && !w.battle && !w.waiting_since && own_before && own_before->x) field_position = *own_before;
@@ -137,7 +148,7 @@ std::optional<EndEvidence> CharacterState::apply(const msg::PacketEvent& event, 
     const bool map_transition = std::holds_alternative<msg::MapTransitionCandidate>(decoded);
     // 새 세션·캐릭터 선택·맵 이동은 이전 캐릭터의 전투/필드 판단을 모두 무효로 만든다.
     if (old_session != w.session || character_selection || map_transition) {
-        rejected = dead = checking_whisper = false;
+        rejected = dead = checking_whisper = false;  // (언어/문법 설명) 연쇄 대입: 대입은 오른쪽부터 계산되고 값을 돌려주므로 셋 모두 false 가 된다
         ended_until = 0;
         login_step = "현재 접속 중";
         combat.reset();
@@ -174,7 +185,7 @@ std::optional<EndEvidence> CharacterState::apply(const msg::PacketEvent& event, 
     }
     // 0x0619 전투모드는 본캐 것만 반영한다. 켜짐으로 바뀔 때 epoch 를 올려 판단 계층이 F 입력 시점을 안다.
     if (auto* mode = std::get_if<msg::CombatMode>(&decoded); mode && owns(w, mode->entity_id)) {
-        if (mode->combat && combat != true) combat_epoch++;
+        if (mode->combat && combat != true) combat_epoch++;  // (언어/문법 설명) optional<bool> != true 는 "값 없음 또는 false" 일 때 참. 꺼짐→켜짐 전이에서만 세대를 올린다
         combat = mode->combat;
         if (mode->combat) rejected = false;
     }
@@ -213,6 +224,11 @@ std::optional<EndEvidence> CharacterState::apply(const msg::PacketEvent& event, 
     return end_evidence;
 }
 
+/*
+ * (앱으로서 설명) 단계 판정 우선순위: 오프라인 > 사망 > 전투 > 전투 불가 사유 > 전투 대기 > 필드 미확정 > 전투모드 미수신 > 전투 가능/불가.
+ *   표시 문구는 msg::phase_text 가 정하고, 판단 계층 status_view 가 이것으로 화면 단계를 정합니다.
+ * (언어/문법 설명) 조기 반환(early return)의 연속. else 없이도 위의 return 이 아래를 막아 우선순위가 됩니다.
+ */
 msg::Phase CharacterState::phase() const {
     if (!capturing || connection_closed) return msg::Phase::Offline;
     if (dead) return msg::Phase::FieldBlocked;

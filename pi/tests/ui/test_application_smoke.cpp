@@ -1,3 +1,13 @@
+/*
+ * [파일 개요] tests/ui/test_application_smoke.cpp
+ * (앱으로서 설명) 실제 화면 창(ui::Application: SDL2 + Dear ImGui + OpenGL)을 띄우는 연기(smoke) 테스트다.
+ *   예시 메시지(UiView·로그·인터페이스 목록·미리보기 JPEG 등)를 넣고 몇 프레임을 그린 뒤, 창을 닫을 때 Shutdown 이 나가는지 본다.
+ *   한글 글꼴 로드, OpenGL 이 없을 때의 대체 동작, 시퀀스 편집기 단독 모드(--sequence-builder)도 확인한다.
+ * (개발지식을 위한 설명) 스모크 테스트는 세부 동작이 아니라 "켜지고 죽지 않는가"를 넓게 확인한다. 세부 UI 로직은 test_ui_model 이 본다.
+ *   화면이 없는 CI·서버에서도 돌도록 headless(창 없음) 모드로 실행한다.
+ *   EngineThread 가 별도 스레드에서 bus.dispatch 를 돌려 운영의 엔진 스레드를 흉내 낸다(UI 는 main 스레드, handler 는 엔진 스레드).
+ * (언어/문법 설명) R"( ... )" 는 raw 문자열 리터럴이다. 따옴표·역슬래시를 이스케이프 없이 그대로 적을 수 있어 JSON 을 넣기 좋다.
+ */
 #include <catch2/catch_test_macros.hpp>
 
 #include <atomic>
@@ -22,6 +32,11 @@ using namespace pi;
 
 namespace {
 
+/*
+ * (개발지식을 위한 설명) EngineThread 는 RAII 로 스레드를 관리한다. 생성자에서 스레드를 시작하고, 소멸자에서 멈춤 표시 후 join 으로 끝나기를 기다린다.
+ * (언어/문법 설명) std::atomic<bool> 은 여러 스레드가 락 없이 안전하게 읽고 쓰는 bool 이다. join 하지 않은 std::thread 가 소멸하면 프로그램이 종료(terminate)된다.
+ *   멤버 초기화 목록에서 thread_ 를 람다로 바로 시작한다. 멤버 선언 순서(bus_, stop_, thread_)대로 초기화되므로 스레드가 시작할 때 bus_·stop_ 은 이미 준비되어 있다.
+ */
 class EngineThread {
 public:
     explicit EngineThread(bus::Bus& bus) : bus_(bus), thread_([this] {
@@ -70,6 +85,7 @@ void publish_sample_state(bus::Bus& bus) {
 
 }  // namespace
 
+// (앱으로서 설명) 예시 메시지로 창 없이 몇 프레임을 그리고 끝에 Shutdown 을 보낸다.
 TEST_CASE("Application runs headless frames with sample messages and publishes Shutdown at the end") {
     bus::Bus bus;
     bus::Recorder<msg::Shutdown> shutdowns(bus);
@@ -90,6 +106,7 @@ TEST_CASE("Application runs headless frames with sample messages and publishes S
     CHECK(modes.size() == 1);
 }
 
+// (앱으로서 설명) 한글 글꼴(Noto CJK)이 설치되어 있으면 창 없이도 읽어 들인다.
 TEST_CASE("Application loads the CJK font headless when it is installed") {
     const char* font = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc";
     bus::Bus bus;
@@ -106,6 +123,7 @@ TEST_CASE("Application loads the CJK font headless when it is installed") {
     CHECK(shutdowns.size() == 1);
 }
 
+// (앱으로서 설명) 비디오 드라이버에 OpenGL 이 없으면 headless 로 넘어가 앱이 죽지 않는다.
 TEST_CASE("Application falls back to headless when the video driver has no OpenGL") {
     setenv("SDL_VIDEODRIVER", "dummy", 1);
     bus::Bus bus;
@@ -124,6 +142,7 @@ TEST_CASE("Application falls back to headless when the video driver has no OpenG
     CHECK(reported);
 }
 
+// (앱으로서 설명) 다른 곳(시그널 등)에서 Shutdown 이 오면 UI 는 멈추고 Shutdown 을 또 보내지 않는다.
 TEST_CASE("Application stops without publishing another Shutdown when one arrives from elsewhere") {
     bus::Bus bus;
     bus::Recorder<msg::Shutdown> shutdowns(bus);
@@ -138,6 +157,7 @@ TEST_CASE("Application stops without publishing another Shutdown when one arrive
     CHECK(shutdowns.size() == 1);
 }
 
+// (앱으로서 설명) 시퀀스 작성 도구 모드는 메인 창 없이 실행된다.
 TEST_CASE("Sequence builder mode runs headless without the main window") {
     bus::Bus bus;
     bus::Recorder<msg::Shutdown> shutdowns(bus);

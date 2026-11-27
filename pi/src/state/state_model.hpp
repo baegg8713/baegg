@@ -1,10 +1,22 @@
+/*
+ * [파일 개요] src/state/state_model.hpp
+ * (앱으로서 설명) 상태 계층이 버스에 붙는 유일한 클래스입니다.
+ *   받는 메시지: CaptureStarted/CaptureEnded(캡처 adapter), PacketEvent/ConnectionClosed(패킷 해석 계층), Tick(app),
+ *               SetManualFlag(UI: 사망·귓속말 확인), AcknowledgeRejection(판단: 사냥 재시작 때 거절 해제).
+ *   보내는 메시지: CharacterOrMapChanged, BattleEnded, BattleRejected, RejectionNoticeSeen(사건) → StateChanged(불변 스냅숏) 순서.
+ *   판단 계층(DecisionEngine)과 UI 는 오직 StateChanged 의 스냅숏으로만 게임 상태를 봅니다.
+ * (개발지식을 위한 설명) 불변 스냅숏(immutable snapshot) 패턴: 상태 객체를 밖에 공유하지 않고, 바뀔 때마다 읽기 전용 사본을
+ *   shared_ptr<const T> 로 내보냅니다. 받는 쪽은 언제 읽어도 일관된 상태를 보고, 여러 구독자가 복사 없이 같은 사본을 공유합니다.
+ *   version 번호로 같은 상태를 두 번 처리하지 않게 하고, capture_epoch 로 이전 캡처의 결과를 구분합니다(세대 번호).
+ * (언어/문법 설명) std::shared_ptr<const T>: 참조 계수 스마트 포인터 + const 로 "공유하되 아무도 못 고치는" 객체를 표현합니다.
+ */
 // 상태 계층의 버스 연결부입니다: 패킷·캡처·연결·명령 메시지를 받아 CharacterState 를 갱신하고 스냅숏·사건을 내보냅니다.
 // 판단·UI 가 상태 객체를 직접 읽지 않고 불변 스냅숏(StateChanged)과 사건만 받게 하려고, 상태 객체를 이 클래스 안에 가둡니다.
 // 원본 Python: DecisionRuntime.start_capture·apply_record(상태 부분), ui.Application.poll(capture_end·connection_end).
 #pragma once
 
 #include <cstdint>
-#include <memory>
+#include <memory>  // (언어/문법 설명) std::shared_ptr, std::make_shared
 
 #include "bus/bus.hpp"
 #include "messages/clock.hpp"
@@ -35,6 +47,13 @@ private:
     // 이전 캡처의 세션·엔티티·전투 번호가 새 연결 판단에 섞이지 않게 하려고 capture_epoch 를 올립니다.
     void on_capture_started(const msg::CaptureStarted& message);
 
+    /*
+     * (앱으로서 설명) 캡처 종료(OFFLINE) 반영을 늦추는 내부 메시지입니다. 캡처를 멈추면 버스 큐에 아직 처리되지 않은 패킷이 남아 있는데,
+     *   종료를 바로 반영하면 그 패킷들이 "오프라인 뒤" 에 반영되는 순서 역전이 생깁니다.
+     * (개발지식을 위한 설명) FIFO 큐에서 "자기 자신에게 메시지를 다시 보내(hop)" 처리 순서를 뒤로 미루는 기법입니다. 한 번 보낼 때마다
+     *   큐의 뒤에 붙으므로, 그 사이 앞에 있던 메시지와 그것이 만든 후속 메시지가 먼저 처리됩니다.
+     * (언어/문법 설명) private 중첩 struct 도 버스의 메시지 타입이 될 수 있습니다(버스는 타입별로 handler 를 찾는다). 다른 계층은 이 타입을 볼 수 없습니다.
+     */
     // CaptureEndPending 은 캡처 종료 반영을 버스 뒤로 미루는 이 계층 안의 메시지입니다(다른 계층은 모른다).
     // Python 은 해석 스레드가 남은 레코드를 모두 보낸 뒤 capture_end 를 보냈다. 여기서는 캡처 adapter 가 CaptureEnded 를
     // 바로 보내므로, 큐에 그보다 먼저 들어온 CapturedPacket 의 PacketEvent(해석 계층이 한 번 거쳐 보낸다)가 CaptureEnded 뒤에 온다.
@@ -77,7 +96,7 @@ private:
     void publish_snapshot(const msg::StateCause& cause);
 
     bus::Bus& bus_;
-    CharacterState state_;
+    CharacterState state_;  // (개발지식을 위한 설명) 엔진 스레드만 만지므로 락이 없다. 밖으로는 스냅숏 사본만 나간다
     std::uint64_t capture_ = 0;        // 현재 캡처 세대(CaptureStarted.capture)
     std::uint64_t capture_epoch_ = 0;  // CaptureStarted 마다 오른다
     std::uint64_t version_ = 0;

@@ -1,5 +1,15 @@
 // FrameInterpreter 를 버스에만 붙여 FramePolicy·FrameReceived 를 넣고 FrameReading 을 확인한다.
 // legacy/tests/test_input_layers.py 의 FrameInterpretation 시나리오를 포함한다.
+/*
+ * [파일 개요] tests/interpret/vision/test_frame_interpreter.cpp
+ * (앱으로서 설명) FrameInterpreter 는 화면 판독 계층이 버스에 붙는 클래스다. 판단 계층의 FramePolicy(무엇을 읽을지)와
+ *   화면 adapter 의 FrameReceived(JPEG)를 받아, 자기 작업 스레드에서 OpenCV 판독을 하고 FrameReading 을 낸다.
+ *   검사하는 규칙: 배치는 두 프레임 연속 같아야 확정, 대기 슬롯은 하나(최신 프레임으로 교체), 이전 policy_id·연결의 프레임은 버림,
+ *   판독 예외는 문구로 바꾸고 스레드는 계속 동작, stop 은 두 번 불러도 안전.
+ * (개발지식을 위한 설명) 작업 스레드가 있는 부품의 테스트라 결과가 비동기로 온다. pump_until 이 "조건이 참이 될 때까지
+ *   bus.wait + dispatch" 를 반복하며 기다린다(sleep 으로 고정 시간 기다리지 않아 빠르고 덜 흔들린다).
+ *   OpenCV 판독 함수를 람다(Analyzer)로 바꿔 끼워, 판독 결과·소요 시간을 테스트가 통제한다(의존성 주입).
+ */
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
@@ -27,7 +37,9 @@ using pi::interpret::FrameInterpreter;
 namespace {
 
 // 조건이 참이 될 때까지 버스를 돌린다(작업 스레드가 publish 하면 wait 가 깨어난다). 5초 넘으면 실패.
+// (언어/문법 설명) std::function<bool()> 은 "인자 없고 bool 을 돌려주는 호출 가능한 것"(람다 포함)을 담는 타입이다.
 bool pump_until(pi::bus::Bus& bus, const std::function<bool()>& done) {
+    // (언어/문법 설명) steady_clock 은 시스템 시각 변경에 영향받지 않는 단조 시계라 타임아웃 계산에 쓴다.
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     bus.dispatch();
     while (!done()) {
@@ -40,6 +52,7 @@ bool pump_until(pi::bus::Bus& bus, const std::function<bool()>& done) {
 
 msg::Bytes bytes(const std::string& text) { return msg::make_bytes(std::vector<std::uint8_t>(text.begin(), text.end())); }
 
+// (언어/문법 설명) msg::Bytes 는 shared_ptr 이라 bool 문맥에서 "가리키는 것이 있는가"로 쓰인다.
 std::string text_of(const msg::Bytes& data) { return data ? std::string(data->begin(), data->end()) : std::string(); }
 
 msg::FramePolicy policy(std::uint64_t id, msg::ReadingMode mode, const std::string& stage = "battle") {
@@ -83,12 +96,18 @@ msg::Bytes opening_jpeg(const std::vector<int>& others) {
     return msg::make_bytes(encode(image));
 }
 
+// (개발지식을 위한 설명) fake 는 진짜 OpenCV 판독 대신 정해진 결과를 돌려주는 가짜 판독 결과다(테스트 대역, stub).
 vision::FrameAnalysis fake(const std::string& detail) {
     vision::FrameAnalysis analysis;
     analysis.detail = detail;
     return analysis;
 }
 
+/*
+ * (개발지식을 위한 설명) Harness 는 Bus + FrameReading Recorder + FrameInterpreter 를 묶은 테스트 장치다.
+ *   기본 생성자는 실제 OpenCV 판독을, Analyzer 를 받는 생성자는 가짜 판독을 쓴다.
+ * (언어/문법 설명) explicit 은 한 인자 생성자가 암시적 변환에 쓰이지 않게 막는다. ": interpreter(bus)" 는 멤버 초기화 목록이다.
+ */
 struct Harness {
     pi::bus::Bus bus;
     pi::bus::Recorder<msg::FrameReading> readings{bus};
@@ -105,6 +124,7 @@ struct Harness {
         });
     }
     const msg::FrameReading& last_analyzed() const {
+        // (언어/문법 설명) rbegin·rend 는 역방향 반복자다. 뒤에서부터 찾아 가장 최근 것을 돌려준다.
         for (auto it = readings.messages.rbegin(); it != readings.messages.rend(); ++it) {
             if (it->analyzed) return *it;
         }
@@ -114,12 +134,14 @@ struct Harness {
 
 }  // namespace
 
+// (앱으로서 설명) 배치(Pattern)는 같은 조건·연결에서 두 프레임 연속 같은 결과일 때만 확정한다(한 장의 오판독으로 전투 계획을 세우지 않게).
 TEST_CASE("Initial pattern requires two consecutive matching results") {
     Harness h;
     h.bus.publish(policy(1, msg::ReadingMode::Pattern));
     const auto invalid = opening_jpeg({3, 6, 9});
     const auto valid = opening_jpeg({3, 6});
     int stamp = 0;
+    // (언어/문법 설명) 구조적 바인딩으로 pair 의 두 값을 jpeg·confirmed 로 받는다. 벡터 리터럴 자체가 입력 표 역할을 한다.
     for (const auto& [jpeg, confirmed] : std::vector<std::pair<msg::Bytes, bool>>{{invalid, false}, {valid, false}, {valid, true}}) {
         ++stamp;
         h.bus.publish(frame(1, 1, jpeg, stamp));
@@ -139,6 +161,7 @@ TEST_CASE("Initial pattern requires two consecutive matching results") {
     CHECK(reading.camera.has_value());
 }
 
+// (앱으로서 설명) 부대 수가 맞지 않는 예외 배치도 두 번 확인되면 "예외 패턴"으로 확정되어 판단 계층이 퇴각하게 한다.
 TEST_CASE("Exception placement confirmed twice becomes an exception pattern without other groups") {
     Harness h;
     h.bus.publish(policy(1, msg::ReadingMode::Pattern));
@@ -159,6 +182,7 @@ TEST_CASE("Exception placement confirmed twice becomes an exception pattern with
     CHECK(reading.detail == "예외 패턴 · 아군 포함 4부대 감지 · 3부대 필요");
 }
 
+// (앱으로서 설명) 요청 조건(policy_id)이 바뀌면 이전 조건에서 본 첫 프레임은 연속 확인에 쓰지 않는다.
 TEST_CASE("A policy change resets the two frame pattern confirmation") {
     Harness h;
     const auto valid = opening_jpeg({3, 6});
@@ -175,9 +199,11 @@ TEST_CASE("A policy change resets the two frame pattern confirmation") {
     CHECK(h.last_analyzed().pattern.has_value());
 }
 
+// (앱으로서 설명) 두 번의 "같은 결과" 사이에 판독 실패 프레임이 끼면 연속이 끊긴다.
 TEST_CASE("A frame without a pattern between two matching frames breaks the confirmation") {
     std::vector<std::string> details{"미니맵 판독 완료", "흰 박스가 없거나 여러 개임", "미니맵 판독 완료"};
     std::size_t call = 0;
+    // (언어/문법 설명) Analyzer 람다의 매개변수 이름을 생략하면 그 인자를 쓰지 않는다는 뜻이다.
     Harness h([&](const std::vector<std::uint8_t>&, msg::ReadingMode) {
         auto analysis = fake(details[call++]);
         if (analysis.detail == "미니맵 판독 완료") {
@@ -194,6 +220,8 @@ TEST_CASE("A frame without a pattern between two matching frames breaks the conf
     }
 }
 
+// (앱으로서 설명) 판독이 바쁜 동안 들어온 프레임은 대기 슬롯 하나에서 최신 것으로 교체되고, 밀린 것은 analyzed=false 로 바로 나간다.
+// (개발지식을 위한 설명) mutex + condition_variable 로 첫 판독을 일부러 붙잡아 두어 "바쁜 상태"를 결정적으로 재현한다.
 TEST_CASE("Latest pending frame replaces the previous one while analysis is busy") {
     std::mutex mutex;
     std::condition_variable changed;
@@ -201,11 +229,13 @@ TEST_CASE("Latest pending frame replaces the previous one while analysis is busy
     std::vector<std::string> analyzed;
     Harness h([&](const std::vector<std::uint8_t>& jpeg, msg::ReadingMode) {
         const std::string name(jpeg.begin(), jpeg.end());
+        // (언어/문법 설명) std::unique_lock 은 condition_variable::wait 와 함께 쓰는 잠금(기다리는 동안 잠금을 풀었다가 깨면 다시 잡는다).
         std::unique_lock lock(mutex);
         analyzed.push_back(name);
         if (name == "first") {
             entered = true;
             changed.notify_all();
+            // (언어/문법 설명) wait_for(잠금, 시간, 조건) 은 조건이 참이 되거나 시간이 지날 때까지 잔다. 조건 람다로 가짜 깨어남을 처리한다.
             changed.wait_for(lock, std::chrono::seconds(3), [&] { return release; });
         }
         return fake("ready");
@@ -215,6 +245,7 @@ TEST_CASE("Latest pending frame replaces the previous one while analysis is busy
     h.bus.publish(p);
     h.bus.publish(frame(1, 1, bytes("first"), 1));
     h.bus.dispatch();
+    // (언어/문법 설명) { } 블록으로 잠금의 수명을 짧게 한다. 블록을 나가면 소멸자가 잠금을 푼다(RAII).
     {
         std::unique_lock lock(mutex);
         REQUIRE(changed.wait_for(lock, std::chrono::seconds(3), [&] { return entered; }));
@@ -233,6 +264,7 @@ TEST_CASE("Latest pending frame replaces the previous one while analysis is busy
         CHECK(analyzed == std::vector<std::string>{"first", "third"});
     }
     std::vector<std::string> skipped, done;
+    // (언어/문법 설명) 조건 연산자로 두 벡터 중 하나를 고른 뒤 바로 push_back 한다(둘 다 같은 타입의 lvalue 라 가능).
     for (const auto& r : h.readings.messages) (r.analyzed ? done : skipped).push_back(text_of(r.jpeg));
     CHECK(skipped == std::vector<std::string>{"second"});
     CHECK(done == std::vector<std::string>{"first", "third"});
@@ -241,6 +273,7 @@ TEST_CASE("Latest pending frame replaces the previous one while analysis is busy
     }
 }
 
+// (앱으로서 설명) policy_id 가 지난 프레임은 판독도 발행도 하지 않는다(늦게 도착한 옛 조건 결과로 판단하지 않게).
 TEST_CASE("Frame from a previous request is not published") {
     Harness h([](const std::vector<std::uint8_t>&, msg::ReadingMode) { return fake("ready"); });
     h.bus.publish(policy(1, msg::ReadingMode::Pattern, "old"));
@@ -255,6 +288,7 @@ TEST_CASE("Frame from a previous request is not published") {
     CHECK(h.readings.last().policy_id == 2);
 }
 
+// (앱으로서 설명) 화면 연결 번호(connection)가 바뀌거나 끊긴 뒤에 온 이전 연결의 프레임은 버린다.
 TEST_CASE("Frames from an older connection or after a disconnect are dropped") {
     Harness h([](const std::vector<std::uint8_t>&, msg::ReadingMode) { return fake("ready"); });
     h.bus.publish(policy(1, msg::ReadingMode::Camera));
@@ -271,6 +305,7 @@ TEST_CASE("Frames from an older connection or after a disconnect are dropped") {
     CHECK(h.readings.last().connection == 3);
 }
 
+// (앱으로서 설명) 판독 종류가 None 이거나 게임 창이 안 보이거나 JPEG 가 없으면 OpenCV 를 부르지 않고 수신 정보만 낸다.
 TEST_CASE("Frames without a reading mode or game window are published without analysis") {
     int calls = 0;
     Harness h([&](const std::vector<std::uint8_t>&, msg::ReadingMode) {
@@ -293,6 +328,7 @@ TEST_CASE("Frames without a reading mode or game window are published without an
     CHECK(calls == 0);
 }
 
+// (앱으로서 설명) 거절 14 사진(reason 프레임)은 저장용이라 판독 슬롯을 차지하지 않는다.
 TEST_CASE("Reason frames do not take the reading slot") {
     Harness h([](const std::vector<std::uint8_t>&, msg::ReadingMode) { return fake("ready"); });
     h.bus.publish(policy(1, msg::ReadingMode::Camera));
@@ -305,8 +341,10 @@ TEST_CASE("Reason frames do not take the reading slot") {
     CHECK(text_of(h.readings.last().jpeg) == "normal");
 }
 
+// (앱으로서 설명) 판독 함수가 예외를 던져도 작업 스레드가 죽지 않고 "미니맵 분석 실패 · 이유" 문구로 바꿔 낸다.
 TEST_CASE("Analysis errors become a detail message and the worker keeps running") {
     int call = 0;
+    // (언어/문법 설명) -> vision::FrameAnalysis 는 람다의 반환 타입을 명시한다. throw 와 return 이 섞여 추론이 애매할 때 쓴다.
     Harness h([&](const std::vector<std::uint8_t>&, msg::ReadingMode) -> vision::FrameAnalysis {
         if (call++ == 0) throw std::runtime_error("boom");
         return fake("ready");
@@ -320,6 +358,7 @@ TEST_CASE("Analysis errors become a detail message and the worker keeps running"
     CHECK(h.last_analyzed().detail == "ready");
 }
 
+// (앱으로서 설명) 판독 끝 시각은 실제 시계가 아니라 마지막 Tick 의 시각으로 채운다(계층은 Tick 시각만 쓴다는 규칙).
 TEST_CASE("Reading time comes from the latest tick and timing fields are kept") {
     Harness h([](const std::vector<std::uint8_t>&, msg::ReadingMode) { return fake("ready"); });
     h.bus.publish(msg::Tick{1000.5, 42.25, 1000500000000, 7});
@@ -337,6 +376,7 @@ TEST_CASE("Reading time comes from the latest tick and timing fields are kept") 
     CHECK(r.requested_at == 41.5);
 }
 
+// (앱으로서 설명) 가짜가 아닌 실제 OpenCV 판독 경로로 퇴각 모드가 동작하는지 끝까지 확인한다.
 TEST_CASE("Retreat mode publishes the overlay and its detail text from real JPEG analysis") {
     Harness h;
     h.bus.publish(policy(1, msg::ReadingMode::Retreat));
@@ -347,6 +387,7 @@ TEST_CASE("Retreat mode publishes the overlay and its detail text from real JPEG
     CHECK(h.last_analyzed().camera.has_value());
 }
 
+// (앱으로서 설명) 종료 때 stop 은 대기 중 프레임을 마무리하고, 두 번 불러도 안전해야 한다(종료 경로가 여러 곳이라).
 TEST_CASE("Stop finishes the pending frame and can be called twice") {
     Harness h([](const std::vector<std::uint8_t>&, msg::ReadingMode) { return fake("ready"); });
     h.bus.publish(policy(1, msg::ReadingMode::Camera));

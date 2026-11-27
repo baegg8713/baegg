@@ -1,8 +1,16 @@
+/*
+ * [파일 개요] src/decide/battle_camera.cpp
+ * (앱으로서 설명) 전투 자동 진행(BattleCamera)의 구현이다. 큰 흐름은 next_sequence 한 함수에 번호 주석 1)~8) 로 나뉘어 있다.
+ *   보조 함수: plan_approach(어느 화살표로 시점을 옮길지), observe(미니맵 부대 추적), measure_movement(화살표 속도 학습),
+ *   next_retreat(퇴각 단계 진행·재시도), remaining_attack_steps(실패한 공격의 남은 단계만 재전송).
+ * (개발지식을 위한 설명) Python 판(legacy/pi_app/battle_camera.py)을 한 줄씩 옮긴 코드라, Python 결과와 같아야 하는 곳은
+ *   py_dist·py_median·py_round(pyfmt.hpp) 같은 Python 호환 함수를 쓴다. tests/decide/test_golden.cpp 가 Python 결과와 비교한다.
+ */
 // 전투 상태 기계 구현입니다(battle_camera.hpp 설명 참고).
 #include "decide/battle_camera.hpp"
 
-#include <algorithm>
-#include <cmath>
+#include <algorithm>  // (언어/문법 설명) <algorithm>: std::min/max/sort/stable_sort/find/find_if/clamp 등 범용 알고리즘.
+#include <cmath>  // (언어/문법 설명) <cmath>: std::fabs(실수 절댓값) 등 수학 함수.
 #include <tuple>
 
 #include "common/screen_geometry.hpp"
@@ -11,12 +19,17 @@
 
 namespace pi::decide {
 
-using nlohmann::json;
+using nlohmann::json;  // (언어/문법 설명) using 선언: nlohmann::json 을 이 네임스페이스 안에서 json 으로 바로 부른다.
 
 namespace {
 
 // Arrow 는 화살표 키 → (미니맵 축 0=x·1=y, 흰 사각형 중심이 움직이는 부호)입니다(Python ARROW_AXES, 같은 순서).
 // 이동량 측정과 방향 선택에 같은 표를 쓴다.
+/*
+ * (앱으로서 설명) 화살표 키를 누르면 게임 시점이 움직이고, 미니맵의 흰 사각형(현재 화면 범위)도 같이 움직인다.
+ *   예: "right" 를 누르면 흰 사각형 중심의 x(axis 0)가 + 방향(sign 1)으로 움직인다.
+ * (언어/문법 설명) constexpr 배열 kArrows 는 컴파일 시간에 만들어지는 읽기 전용 표다. 중괄호 집합 초기화로 struct 를 채운다.
+ */
 struct Arrow {
     const char* name;
     int axis;
@@ -30,7 +43,7 @@ constexpr const char* kSearchArrows[] = {"left", "right", "up", "down", "right",
 
 // kSearchView 는 대상 투영점이 들어와야 하는 프레임 영역 ((x 최소, x 최대), (y 최소, y 최대))입니다.
 // 키 큰 스프라이트와 투영 오차를 감당하려고 가운데를 넓게 잡았다.
-constexpr double kSearchView[2][2] = {{320, 960}, {210, 500}};
+constexpr double kSearchView[2][2] = {{320, 960}, {210, 500}};  // (언어/문법 설명) 2차원 배열 double[2][2]: kSearchView[축][0=최소,1=최대].
 
 // arrow_info 는 화살표 이름의 축·부호를 찾습니다(모르는 이름은 Python KeyError 문구의 DecisionError).
 // 설정·측정이 같은 표(kArrows)를 쓰게 이름으로 찾는 곳을 하나로 둔다.
@@ -46,6 +59,10 @@ double axis_of(const msg::PointF& point, int axis) { return axis == 0 ? point.x 
 
 // movement_rate 는 화살표의 학습 속도를 돌려주고, 없으면(또는 0 이면) 같은 축 반대 화살표 값을 씁니다.
 // 반대 방향도 속도가 같다고 보고 아직 눌러 보지 않은 방향도 진척을 추정하게 한다.
+/*
+ * (언어/문법 설명) 구조적 바인딩(structured binding, C++17): for (const auto& [key, value] : rates) 는 pair 의 first/second 를 이름으로 꺼낸다.
+ *   std::nullopt 는 "값 없음" optional 을 돌려줄 때 쓰는 상수다.
+ */
 std::optional<double> movement_rate(const RateTable& rates, const std::string& arrow) {
     for (const auto& [key, value] : rates)
         if (key == arrow && value != 0) return value;
@@ -60,6 +77,7 @@ std::optional<double> movement_rate(const RateTable& rates, const std::string& a
 
 // has_command 는 단계가 names 중 하나의 명령을 갖는지입니다(Python set.intersection(step)).
 // 단계가 dict 가 아니어도 예외 없이 false 로 다뤄, 사용자 설정이 깨져도 판단이 멈추지 않게 한다.
+// (언어/문법 설명) std::initializer_list<const char*>: 호출할 때 {"a","b"} 처럼 중괄호 목록을 그대로 넘길 수 있게 하는 매개변수 타입.
 bool has_command(const json& step, std::initializer_list<const char*> names) {
     if (!step.is_object()) return false;
     for (const char* name : names)
@@ -70,6 +88,7 @@ bool has_command(const json& step, std::initializer_list<const char*> names) {
 }  // namespace
 
 const char* retreat_stage_name(RetreatStage stage) {
+    // (언어/문법 설명) enum class 의 모든 값을 case 로 다루면 컴파일러(-Wall 의 -Wswitch)가 값 누락을 경고해 준다. None 은 빈 문자열로 떨어진다.
     switch (stage) {
         case RetreatStage::Open: return "open";
         case RetreatStage::Click: return "click";
@@ -80,10 +99,20 @@ const char* retreat_stage_name(RetreatStage stage) {
     return "";
 }
 
+// (앱으로서 설명) 화살표 펄스: keydown → hold_ms 대기 → keyup. 누르는 시간이 길수록 시점이 더 멀리 움직인다.
 json arrow_pulse(const std::string& arrow, long long hold_ms) {
     return json::array({json{{"keydown", arrow}}, json{{"wait", hold_ms}}, json{{"keyup", arrow}}});
 }
 
+/*
+ * (앱으로서 설명) 대상 부대의 예상 화면 위치(projected)가 보이는 영역 밖이면 그 방향 화살표를 고른다.
+ *   네 화살표 각각에 대해 "가장자리를 얼마나 넘었나(overflow)"를 미니맵 px 로 구하고, 아래 우선순위로 가장 좋은 것 하나를 고른다.
+ *   1) 막히지 않은 화살표 우선 2) 더 많이 벗어난 축 우선 3) 이번 한 번 눌러 기대되는 진척이 큰 것 4) 이름 순(동점 방지).
+ * (개발지식을 위한 설명) 여러 기준의 우선순위 비교를 tuple 의 사전식(lexicographic) 비교로 한 번에 표현하는 기법이다.
+ *   최대화하고 싶은 값은 부호를 뒤집어(-overflow) "가장 작은 tuple" 을 고르는 문제로 바꾼다.
+ * (언어/문법 설명) std::tuple 은 서로 다른 타입 여러 개를 묶는다. std::make_tuple 로 만들고 std::get<N> 으로 꺼내며, < 는 앞 요소부터 비교한다.
+ *   5번째 요소(rate, optional)는 비교에서 빼려고 4개짜리 tuple 을 다시 만들어 비교한다.
+ */
 std::optional<ApproachMove> plan_approach(const msg::PointF& projected, const RateTable& rates,
                                           const std::set<std::string>& blocked, long long hold_ms, bool search_closer) {
     // (막힘, -벗어남, -진척, 이름, 속도) 를 사전식으로 비교해 가장 작은 것을 고른다(Python min).
@@ -99,7 +128,7 @@ std::optional<ApproachMove> plan_approach(const msg::PointF& projected, const Ra
         const double overflow = (axis_of(projected, arrow.axis) - edge) * arrow.sign / scale;
         if (overflow <= 0) continue;
         const auto rate = movement_rate(rates, arrow.name);
-        const double progress = rate && *rate != 0 ? std::min(overflow, *rate * static_cast<double>(hold_ms)) : overflow;
+        const double progress = rate && *rate != 0 ? std::min(overflow, *rate * static_cast<double>(hold_ms)) : overflow;  // (언어/문법 설명) static_cast<double>: 명시적 타입 변환. rate && *rate != 0 은 optional 에 값이 있고 0 이 아닐 때.
         auto candidate = std::make_tuple(blocked.count(arrow.name) > 0, -overflow, -progress, std::string(arrow.name), rate);
         if (!best || std::make_tuple(std::get<0>(candidate), std::get<1>(candidate), std::get<2>(candidate),
                                      std::get<3>(candidate)) <
@@ -107,9 +136,14 @@ std::optional<ApproachMove> plan_approach(const msg::PointF& projected, const Ra
             best = candidate;
     }
     if (!best) return std::nullopt;
-    return ApproachMove{std::get<3>(*best), hold_ms, std::get<4>(*best)};
+    return ApproachMove{std::get<3>(*best), hold_ms, std::get<4>(*best)};  // (언어/문법 설명) 집합 초기화 ApproachMove{arrow, hold_ms, rate}: 멤버 선언 순서대로 값을 채운다.
 }
 
+/*
+ * (앱으로서 설명) 전투 시작 시각(진입 패킷 시각이 있으면 그것, 없으면 지금)부터 16초 뒤를 퇴각 제한 시각으로, 정체 감시 기준을 시작 시각으로 둔다.
+ * (언어/문법 설명) 매개변수 이름 key_ 는 멤버 key 와 구분하려는 것. ": key(key_), settings_(settings)" 가 멤버 초기화 목록이다.
+ *   참조 멤버(settings_)는 반드시 초기화 목록에서 묶어야 한다(본문에서 대입 불가).
+ */
 BattleCamera::BattleCamera(BattleKey key_, double now, const BattleInputs& settings, std::optional<double> entered_at)
     : key(key_), settings_(settings) {
     const double base = entered_at ? *entered_at : now;
@@ -119,18 +153,24 @@ BattleCamera::BattleCamera(BattleKey key_, double now, const BattleInputs& setti
 
 CandidateGroup* BattleCamera::group(int slot) {
     for (auto& [key_slot, value] : candidate_groups)
-        if (key_slot == slot) return &value;
+        if (key_slot == slot) return &value;  // (언어/문법 설명) &value: 벡터 안 요소의 주소를 돌려준다. 벡터가 재할당되면 무효가 되므로 바로 쓰고 오래 들고 있지 않는다.
     return nullptr;
 }
 
+/*
+ * (앱으로서 설명) 배치(pattern)가 확정되면 공격 순서를 정한다. 예: 내 방향이 6시, 상대가 3·9·12시면
+ *   6시에서 시계 방향 거리(offset)로 정렬하되 정반대(offset 6 = 12시)는 맨 뒤로 → [9, 3, 12].
+ *   그리고 시작 프레임의 미니맵 점으로 내 부대 중심(own_center)과 상대 부대별 추적 기록(candidate_groups)을 만든다.
+ * (개발지식을 위한 설명) ((slot - me) % 12 + 12) % 12 는 음수 나머지를 0~11 로 맞추는 모듈러 연산 관용구다(C++ 의 % 는 음수를 돌려줄 수 있다).
+ */
 void BattleCamera::set_pattern(int me, const std::vector<int>& slots, const std::vector<msg::PointF>& allies_in,
                                const std::optional<Observation>& observation) {
     direction = me;
     std::vector<int> remaining;
-    for (int slot : {3, 6, 9, 12})
+    for (int slot : {3, 6, 9, 12})  // (언어/문법 설명) {3, 6, 9, 12} 초기화 목록을 범위 for 로 돈다. std::find 는 [begin, end) 에서 값을 찾고 못 찾으면 end 를 돌려준다.
         if (std::find(slots.begin(), slots.end(), slot) != slots.end() && slot != me) remaining.push_back(slot);
-    auto offset = [me](int slot) { return ((slot - me) % 12 + 12) % 12; };
-    std::stable_sort(remaining.begin(), remaining.end(), [&](int a, int b) {
+    auto offset = [me](int slot) { return ((slot - me) % 12 + 12) % 12; };  // (언어/문법 설명) 람다 [me](int slot){...}: 지역 변수 me 를 값으로 캡처하는 이름 없는 함수 객체.
+    std::stable_sort(remaining.begin(), remaining.end(), [&](int a, int b) {  // (언어/문법 설명) std::stable_sort: 같은 키끼리는 원래 순서를 유지하는 정렬. [&] 는 바깥 변수(offset)를 참조로 캡처한다.
         return std::make_tuple(offset(a) == 6, offset(a)) < std::make_tuple(offset(b) == 6, offset(b));
     });
     groups = remaining;
@@ -138,7 +178,7 @@ void BattleCamera::set_pattern(int me, const std::vector<int>& slots, const std:
     tracked_at = observation->stamp;
     home_center = observation->center;
     center_seen = observation->center.has_value();
-    auto opening = [&](int slot) -> std::vector<msg::PointF> {
+    auto opening = [&](int slot) -> std::vector<msg::PointF> {  // (언어/문법 설명) -> std::vector<msg::PointF>: 람다의 반환 타입을 명시(return {} 가 빈 벡터임을 알게 하려고).
         for (const auto& [sector, points] : observation->groups)
             if (sector == slot) return points;
         return {};
@@ -146,13 +186,21 @@ void BattleCamera::set_pattern(int me, const std::vector<int>& slots, const std:
     allies = !allies_in.empty() ? allies_in : opening(me);
     // 내 부대 점이 없으면 조준 기준을 못 정하므로 후보군도 만들지 않는다.
     if (allies.empty()) return;
-    own_center = mean_point(allies);
+    own_center = mean_point(allies);  // (언어/문법 설명) mean_point 는 geometry.hpp 의 점들 평균 함수.
     for (int slot : *groups) {
         const auto points = opening(slot);
-        if (!points.empty()) candidate_groups.push_back({slot, CandidateGroup{points, mean_point(points), points, points}});
+        if (!points.empty()) candidate_groups.push_back({slot, CandidateGroup{points, mean_point(points), points, points}});  // (언어/문법 설명) push_back({slot, CandidateGroup{...}}): 중괄호로 pair<int, CandidateGroup> 를 바로 만든다.
     }
 }
 
+/*
+ * (앱으로서 설명) 새 프레임의 미니맵 점들을 "어느 부대의 점인가"로 다시 배정해 부대를 따라간다.
+ *   각 점에 대해 부대(상대 부대들 + 내 부대)의 직전 점들 중 가장 가까운 거리를 구해 순위를 매기고,
+ *   18px(kGroupTrackRadius)보다 멀면 버리고, 1·2위 차이가 0.75px 미만이면 애매하다고 보고 판독기가 준 방향 구역으로만 판정한다.
+ *   점을 받은 부대는 reference(마지막 점)와 guide(평균 위치)를 갱신한다. 점을 못 받은 부대는 직전 기록을 유지한다.
+ * (개발지식을 위한 설명) 최근접 이웃(nearest neighbor) 배정 + 모호성 마진. 간단하지만 부대가 방향 구역 경계를 넘을 때 끊기지 않는다.
+ * (언어/문법 설명) const std::vector<...>* 포인터를 모아 두는 것은 복사 없이 여러 벡터를 가리키기 위해서다.
+ */
 void BattleCamera::observe(const std::optional<Observation>& observation) {
     if (!observation) return;
     if (observation->stamp <= tracked_at) return;
@@ -163,11 +211,11 @@ void BattleCamera::observe(const std::optional<Observation>& observation) {
     // 내 부대도 기준에 넣어 내 점이 상대 부대로 잘못 배정되지 않게 한다.
     std::vector<std::pair<int, const std::vector<msg::PointF>*>> references;
     for (const auto& [slot, value] : candidate_groups) references.push_back({slot, &value.reference});
-    const int me = direction.value_or(0);
+    const int me = direction.value_or(0);  // (언어/문법 설명) optional::value_or(0): 값이 있으면 그 값, 없으면 0.
     references.push_back({me, &allies});
     std::vector<std::pair<int, std::vector<msg::PointF>>> seen;
     for (const auto& [slot, cloud] : references) seen.push_back({slot, {}});
-    auto seen_for = [&](int slot) -> std::vector<msg::PointF>& {
+    auto seen_for = [&](int slot) -> std::vector<msg::PointF>& {  // (언어/문법 설명) 참조를 돌려주는 람다(-> std::vector<msg::PointF>&): 돌려받은 벡터에 바로 push_back 할 수 있다.
         for (auto& [key_slot, points] : seen)
             if (key_slot == slot) return points;
         throw DecisionError(std::to_string(slot));
@@ -182,8 +230,8 @@ void BattleCamera::observe(const std::optional<Observation>& observation) {
                 for (std::size_t i = 1; i < cloud->size(); ++i) nearest = std::min(nearest, py_dist(point, (*cloud)[i]));
                 ranked.push_back({nearest, slot});
             }
-            std::sort(ranked.begin(), ranked.end());
-            const auto [nearest, owner] = ranked[0];
+            std::sort(ranked.begin(), ranked.end());  // (언어/문법 설명) pair 의 기본 < 비교로 (거리, 방향) 순 정렬 → 동점이면 방향 번호가 작은 쪽이 앞.
+            const auto [nearest, owner] = ranked[0];  // (언어/문법 설명) const auto [nearest, owner] = ranked[0]; 구조적 바인딩으로 pair 를 두 변수로 나눈다(복사).
             if (nearest > kGroupTrackRadius) continue;
             std::vector<int> nearby;
             for (const auto& [distance, slot] : ranked)
@@ -204,6 +252,7 @@ void BattleCamera::observe(const std::optional<Observation>& observation) {
     }
 }
 
+// (언어/문법 설명) std::vector<double>(samples.begin(), samples.end()): 반복자 범위로 deque 를 vector 로 복사해 중앙값 함수에 넘긴다.
 RateTable BattleCamera::movement_rates() const {
     RateTable out;
     for (const auto& [arrow, samples] : rates)
@@ -211,8 +260,15 @@ RateTable BattleCamera::movement_rates() const {
     return out;
 }
 
+/*
+ * (앱으로서 설명) 화살표를 누르기 전(pending.before)과 뒤(center)의 흰 사각형 중심을 비교해 실제 이동량을 잰다.
+ *   누른 축으로 0.75px 이상, 다른 축 흔들림이 작으면 유효 표본 → 속도(px/ms)를 그 화살표의 최근 3개 표본에 넣는다.
+ *   움직이지 않은 채 0.24초(kNoMovementTimeout)가 지나면 그 화살표를 "막힘(blocked)"으로 기록한다(맵 가장자리 등).
+ *   대상 쪽으로 가까워졌으면 진척으로 보고 정체 감시 기준(last_progress)을 미룬다. 측정 결과는 진단용 last_feedback JSON 에 남긴다.
+ * (개발지식을 위한 설명) 피드백 기반 보정: 고정 속도 상수 대신 실제 게임 반응을 관찰해 학습하므로 PC 성능·게임 설정 차이에 적응한다.
+ */
 bool BattleCamera::measure_movement(double stamp, const msg::PointF& center) {
-    const PendingMovement pending = *pending_movement;
+    const PendingMovement pending = *pending_movement;  // (언어/문법 설명) *pending_movement: optional 의 값을 꺼낸다(값이 없으면 미정의 동작이라, 호출하는 쪽이 있을 때만 부른다).
     const Arrow& info = arrow_info(pending.arrow);
     const msg::PointF delta{center.x - pending.before.x, center.y - pending.before.y};
     const double movement = axis_of(delta, info.axis) * info.sign;
@@ -223,13 +279,13 @@ bool BattleCamera::measure_movement(double stamp, const msg::PointF& center) {
     std::optional<double> sample;
     if (usable) {
         sample = movement / static_cast<double>(pending.hold_ms);
-        auto it = std::find_if(rates.begin(), rates.end(), [&](const auto& item) { return item.first == pending.arrow; });
+        auto it = std::find_if(rates.begin(), rates.end(), [&](const auto& item) { return item.first == pending.arrow; });  // (언어/문법 설명) std::find_if: 조건(람다)이 참인 첫 요소의 반복자. 람다 매개변수의 auto 는 C++14 제네릭 람다.
         if (it == rates.end()) {
             rates.push_back({pending.arrow, {}});
-            it = rates.end() - 1;
+            it = rates.end() - 1;  // (언어/문법 설명) rates.end() - 1: 방금 push_back 한 마지막 요소를 가리키는 반복자(vector 반복자는 산술이 된다).
         }
         it->second.push_back(*sample);
-        if (it->second.size() > 3) it->second.pop_front();
+        if (it->second.size() > 3) it->second.pop_front();  // (언어/문법 설명) pop_front: deque 의 맨 앞(가장 오래된 표본)을 지운다.
         // 어느 방향이든 움직였으면 이전 막힘 기록은 지형이 바뀐 것으로 보고 지운다.
         blocked_arrows.clear();
         CandidateGroup* target_group =
@@ -250,14 +306,18 @@ bool BattleCamera::measure_movement(double stamp, const msg::PointF& center) {
                          {"delta", point_json(delta)},
                          {"before_requested_at", pending.before_stamp},
                          {"after_requested_at", stamp},
-                         {"sample_px_per_ms", sample ? json(*sample) : json()},
+                         {"sample_px_per_ms", sample ? json(*sample) : json()},  // (언어/문법 설명) json() 은 null 값. 표본이 없으면 JSON 에 null 로 기록된다.
                          {"rates_px_per_ms", rates_json},
                          {"sample_px_per_press", usable ? json(movement) : json()}};
     ++feedback_serial;
-    pending_movement.reset();
+    pending_movement.reset();  // (언어/문법 설명) optional::reset(): 값을 비운다(nullopt 대입과 같음).
     return true;
 }
 
+/*
+ * (앱으로서 설명) 퇴각 단계 시퀀스가 마우스·키보드 중 무엇을 쓰는지 보고, 필요한 BLE 장치가 연결됐는지 확인한다.
+ * (언어/문법 설명) json::at(key) 는 키가 없으면 예외를 던진다(operator[] 와 달리 없는 키를 만들지 않는다).
+ */
 bool BattleCamera::retreat_input_ready(RetreatStage stage, bool mouse_ready, bool keys_ready) const {
     const json& steps = settings_.data.at("retreat").at(retreat_stage_name(stage));
     bool mouse = false, keys = false;
@@ -269,9 +329,12 @@ bool BattleCamera::retreat_input_ready(RetreatStage stage, bool mouse_ready, boo
         if (command == "keyboard" || command == "keyboard_string" || command == "keydown" || command == "keyup")
             keys = true;
     }
-    return (mouse_ready || !mouse) && (keys_ready || !keys);
+    return (mouse_ready || !mouse) && (keys_ready || !keys);  // (언어/문법 설명) (A || !needA) && (B || !needB): "필요한 장치는 모두 준비됨" 을 논리식으로 표현.
 }
 
+/*
+ * (앱으로서 설명) 전투 진행을 끝내고 퇴각 1단계(Esc 로 메뉴 열기)를 시작한다. 퇴각 장치가 아직 없으면 끝내지 않고 다음 주기에 다시 시도한다.
+ */
 std::optional<json> BattleCamera::finish(const std::string& reason, double now, bool mouse_ready, bool keys_ready) {
     if (!retreat_input_ready(RetreatStage::Open, mouse_ready, keys_ready)) {
         detail = reason + " · 퇴각 입력 장치 연결 대기";
@@ -284,6 +347,7 @@ std::optional<json> BattleCamera::finish(const std::string& reason, double now, 
     return send_retreat_step(RetreatStage::Open, now, reason);
 }
 
+// (앱으로서 설명) 16초 전에 일찍 시작한 퇴각이 실패(Failed)했다면, 16초가 되는 순간 퇴각을 한 번 더 시작하도록 상태를 되돌린다.
 bool BattleCamera::retry_retreat_at_limit(double now) {
     if (retreat_stage != RetreatStage::Failed || retreat_at_limit || now < battle_deadline) return false;
     finished = false;
@@ -292,6 +356,7 @@ bool BattleCamera::retry_retreat_at_limit(double now) {
     return true;
 }
 
+// (개발지식을 위한 설명) 단계별 재시도 카운터: 같은 단계를 다시 보내면 +1, 새 단계면 1 로 초기화. 최대 kRetreatAttempts(2)회.
 json BattleCamera::send_retreat_step(RetreatStage stage, double now, const std::string& detail_text) {
     retreat_attempts = retreat_stage == stage ? retreat_attempts + 1 : 1;
     retreat_stage = stage;
@@ -301,6 +366,16 @@ json BattleCamera::send_retreat_step(RetreatStage stage, double now, const std::
     return settings_.data.at("retreat").at(retreat_stage_name(stage));
 }
 
+/*
+ * (앱으로서 설명) 퇴각 진행 판단. 입력 뒤 들어온 "신선한" 화면 판독(status)을 보고:
+ *   - 확인창(Dialog)이 보이면 → Confirm(Enter)
+ *   - Open 단계에서 메뉴(Menu)가 보이면 → Click(중앙 좌클릭)
+ *   - 기대한 창이 아직 안 보이면 시간 초과(1초, Confirm 은 2초)까지 기다림
+ *   - 화면이 없고 감시 퇴각이면 직전 HID 성공을 근거로 다음 단계
+ *   - 아니면 같은 단계 재시도(최대 2회), 그래도 안 되면 Failed + 원인 문구
+ * (개발지식을 위한 설명) 상태 기계 + 관측 기반 전이(transition). 입력이 "먹었는지"를 HID 결과가 아니라 화면으로 확인하는 것이 핵심이다.
+ *   HID 의 accepted 는 로컬 BlueZ 가 받았다는 뜻일 뿐 게임이 반응했다는 보장이 아니기 때문이다.
+ */
 std::optional<json> BattleCamera::next_retreat(const std::optional<RetreatView>& observation, double now,
                                                bool mouse_ready, bool keys_ready) {
     const RetreatStage stage = retreat_stage;
@@ -312,9 +387,9 @@ std::optional<json> BattleCamera::next_retreat(const std::optional<RetreatView>&
     const double elapsed = now - since;
     // 게임이 창을 그릴 시간을 주려고 단계 사이에 설정 간격(retreat_gap_ms)을 둔다.
     if (elapsed < settings_.data.at("retreat_gap_ms").get<double>() / 1000) return std::nullopt;
-    using msg::RetreatOverlay;
+    using msg::RetreatOverlay;  // (언어/문법 설명) 함수 안 using 선언: 이후 RetreatOverlay::Menu 처럼 msg:: 없이 쓴다.
     // 확인창이 보이면 메뉴 단계를 건너뛰어서라도 바로 확인으로 간다.
-    if (stage != RetreatStage::Confirm && status == RetreatOverlay::Dialog) {
+    if (stage != RetreatStage::Confirm && status == RetreatOverlay::Dialog) {  // (언어/문법 설명) optional<T> == T 비교: optional 이 비어 있으면 false, 값이 있으면 값끼리 비교한다.
         if (retreat_input_ready(RetreatStage::Confirm, mouse_ready, keys_ready))
             return send_retreat_step(RetreatStage::Confirm, now, "퇴각 확인창 감지 · Enter");
         detail = "퇴각 확인창 감지 · 입력 장치 연결 대기";
@@ -371,8 +446,15 @@ std::optional<json> BattleCamera::next_retreat(const std::optional<RetreatView>&
     return std::nullopt;
 }
 
+// (앱으로서 설명) 정체 감시: 퇴각 전이고 마지막 진척으로부터 6초가 지났으면 true.
 bool BattleCamera::stalled(double now) const { return !finished && now >= last_progress + kBattleStallSeconds; }
 
+/*
+ * (앱으로서 설명) 퇴각을 시작해야 할 사유 문구(없으면 비어 있음). 우선순위: 이미 정한 사유 → 16초 경과 → 6초 정체.
+ *   엔진은 이 사유가 생기면 실행 중인 어떤 입력이든 취소하고(감시 취소) 퇴각한다.
+ * (개발지식을 위한 설명) 워치독(watchdog) 타이머: 정상 흐름이 어디서 막히든 시간 기준으로 강제 탈출한다.
+ * (언어/문법 설명) return timeout_reason; 처럼 optional<string> 을 그대로 돌려주거나, string 을 돌려주면 optional 로 암시적 변환된다.
+ */
 std::optional<std::string> BattleCamera::retreat_trigger(double now) const {
     if (finished) return std::nullopt;
     if (timeout_reason && !timeout_reason->empty()) return timeout_reason;
@@ -381,6 +463,13 @@ std::optional<std::string> BattleCamera::retreat_trigger(double now) const {
     return std::nullopt;
 }
 
+/*
+ * (앱으로서 설명) 공격 시퀀스가 중간에 BLE 오류로 실패했을 때, 이미 게임에 들어간 단계는 빼고 남은 단계만 돌려준다.
+ *   공격 키(e 등)가 이미 나갔으면 처음부터 다시 보내면 두 번 공격하게 되기 때문이다.
+ *   남은 단계에 클릭이 있으면 그 앞에 마지막 조준 좌표 goto 를 다시 붙인다(그 사이 커서가 움직였을 수 있음).
+ *   반환: 효과 입력이 하나도 안 나갔으면 nullopt(처음부터 다시 계획), 아니면 남은 단계(빈 배열이면 공격은 끝난 것).
+ * (개발지식을 위한 설명) 부분 실패 후 재개(resume) — 멱등하지 않은 작업(공격)을 재시도할 때 중복 실행을 피하는 방법.
+ */
 std::optional<json> BattleCamera::remaining_attack_steps(const msg::SequenceResult& result) {
     const json sequence = attack_sequence ? *attack_sequence : json::array();
     long long completed = result.steps_completed;
@@ -390,7 +479,7 @@ std::optional<json> BattleCamera::remaining_attack_steps(const msg::SequenceResu
             completed += 1;
             break;
         }
-    const std::size_t done = static_cast<std::size_t>(std::clamp<long long>(completed, 0, sequence.size()));
+    const std::size_t done = static_cast<std::size_t>(std::clamp<long long>(completed, 0, sequence.size()));  // (언어/문법 설명) std::clamp<long long>(v, lo, hi): v 를 [lo, hi] 범위로 자른다. 템플릿 인자를 명시해 타입을 맞춘다.
     for (std::size_t i = 0; i < done; ++i)
         if (has_command(sequence[i], {"keyboard", "keydown", "click", "mousedown", "keyboard_string"}))
             attack_started = true;
@@ -402,7 +491,7 @@ std::optional<json> BattleCamera::remaining_attack_steps(const msg::SequenceResu
         if (has_command(step, {"click", "mousedown", "mouseup"})) {
             // 재시도 사이에 커서가 움직였을 수 있으므로 클릭 전에 마지막 조준 좌표로 다시 옮긴다.
             std::optional<json> position;
-            for (std::size_t i = done; i-- > 0;)
+            for (std::size_t i = done; i-- > 0;)  // (언어/문법 설명) for (i = done; i-- > 0;) 는 부호 없는 size_t 로 거꾸로 도는 관용구(i 가 0 아래로 감기지 않게 비교 후 감소).
                 if (has_command(sequence[i], {"goto"})) {
                     position = sequence[i];
                     break;
@@ -415,17 +504,28 @@ std::optional<json> BattleCamera::remaining_attack_steps(const msg::SequenceResu
     return remaining;
 }
 
+// (앱으로서 설명) 엔진이 이 전투의 시퀀스를 HID 에 제출한 직후 부른다. 결과가 올 때까지 next_sequence 는 새 입력을 내지 않는다.
 void BattleCamera::input_submitted(std::int64_t id) {
     input_id_ = id;
     input_result_.reset();
 }
 
+// (앱으로서 설명) SequenceFinished 의 결과를 받는다. 지금 기다리는 id 가 아니면(늦은 결과·다른 주인) 무시한다.
 bool BattleCamera::deliver(std::int64_t id, const msg::SequenceResult& result) {
     if (!input_id_ || *input_id_ != id || input_result_) return false;
     input_result_ = result;
     return true;
 }
 
+/*
+ * (앱으로서 설명) 매 Tick 엔진이 부르는 전투 판단 본체. 아래 번호 순서대로 위에서 걸리면 그 자리에서 반환한다.
+ *   1) 입력 결과 거두기(성공→다음 대상, 실패→재시도/재계획/퇴각)  2) 퇴각 중이면 퇴각만
+ *   3) 흰 사각형 탐색  4) 대상 모두 처리 → 퇴각  5) 시작 시퀀스 1회
+ *   6) 신선한 프레임 확인·화살표 이동 측정  7) 대상이 안 보이면 화살표로 시점 이동  8) 보이면 조준 공격(+시점 복귀)
+ *   반환이 nullopt 면 이번 Tick 엔 입력 없음이고, detail 에 UI 에 보일 대기 이유가 남는다.
+ * (개발지식을 위한 설명) "결정 함수" 패턴: 부작용은 자기 상태 갱신뿐이고, 실제 입력 전송은 호출자(DecisionEngine)가 한다.
+ *   그래서 테스트는 이 함수의 반환 시퀀스만 보고 판단이 맞는지 검증할 수 있다.
+ */
 std::optional<json> BattleCamera::next_sequence(const std::optional<Observation>& observation, double now,
                                                 bool mouse_ready, bool keys_ready,
                                                 const std::optional<RetreatView>& retreat_view,
@@ -445,7 +545,7 @@ std::optional<json> BattleCamera::next_sequence(const std::optional<Observation>
         if (trigger) return finish(*trigger + " · Esc", now, mouse_ready, keys_ready);
         if (finished) {
             retreat_input_ok = result.ok();
-            const char* name = retreat_stage == RetreatStage::Open    ? "시스템 메뉴"
+            const char* name = retreat_stage == RetreatStage::Open    ? "시스템 메뉴"  // (언어/문법 설명) 중첩 삼항 연산자: Open 이면 "시스템 메뉴", Click 이면 "확인창", 그 밖이면 "전투 종료 패킷".
                                : retreat_stage == RetreatStage::Click ? "확인창"
                                                                       : "전투 종료 패킷";
             if (retreat_stage != RetreatStage::Open && retreat_stage != RetreatStage::Click &&
@@ -454,7 +554,7 @@ std::optional<json> BattleCamera::next_sequence(const std::optional<Observation>
             detail = std::string(result.ok() ? "퇴각" : "퇴각 입력 실패") + " · " + name + " 확인 대기";
             return next_retreat(retreat_view, now, mouse_ready, keys_ready);
         }
-        bool fall_through = true;
+        bool fall_through = true;  // (개발지식을 위한 설명) Python 의 if/elif 흐름을 그대로 옮기려고 둔 플래그(항상 true). 구조를 원본과 맞춰 비교하기 쉽게 한다.
         if (!result.ok()) {
             pending_movement.reset();
             detail = "BLE 입력 실패 · 새 미니맵 대기";
@@ -502,10 +602,10 @@ std::optional<json> BattleCamera::next_sequence(const std::optional<Observation>
     if ((!groups || groups->empty()) && !center_seen && observation) {
         if (after < observation->stamp && now - observation->stamp <= kFrameMaxAge && !observation->center) {
             after = observation->stamp;
-            const std::string arrow = kSearchArrows[search_index % std::size(kSearchArrows)];
+            const std::string arrow = kSearchArrows[search_index % std::size(kSearchArrows)];  // (언어/문법 설명) std::size(배열): C++17 의 배열 길이 함수. % 로 순환 인덱스를 만든다.
             search_index += 1;
             detail = "흰 사각형 탐색 · " + arrow + " (" + std::to_string(search_index) + ")";
-            const long long hold_ms = settings_.data.at("targets").at(0).at("pan_ms").get<long long>();
+            const long long hold_ms = settings_.data.at("targets").at(0).at("pan_ms").get<long long>();  // (언어/문법 설명) .at("targets").at(0).at("pan_ms").get<long long>(): JSON 경로를 따라가며 없으면 예외, 마지막에 정수로 꺼낸다.
             return arrow_pulse(arrow, hold_ms);
         }
     }
@@ -560,7 +660,7 @@ std::optional<json> BattleCamera::next_sequence(const std::optional<Observation>
     last_aim = json{{"direction", target_direction},
                     {"center", point_json(center)},
                     {"own_center", own_center ? point_json(*own_center) : json()},
-                    {"health_bars", scene ? scene->bars.size() : 0}};
+                    {"health_bars", scene ? scene->bars.size() : 0}};  // (언어/문법 설명) 삼항 연산자의 두 결과 타입(size_t 와 int)은 공통 타입으로 맞춰진 뒤 JSON 숫자가 된다.
     if (!target_group) {
         detail = prefix + "진입 프레임에서 후보군 미검출";
         return std::nullopt;
@@ -576,8 +676,8 @@ std::optional<json> BattleCamera::next_sequence(const std::optional<Observation>
     // 내 부대와 다른 상대 부대의 점은 대상 체력바 연관에서 제외한다.
     std::vector<msg::PointF> excluded = allies;
     for (const auto& [slot, other] : candidate_groups)
-        if (slot != target_direction) excluded.insert(excluded.end(), other.reference.begin(), other.reference.end());
-    const auto visual = visible_enemy_group(scene, center, target_group->reference, excluded);
+        if (slot != target_direction) excluded.insert(excluded.end(), other.reference.begin(), other.reference.end());  // (언어/문법 설명) vector::insert(위치, 시작, 끝): 다른 벡터의 범위를 끝에 이어 붙인다.
+    const auto visual = visible_enemy_group(scene, center, target_group->reference, excluded);  // (앱으로서 설명) visible_enemy_group(geometry.cpp): 프레임의 체력바들 중 대상 부대에 해당하는 것을 미니맵 위치와 연관 지어 찾는다.
     if (!visual) {
         // 7) 대상 체력바가 안 보이면 미니맵 예측 위치 쪽으로 화살표를 한 번 누른다.
         if (!hidden_since) hidden_since = captured_after;
@@ -586,7 +686,7 @@ std::optional<json> BattleCamera::next_sequence(const std::optional<Observation>
         // 두 프레임(0.2초) 넘게 안 보이면 영역을 중앙 ±80px 로 좁혀 더 가깝게 끌어온다.
         const auto move = plan_approach(projected, movement_rates(), blocked_arrows,
                                         inputs.at("pan_ms").get<long long>(),
-                                        captured_after - *hidden_since >= 2.0 / kBattleFps);
+                                        captured_after - *hidden_since >= 2.0 / kBattleFps);  // (언어/문법 설명) 2.0 / kBattleFps = 0.2초(10 FPS 두 장). 마지막 인자는 search_closer bool 로 전달된다.
         if (!move) {
             detail = prefix + "후보군 화면 내 체력바 확인 대기";
             return std::nullopt;
@@ -599,7 +699,7 @@ std::optional<json> BattleCamera::next_sequence(const std::optional<Observation>
     const json lead_json = inputs.at("lead_px");
     const double lead_px = lead_json.get<double>();
     const msg::PointI desktop_target = desktop_cursor(visual->center);
-    const msg::PointI aim = attack_cursor(own_screen, visual->center, lead_px);
+    const msg::PointI aim = attack_cursor(own_screen, visual->center, lead_px);  // (앱으로서 설명) attack_cursor: 적 중심에서 내 부대 쪽으로 lead_px 당긴 데스크톱 조준 좌표(geometry.cpp). 몬스터가 다가오는 쪽을 노린다.
     json bars = json::array();
     for (const auto& bar : visual->bars) bars.push_back(json::array({bar.x, bar.y, bar.w, bar.h}));
     last_aim["target"] = point_json(visual->position);
@@ -633,7 +733,7 @@ std::optional<json> BattleCamera::next_sequence(const std::optional<Observation>
     const bool has_return = !(return_steps.is_null() || (return_steps.is_array() && return_steps.empty()) ||
                               (return_steps.is_object() && return_steps.empty()));
     attack_returning = has_return && index + 1 < groups->size();
-    json sequence = at_aim(inputs.at("attack"), aim);
+    json sequence = at_aim(inputs.at("attack"), aim);  // (앱으로서 설명) 공격 시퀀스 앞에 조준 좌표로의 goto 를 붙인다(battle_inputs.cpp at_aim).
     detail = std::to_string(index + 1) + "번째 · " + prefix + "앞 " + py_number(lead_json) + "px (" +
              std::to_string(aim.x) + "," + std::to_string(aim.y) + ") · 공격 시퀀스";
     if (attack_returning) {
@@ -646,6 +746,7 @@ std::optional<json> BattleCamera::next_sequence(const std::optional<Observation>
     return sequence;
 }
 
+// (앱으로서 설명) 고른 화살표를 "측정 대기"로 기록하고(입력 전 흰 사각형 중심·시각) 그 펄스 시퀀스를 돌려준다. 다음 프레임에서 measure_movement 가 결과를 잰다.
 json BattleCamera::move_camera(const ApproachMove& move, const msg::PointF& center, double stamp, int target_direction) {
     pending_movement = PendingMovement{move.arrow, move.hold_ms, center, stamp};
     json rates_json = json::object();

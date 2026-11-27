@@ -1,3 +1,20 @@
+#[[
+[파일 개요] tools/check_layers.cmake — "계층 규칙" 을 자동으로 검사하는 아키텍처 테스트
+
+(앱으로서 설명)
+  pi_app 은 해석·상태·판단·adapter·UI 계층이 서로의 헤더를 모르고 메시지 버스로만 대화하도록 설계됐다(ARCHITECTURE.md §3).
+  이 스크립트는 src/ 와 tests/ 의 모든 #include "..." 줄을 읽어, 허용되지 않은 계층의 헤더를 include 하면 실패한다.
+  ctest 의 architecture_layers 테스트가 이것이다. 직접 돌리기: cmake -DSOURCE_DIR=. -P tools/check_layers.cmake
+
+(개발지식을 위한 설명)
+  "아키텍처 테스트(fitness function)" 기법이다. 문서로만 적어 둔 구조 규칙은 시간이 지나면 깨지기 쉬우므로,
+  규칙을 코드로 만들어 테스트에 넣는다. 위반 메시지에 이유(메시지 버스로만 연결)를 같이 적어 고치는 사람이 바로 알게 한다.
+  "닫힌 쪽 기본값(fail-closed)": 목록에 없는 새 디렉터리는 가장 엄격한 규칙을 받는다. 깜빡 잊어도 규칙이 느슨해지지 않는다.
+
+(언어/문법 설명)
+  cmake -P 파일 은 빌드 설정이 아니라 CMake 언어로 쓴 스크립트를 실행하는 모드다(셸 스크립트처럼).
+  message(FATAL_ERROR ...) 는 오류를 출력하고 0 이 아닌 종료 코드로 끝나므로 ctest 가 실패로 본다.
+]]
 # check_layers.cmake 는 계층 사이 include 규칙을 검사하는 테스트입니다(ctest: architecture_layers).
 # 계층이 서로의 헤더를 include 하면 메시지 버스로 분리한 의미가 없어지므로, 규칙 위반을 빌드와 별개로 잡습니다.
 #
@@ -15,8 +32,14 @@
 #   tests/X    → X 의 규칙 + messages, bus, common (테스트는 메시지를 넣고 받으므로)
 cmake_minimum_required(VERSION 3.20)
 
+# (앱으로서 설명) src/ 바로 아래 계층 디렉터리 이름들. include 경로의 첫 부분이 이 중 하나면 "프로젝트 계층 헤더" 로 본다.
 set(PROJECT_PREFIXES bus messages common interpret state decide adapters ui app)
 
+#[[
+(개발지식을 위한 설명) allowed_for — 디렉터리(dir)가 include 해도 되는 계층 목록을 out 변수에 돌려준다. "*" 는 제한 없음(app).
+(언어/문법 설명) CMake 함수에는 반환값이 없다. 그래서 결과를 담을 변수 이름(out)을 인자로 받고 set(... PARENT_SCOPE) 로
+  호출한 쪽 범위에 값을 써 준다. if(x MATCHES "정규식") 이 맞으면 괄호 그룹이 CMAKE_MATCH_1 에 담긴다.
+]]
 function(allowed_for dir out)
     if(dir STREQUAL "bus")
         set(result bus)
@@ -45,6 +68,8 @@ file(GLOB_RECURSE files RELATIVE ${SOURCE_DIR}
 if(NOT files)
     message(FATAL_ERROR "검사할 파일이 없다: ${SOURCE_DIR}/src, ${SOURCE_DIR}/tests (SOURCE_DIR 확인)")
 endif()
+# (앱으로서 설명) 파일마다: 주인 계층(owner)을 경로에서 구하고 → 허용 목록을 얻고 → include 줄마다 대상 계층이 허용 목록에 있는지 본다.
+#   예: src/decide/hunter.cpp 가 #include "state/world.hpp" 를 하면 decide 는 state 를 include 할 수 없어 위반이다.
 foreach(file ${files})
     string(REGEX REPLACE "^(src|tests)/" "" rel ${file})
     string(REGEX MATCH "^adapters/[a-z_]+|^[a-z_]+" owner ${rel})
@@ -55,6 +80,7 @@ foreach(file ${files})
     if(file MATCHES "^tests/")
         list(APPEND allowed messages bus common)
     endif()
+    # (언어/문법 설명) file(STRINGS ... REGEX) 는 파일에서 정규식에 맞는 줄만 목록으로 읽는다. 여기서는 따옴표 include 줄만.
     file(STRINGS ${SOURCE_DIR}/${file} lines REGEX "^[ \t]*#[ \t]*include[ \t]*\"")
     foreach(line ${lines})
         string(REGEX MATCH "\"([^\"]+)\"" _ ${line})

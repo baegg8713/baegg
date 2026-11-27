@@ -1,4 +1,12 @@
 // Python 화면 판독 결과(tests/golden/vision.py 가 만든 tests/data/vision)와 C++ 판독을 비교한다.
+/*
+ * [파일 개요] tests/interpret/vision/test_vision_golden.cpp
+ * (앱으로서 설명) 화면 판독 전체(미니맵 분석, 흰 박스, 마름모 마스크, 체력바, 퇴각 창)를 300장 이상의 골든 프레임으로 Python 판과 비교한다.
+ *   실제 게임 캡처, 합성 프레임, 퇴각 메뉴·확인창, 이상한 입력이 섞여 있다. 마지막 TEST_CASE 는 모드별 판독 시간을 출력한다.
+ * (개발지식을 위한 설명) 골든 데이터 구성: frames.bin(JPEG 들을 이어 붙인 하나의 바이너리) + cases.json(각 사례의 offset·length·기대값).
+ *   큰 이미지를 파일 수백 개로 두지 않고 한 덩어리로 묶는 방식이다. 기대값 비교는 Diff 가 불일치 설명을 모아 한 번에 보여 준다.
+ *   실수는 1e-6 이내면 같다고 본다(부동소수점 비교는 == 를 쓰지 않는다).
+ */
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
@@ -24,6 +32,7 @@ using nlohmann::json;
 
 namespace {
 
+// (언어/문법 설명) 집합체(aggregate) struct 라 cases.push_back({이름, jpeg, 기대값}) 처럼 중괄호로 바로 만들 수 있다.
 struct GoldenCase {
     std::string name;
     std::vector<std::uint8_t> jpeg;
@@ -32,7 +41,9 @@ struct GoldenCase {
 
 std::vector<GoldenCase> load_cases() {
     const std::string dir = std::string(PI_TEST_DATA) + "/vision/";
+    // (언어/문법 설명) std::ios::binary 는 줄바꿈 변환 없이 바이트 그대로 읽게 한다.
     std::ifstream blob_file(dir + "frames.bin", std::ios::binary);
+    // (언어/문법 설명) istreambuf_iterator 두 개(시작, 끝)로 파일 전체를 벡터에 읽는 관용구다. 바깥 괄호는 "가장 성가신 구문 분석"(함수 선언으로 해석) 문제를 피한다.
     std::vector<std::uint8_t> blob((std::istreambuf_iterator<char>(blob_file)), std::istreambuf_iterator<char>());
     std::ifstream cases_file(dir + "cases.json");
     const json root = json::parse(cases_file);
@@ -47,6 +58,7 @@ std::vector<GoldenCase> load_cases() {
     return cases;
 }
 
+// (개발지식을 위한 설명) 골든 파일을 한 번만 읽어 여러 TEST_CASE 가 공유한다(지연 초기화된 함수 안 static).
 const std::vector<GoldenCase>& cases() {
     static const std::vector<GoldenCase> loaded = load_cases();
     return loaded;
@@ -91,6 +103,7 @@ void compare_camera(Diff& diff, const std::string& where, const std::optional<ms
     }
     const auto& groups = expected.at("groups");
     if (groups.size() != actual->groups.size()) diff.add(where, "group keys differ (" + groups.dump() + ")");
+    // (언어/문법 설명) nlohmann::json 의 items() 는 객체의 (키, 값) 쌍을 돌려주므로 구조적 바인딩으로 받을 수 있다.
     for (const auto& [key, points] : groups.items()) {
         const auto found = actual->groups.find(std::stoi(key));
         if (found == actual->groups.end()) {
@@ -128,6 +141,7 @@ msg::ReadingMode mode_of(const std::string& name) {
 }
 
 std::string retreat_name(msg::RetreatOverlay overlay) {
+    // (언어/문법 설명) enum class 의 모든 값을 case 로 다루면 컴파일러가 빠진 값을 경고(-Wswitch)할 수 있다. 그래서 default 를 쓰지 않는다.
     switch (overlay) {
         case msg::RetreatOverlay::Menu: return "menu";
         case msg::RetreatOverlay::Dialog: return "dialog";
@@ -222,8 +236,10 @@ void compare_decoded(Diff& diff, const GoldenCase& c) {
     std::int64_t count = 0, position = 0;
     for (int r = 0; r < mask.rows; ++r) {
         for (int col = 0; col < mask.cols; ++col) {
+            // (언어/문법 설명) cv::Mat::at<T>(행, 열) 은 픽셀 하나를 T 타입으로 읽는다(범위 검사는 디버그 빌드에서만).
             if (mask.at<std::uint8_t>(r, col)) {
                 ++count;
+                // (개발지식을 위한 설명) 마스크 전체를 저장하지 않고 "켜진 픽셀 수 + 위치 합" 두 숫자로 요약해 비교한다(가벼운 지문 비교).
                 position += std::int64_t(r) * mask.cols + col;
             }
         }
@@ -241,12 +257,14 @@ void compare_decoded(Diff& diff, const GoldenCase& c) {
 
 }  // namespace
 
+// (개발지식을 위한 설명) 골든 데이터 자체가 충분히 다양한지(유효 배치·예외·메뉴·확인창·체력바 수) 확인하는 "데이터에 대한 테스트"다.
 TEST_CASE("Golden data covers real captures, synthetic frames, retreat dialogs and odd inputs") {
     const auto& all = cases();
     REQUIRE(all.size() > 300);
     int valid = 0, exception = 0, menus = 0, dialogs = 0, bars = 0;
     for (const auto& c : all) {
         const auto& pattern = c.expected.at("classify").at("pattern");
+        // (언어/문법 설명) bool 을 int 에 더하면 true 는 1, false 는 0 으로 바뀐다(개수 세기 관용구).
         valid += !pattern.at("pattern").is_null();
         exception += pattern.at("detail").get<std::string>().starts_with("예외 패턴");
         if (c.expected.contains("retreat")) {
@@ -262,6 +280,7 @@ TEST_CASE("Golden data covers real captures, synthetic frames, retreat dialogs a
     CHECK(bars >= 50);
 }
 
+// (앱으로서 설명) 앱이 실제로 부르는 진입점 classify_battle_frame 을 세 판독 모드 모두에서 Python 과 비교한다.
 TEST_CASE("classify_battle_frame matches Python for every golden frame and mode") {
     int failures = 0;
     for (const auto& c : cases()) {
@@ -279,6 +298,7 @@ TEST_CASE("classify_battle_frame matches Python for every golden frame and mode"
     CHECK(failures == 0);
 }
 
+// (앱으로서 설명) 진입점 아래의 부품 함수(analyze, find_white_boxes, diamond_mask, observe_camera 등)를 하나씩 비교해 어디서 어긋났는지 좁힌다.
 TEST_CASE("Minimap, health bar and retreat functions match Python on decoded golden frames") {
     int failures = 0;
     for (const auto& c : cases()) {
@@ -295,13 +315,16 @@ TEST_CASE("Minimap, health bar and retreat functions match Python on decoded gol
     CHECK(failures == 0);
 }
 
+// (앱으로서 설명) Pi 에서 프레임 한 장 판독 시간을 가늠하려고 평균·최대 시간을 출력한다(단언보다 측정 목적).
 TEST_CASE("Frame reading time per mode is reported") {
+    // (언어/문법 설명) 블록 안의 using 별칭: 이 TEST_CASE 안에서만 clock 이 steady_clock 을 뜻한다.
     using clock = std::chrono::steady_clock;
     std::vector<const GoldenCase*> frames;
     for (const auto& c : cases()) {
         if (c.expected.contains("analyze")) frames.push_back(&c);
     }
     REQUIRE(!frames.empty());
+    // (언어/문법 설명) duration<double, std::micro> 로 바꾸면 마이크로초 단위 실수 값을 얻는다.
     auto micros = [](clock::duration d) { return std::chrono::duration<double, std::micro>(d).count(); };
     double decode = 0;
     for (const auto* c : frames) {

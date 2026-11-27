@@ -1,3 +1,13 @@
+/*
+ * [파일 개요] src/state/world.cpp
+ * (앱으로서 설명) 월드 모델(GameState)의 구현입니다. 핵심은 apply() 하나로, 패킷 사건 종류(kind)마다 월드를 어떻게 바꾸는지 정합니다.
+ *   예: 맵 이동 → 객체 전부 비우기, 위치 갱신 → 좌표·이동 시각, 전투 진입 → battle=true 와 아군 목록, 결과 스냅숏 → 경험치·전투 종료.
+ * (개발지식을 위한 설명) std::variant 기반 사건 분기: PacketEvent.decoded 는 여러 사건 struct 중 하나를 담는 variant 이고,
+ *   std::get_if 로 "이 타입이면 포인터, 아니면 nullptr" 를 얻어 if-else 사슬로 처리합니다(타입 안전한 switch).
+ *   분기 순서·조건은 Python 원본과 똑같이 두었습니다(골든 테스트 tests/state/test_golden.cpp 가 비교).
+ * (언어/문법 설명) 이 파일에는 구조적 바인딩(auto [it, inserted]), if 초기화문(if (auto* i = ...; 조건)), std::erase_if(C++20),
+ *   참조 캡처 람다([&]) 가 나옵니다.
+ */
 // GameState 구현입니다(Python legacy/pi_app/world.py). 분기 순서와 조건은 원본과 같게 둔다.
 #include "state/world.hpp"
 
@@ -10,14 +20,14 @@ namespace pi::state {
 bool is_typed_monster(const Entity& entity) { return is_monster_type(entity.type_code); }
 
 Entity& EntityTable::get_or_insert(std::uint16_t id) {
-    auto [it, inserted] = entities_.try_emplace(id);
-    if (inserted) order_.push_back(id);
+    auto [it, inserted] = entities_.try_emplace(id);  // (언어/문법 설명) try_emplace 는 (반복자, 새로 넣었는지) pair 를 돌려준다. 구조적 바인딩으로 두 값을 받는다
+    if (inserted) order_.push_back(id);  // (개발지식을 위한 설명) 처음 넣을 때만 순서 배열에 기록해 삽입 순서를 보존한다
     return it->second;
 }
 
 Entity* EntityTable::find(std::uint16_t id) {
     auto it = entities_.find(id);
-    return it == entities_.end() ? nullptr : &it->second;
+    return it == entities_.end() ? nullptr : &it->second;  // (언어/문법 설명) &it->second 는 맵 안 값의 주소. 없으면 nullptr(널 포인터 리터럴)
 }
 
 const Entity* EntityTable::find(std::uint16_t id) const {
@@ -25,7 +35,7 @@ const Entity* EntityTable::find(std::uint16_t id) const {
     return it == entities_.end() ? nullptr : &it->second;
 }
 
-void EntityTable::assign(std::uint16_t id, const Entity& entity) { get_or_insert(id) = entity; }
+void EntityTable::assign(std::uint16_t id, const Entity& entity) { get_or_insert(id) = entity; }  // (언어/문법 설명) 참조를 돌려받아 그 자리에 바로 대입(복사 대입 연산자)
 
 void EntityTable::clear() {
     order_.clear();
@@ -59,6 +69,13 @@ void GameState::reset_character() {
     last_gains.clear();
 }
 
+/*
+ * (앱으로서 설명) 객체 좌표 갱신. 자동 사냥의 "최근 실제로 움직인 몬스터만 클릭" 규칙과 "다른 유저 교전 해제" 가 여기서 결정됩니다.
+ *   1) 늦게 도착한 옛 패킷(stamp < seen)은 무시. 2) 전투 밖이면 30초 안의 유형 기억 복원. 3) 좌표가 실제로 바뀌면 moved_at 갱신,
+ *   유지 시간이 지난 교전 신호 해제. 4) 좌표·수신 시각 기록.
+ * (개발지식을 위한 설명) 순서 역전(out-of-order) 방어: 네트워크 재조립 순서상 오래된 데이터가 나중에 올 수 있어 타임스탬프로 단조성을 지킵니다.
+ * (언어/문법 설명) raw_ident & 0xFFFF 는 하위 16비트만 남기는 비트 마스크. optional 끼리 != 비교는 "둘 다 없음" 도 같다고 봅니다.
+ */
 Entity& GameState::position(std::uint32_t raw_ident, std::optional<int> x, std::optional<int> y, double stamp) {
     const auto ident = static_cast<std::uint16_t>(raw_ident & 0xFFFF);
     Entity& entity = entities.get_or_insert(ident);
@@ -81,7 +98,7 @@ Entity& GameState::position(std::uint32_t raw_ident, std::optional<int> x, std::
         auto engaged = engagements.find(ident);
         // 다른 유저의 전투 종료는 해독된 이벤트가 없다. 관찰한 신호 유지 시간을 넘긴 뒤의 새 실제 이동이 있을 때만 교전 배제를 푼다.
         if (engaged != engagements.end() && stamp - engaged->second.stamp > engaged->second.hold_s)
-            engagements.erase(engaged);
+            engagements.erase(engaged);  // (언어/문법 설명) 반복자로 지우면 키로 다시 찾지 않는다
     }
     entity.x = x;
     entity.y = y;
@@ -108,6 +125,11 @@ void GameState::describe(const msg::EntityRef& detail, double stamp) {
     }
 }
 
+/*
+ * (앱으로서 설명) 사용자가 수동으로 전투를 시작했을 때 "방금 싸우러 간 몬스터 유형" 을 알아내, 이후 자동 사냥이 같은 유형을 노리게 합니다.
+ * (개발지식을 위한 설명) 후보가 정확히 하나일 때만 답하는 보수적 판정입니다. 확신이 없으면 모른다고 하는 것이 잘못된 자동 입력보다 안전합니다.
+ * (언어/문법 설명) for (const auto& [ident, paired_at] : map) 는 맵의 (키, 값) 쌍을 구조적 바인딩으로 순회합니다.
+ */
 std::optional<ConfirmedTarget> GameState::confirmed_battle_target(double stamp) const {
     if (!player) return std::nullopt;
     std::optional<std::uint16_t> found;
@@ -132,6 +154,7 @@ namespace {
 // is_login_transition 은 다른 세션의 패킷이라도 받아들이는 접속 전환 사건인지 봅니다.
 // 이미 세션이 있을 때 이전 연결의 늦은 패킷을 버리되, 재접속·캐릭터 전환 신호로는 새 세션을 열어야 하기 때문입니다.
 bool is_login_transition(const msg::Decoded& decoded) {
+    // (언어/문법 설명) std::holds_alternative<T>(variant): variant 가 지금 T 를 담고 있는지 bool 로 돌려준다
     return std::holds_alternative<msg::SecondaryLoginScreenCandidate>(decoded) ||
            std::holds_alternative<msg::CharacterSelectionCandidate>(decoded) ||
            std::holds_alternative<msg::GameEntryCandidate>(decoded) ||
@@ -143,7 +166,7 @@ bool is_login_transition(const msg::Decoded& decoded) {
 std::vector<msg::EntityRef> joined(const std::vector<msg::EntityRef>& embedded,
                                    const std::vector<msg::EntityRef>& compact) {
     std::vector<msg::EntityRef> all;
-    all.reserve(embedded.size() + compact.size());
+    all.reserve(embedded.size() + compact.size());  // (언어/문법 설명) reserve: 미리 용량을 잡아 insert 중 재할당을 피한다
     all.insert(all.end(), embedded.begin(), embedded.end());
     all.insert(all.end(), compact.begin(), compact.end());
     return all;
@@ -151,6 +174,15 @@ std::vector<msg::EntityRef> joined(const std::vector<msg::EntityRef>& embedded,
 
 }  // namespace
 
+/*
+ * (앱으로서 설명) 서버(8000번 포트)가 보낸 패킷 사건 하나를 월드에 반영합니다. 세션이 바뀌면(재접속) 로그인·캐릭터 전환 신호일 때만 새 세션으로
+ *   받아들이고 캐릭터 상태를 비웁니다. 그 뒤 사건 타입마다 분기합니다(맵 이동, 위치, 상세, 이름, 객체 무효화, 교전 짝, 대기 신호, 로스터,
+ *   전투 참가자, 전투 진입·종료, 포만감, 결과 스냅숏). 마지막으로 객체 목록이 들어 있는 사건의 상세를 일괄 반영합니다.
+ * (개발지식을 위한 설명) 교전 짝 판정은 "시간 근접성(20ms 안)" 으로 두 패킷을 이어 의미를 추론하는 휴리스틱입니다. 프로토콜 문서가 없는
+ *   리버스 엔지니어링에서 자주 쓰는 방식이고, 그래서 사건 이름에 _candidate(후보)가 붙어 있습니다.
+ * (언어/문법 설명) std::get_if<T>(&variant) 는 variant 의 주소를 받아 T 를 담고 있으면 T* 를, 아니면 nullptr 를 돌려줍니다.
+ *   else if (auto* p = std::get_if<...>(&decoded)) 는 "선언과 동시에 검사" 하는 if 문입니다.
+ */
 void GameState::apply(const msg::PacketEvent& event) {
     const auto& meta = event.meta;
     const auto& decoded = event.decoded;
@@ -216,6 +248,7 @@ void GameState::apply(const msg::PacketEvent& event) {
         wait_signals.erase(ident);
         paired_wait_signals.erase(ident);
         engagements.erase(ident);
+    // (언어/문법 설명) if 초기화문(C++17): "if (선언; 조건)". 선언한 i 는 이 if-else 사슬 안에서만 보인다. >> 16 은 상위 16비트를 꺼내는 시프트
     } else if (auto* i = std::get_if<msg::EntityIdCandidate>(&decoded); i && (i->id_u32 >> 16) == 1) {
         // 필드는 짧은 묶음 안에서 유저 ID, 이어서 몬스터 ID 를 보낸다. 상위 16비트 1 인 ID 패킷만 이 신호로 본다.
         const std::uint16_t ident = i->id_low16;
@@ -224,7 +257,7 @@ void GameState::apply(const msg::PacketEvent& event) {
             (player && ident == *player) || (entity && is_user_type(entity->type_code)) ||
             (0 < ident && ident < 0x8000 && (entity == nullptr || !entity->type_code || is_user_type(entity->type_code)));
         if (actor_like) {
-            pending_wait_actor = std::make_pair(ident, stamp);
+            pending_wait_actor = std::make_pair(ident, stamp);  // (앱으로서 설명) 유저 ID 를 기억해 두고 바로 뒤에 올 몬스터 ID 를 기다린다
         } else if (((ident & 0x8000) || (entity && is_typed_monster(*entity))) && pending_wait_actor) {
             // 몬스터 ID 가 유저 ID 뒤 20ms 안에 오면 그 유저와 교전을 시작한 것으로 보고 11초 유지한다.
             auto [actor, seen] = *pending_wait_actor;
@@ -272,7 +305,8 @@ void GameState::apply(const msg::PacketEvent& event) {
             if (code) allies.push_back(code);
         // 진입 패킷에 아군 목록이 없으면 15초 안의 로스터로 대신하고, 15초 넘은 상대 정보는 버린다.
         if (allies.empty() && stamp - roster_time <= ROSTER_VALID_SECONDS) allies = pending_roster;
-        std::erase_if(opponents, [&](const auto& item) { return !(stamp - item.second <= ROSTER_VALID_SECONDS); });
+        std::erase_if(opponents, [&](const auto& item) { return !(stamp - item.second <= ROSTER_VALID_SECONDS); });  // (언어/문법 설명) std::erase_if(C++20): 조건이 참인 원소를 컨테이너에서 지운다. [&] 는 바깥 변수(stamp)를 참조로 캡처, const auto& 매개변수는 제네릭 람다
+        // (앱으로서 설명) 전투 전 포만감을 기록해 전투 뒤 변화와 비교한다
         satiety_before = satiety;
         satiety_after.reset();
     } else if (std::holds_alternative<msg::BattleEndCandidate>(decoded) ||

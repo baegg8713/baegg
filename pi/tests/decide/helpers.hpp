@@ -220,11 +220,11 @@ inline Observation obs(double stamp, std::optional<msg::PointF> center,
     return Observation{stamp, center, std::move(groups)};
 }
 
-// actor_at 은 기준점 (x,y) 위 129px 에 106×6 체력바 하나가 있는 장면입니다(Python actor_at).
+// actor_at 은 기준점 (x,y) 위 126px 에 106×6 체력바 하나가 있는 장면입니다(Python actor_at).
 // (앱으로서 설명) 전투 화면에서 아군/적 체력바 하나가 보이는 상황을 판독 결과 형태로 만든다. 조준 계산 테스트의 입력이다.
 inline msg::BattleScene actor_at(int x = 640, int y = 360) {
     msg::BattleScene scene;
-    scene.bars.push_back(msg::HealthBar{x - 53, y - 129, 106, 6, msg::PointF{double(x), double(y)}});
+    scene.bars.push_back(msg::HealthBar{x - 53, y - 126, 106, 6, msg::PointF{double(x), double(y)}});
     return scene;
 }
 

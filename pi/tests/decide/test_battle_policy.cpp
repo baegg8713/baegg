@@ -128,8 +128,10 @@ TEST_CASE("rejection notice requests a single twenty second recording") {
     REQUIRE(request.recording);
     CHECK(*request.recording == static_cast<std::int64_t>(100 * 1e9));
     CHECK(f.logged("전투 불가 패킷 · 20 FPS로 20초 저장"));
-    f.bus.publish(msg::RejectionNoticeSeen{4, 0, 1000});
+    CHECK(f.logged("0x30DE [전투 거부(4,0)]"));
+    f.bus.publish(msg::RejectionNoticeSeen{3, 1, 1001});
     f.tick(120.9);
+    CHECK(f.logged("0x30DE [전투 거부(3,1)]"));
     CHECK(f.engine.frame_policy().policy_id == request.policy_id);
     CHECK(f.engine.frame_policy().recording == request.recording);
     CHECK(f.engine.frame_policy().record_until_mono == 121);
@@ -138,43 +140,238 @@ TEST_CASE("rejection notice requests a single twenty second recording") {
     CHECK(f.logged("전투 불가 영상 저장 요청 종료"));
 }
 
-// (앱으로서 설명) 거절 14 는 가장 강한 안전장치다: 실행 중 입력을 취소하고 사냥을 끄며, 사용자가 사냥을 다시 켤 때까지 모든 입력을 거부한다.
-TEST_CASE("rejection 14 stops all automation until the user rearms the hunter") {
+// (앱으로서 설명) 거절 14 처리가 실패해도 이전에 켜져 있던 자동 사냥을 복원한다.
+TEST_CASE("rejection 14 pauses automation and restores it after processing") {
     PolicyFixture f;
+    f.hid(true, true, true);
     f.engine.hunter().enabled = true;
     f.bus.publish(msg::RejectionNoticeSeen{4, 0, 1001});
     f.publish_state();
     CHECK(f.engine.hunter().enabled);
-    f.bus.publish(msg::BattleRejected{14, 1001});
+    f.bus.publish(msg::BattleRejected{14, 1001, 100});
     f.state.rejected = true;
     f.publish_state();
     CHECK(f.engine.rejection_paused());
     CHECK(f.cancels.size() == 1);
     CHECK_FALSE(f.engine.hunter().enabled);
+    CHECK(f.reason_requests.empty());
+    f.tick(100.999);
+    CHECK(f.reason_requests.empty());
+    f.tick(101);
+    REQUIRE_FALSE(f.submits.empty());
+    CHECK(f.submits.last().owner == msg::InputOwner::Trigger);
+    CHECK(f.submits.last().steps ==
+          json::array({json{{"goto", {{"x", 1400}, {"y", 200}}}}, json{{"wait", 100}}}));
+    CHECK(f.reason_requests.empty());
+    f.finish(ok_result());
     CHECK(f.reason_requests.size() == 1);
-    CHECK(f.logged("전투 거절 14 · 입력 중단 · 게임에서 직접 확인한 뒤 자동 우클릭을 다시 켜세요."));
+    CHECK(f.logged("1초 뒤 커서를 (1400, 200)으로 이동하고 사진과 공지 처리를 시작합니다."));
+    CHECK(f.logged("사진 촬영 전 커서 이동 완료 · (1400, 200) · 사진 요청"));
     const auto refused = f.command(msg::RunSequence{0, json::array({json{{"keyboard", "e"}}})});
     CHECK_FALSE(refused.ok);
     CHECK(refused.error == "게임에서 직접 확인한 뒤 자동 우클릭을 다시 켜세요.");
-    f.engine.mapping().x_coeff = std::array<double, 3>{1, 0, 0};
-    f.engine.mapping().y_coeff = std::array<double, 3>{0, 1, 0};
-    f.hid(true, true, true);
-    CHECK(f.command(msg::StartHunting{0, 0}).ok);
+    f.bus.publish(msg::ReasonFrameProcessed{false, "테스트 실패"});
+    f.bus.dispatch();
     CHECK_FALSE(f.engine.rejection_paused());
     CHECK(f.engine.hunter().enabled);
     CHECK(f.acknowledged.size() == 1);
+    CHECK(f.logged("전투 거절 14 처리 실패 · 테스트 실패 · 자동 우클릭 재활성화"));
 }
 
-// (앱으로서 설명) 거절 14 마다 원인 사진을 한 장씩 요청하고, 다른 거절 코드는 무시한다.
-TEST_CASE("every rejection 14 requests one reason photo even while already paused") {
-    PolicyFixture f;
-    for (int round = 0; round < 2; ++round) {
-        f.bus.publish(msg::BattleRejected{14, 1001});
+TEST_CASE("field login arms hunting before HID and mapping and respects an explicit stop") {
+    EngineFixture f;
+    msg::StateCause packet;
+    packet.unix_s = 100;
+    f.publish_state(packet);
+    f.tick(100);
+    REQUIRE(f.engine.hunter().enabled);
+    CHECK(f.submits.empty());
+    REQUIRE(f.command(msg::StopInputs{}).ok);
+    f.hid(true, true, true);
+    f.publish_state(packet);
+    f.tick(101);
+    CHECK_FALSE(f.engine.hunter().enabled);
+    CHECK(f.submits.empty());
+}
+
+TEST_CASE("mobile manual mode owns input across battles until explicitly released") {
+    EngineFixture f;
+    using Action = msg::MobileCommand::Action;
+    f.hid(true, true, true);
+    f.engine.mapping().x_coeff = std::array<double,3>{1,0,0};
+    f.engine.mapping().y_coeff = std::array<double,3>{0,1,0};
+    auto sequence = json::array({json{{"keyboard","g"}}});
+    REQUIRE_FALSE(f.command(msg::MobileCommand{0, Action::Sequence, sequence}).ok);
+    REQUIRE(f.command(msg::MobileCommand{0, Action::Begin, {}}).ok);
+    f.state.battle = true;
+    f.state.battle_number = 1;
+    f.state.battle_entered_mono = 10;
+    f.publish_state();
+    f.tick(30);
+    CHECK(f.submits.empty());
+    f.bus.publish(msg::BattleRejected{14, 30, 30});
+    f.tick(32);
+    CHECK_FALSE(f.engine.rejection_paused());
+    CHECK(f.submits.empty());
+    REQUIRE(f.command(msg::MobileCommand{0, Action::Sequence, sequence}).ok);
+    CHECK(f.submits.last().steps == sequence);
+    auto cancels_before_end = f.cancels.size();
+    REQUIRE(f.command(msg::MobileCommand{0, Action::End, {}}).ok);
+    CHECK(f.cancels.size() == cancels_before_end + 1);
+    CHECK(f.engine.hunter().enabled);
+    CHECK_FALSE(f.command(msg::MobileCommand{0, Action::Sequence, sequence}).ok);
+}
+
+TEST_CASE("mobile viewing lease and delayed battle alarm expire independently") {
+    EngineFixture f;
+    bus::Recorder<msg::RejectionAlarm> alarms{f.bus};
+    f.command(msg::SetVideoMode{0,"무시",0});
+    f.state.waiting_since = 10;
+    f.publish_state();
+    f.tick(10);
+    f.bus.publish(msg::MobileViewing{});
+    f.tick(10.1);
+    REQUIRE(f.engine.frame_policy().rate >= 20);
+    f.tick(17.9);
+    CHECK(f.engine.frame_policy().rate == 0);
+    REQUIRE(alarms.empty());
+    f.tick(18);
+    f.tick(20);
+    REQUIRE(alarms.size() == 1);
+}
+
+TEST_CASE("one login sends Tab once and counts only its confirmed retreats") {
+    EngineFixture f;
+    bus::Recorder<msg::HuntingSessionEnded> summaries{f.bus};
+    f.hid(true, true, true);
+    msg::StateCause packet;
+    packet.unix_s = 100;
+    f.publish_state(packet);
+    f.tick(100);
+    for (int number = 1; number <= 2; ++number) {
+        const double start = 100 + 10 * number;
+        f.state.battle_number = number;
+        f.state.battle_entered_mono = start;
+        f.state.battle = true;
         f.publish_state();
-        CHECK(f.reason_requests.size() == static_cast<std::size_t>(round + 1));
-        CHECK_FALSE(f.engine.rejection_recording());
+        auto before = f.submits.size();
+        f.tick(start);
+        if (number == 1) {
+            REQUIRE(f.submits.size() == before + 1);
+            CHECK(f.submits.last().steps == json::array({json{{"keyboard", "tab"}}}));
+            f.finish(ok_result());
+        } else CHECK(f.submits.size() == before);
+        auto* plan = f.engine.battle_camera();
+        REQUIRE(plan);
+        plan->finished = true;
+        plan->retreat_stage = RetreatStage::Click;
+        plan->retreat_input_ok = true;
+        plan->timeout_reason = "퇴각 재시도";
+        plan->completed_targets = number == 1;
+        f.tick(start + 1);
+        REQUIRE(plan->retreat_stage == RetreatStage::Confirm);
+        f.finish(ok_result());
+        f.state.battle = false;
+        f.publish_state();
+        f.tick(start + 2);
+        msg::BattleEnded end{"test", {}, {}, start + 2, number};
+        f.bus.publish(end);
+        f.bus.publish(end);
+        f.publish_state();
     }
+    f.bus.publish(msg::Shutdown{});
+    f.bus.dispatch();
+    REQUIRE(summaries.size() == 1);
+    CHECK(summaries.last().normal == 1);
+    CHECK(summaries.last().abnormal == 1);
+}
+
+TEST_CASE("local rejection test starts the photo workflow and emits a separate alarm") {
+    EngineFixture f;
+    bus::Recorder<msg::RejectionAlarm> alarms{f.bus};
+    f.hid(true, true, true);
+    f.tick(100);
+    REQUIRE(f.command(msg::TestRejection14{}).ok);
+    CHECK(alarms.size() == 1);
     CHECK(f.engine.rejection_paused());
+    f.tick(101.1);
+    REQUIRE(f.submits.size() == 1);
+    f.finish(ok_result());
+    CHECK(f.reason_requests.size() == 1);
+    f.bus.publish(msg::RejectionNoticeSeen{3, 1, 101.2});
+    f.publish_state();
+    CHECK(alarms.size() == 2);
+}
+
+TEST_CASE("reconnect waits for logout, fresh snapshot and script success before login input") {
+    EngineFixture f;
+    f.hid(true, true, true);
+    f.engine.mapping().x_coeff = std::array<double, 3>{10, 0, 500};
+    f.engine.mapping().y_coeff = std::array<double, 3>{0, 5, 400};
+    auto step = json::array({json{{"keyboard", "g"}}});
+    int first_reads = 0, second_reads = 0;
+    f.engine.configure_reconnect(60, [&] { ++first_reads; return step; },
+        [&] { ++second_reads; return step; }, {"python3", "test.py"});
+    bus::Recorder<msg::RequestReconnectFrame> photos{f.bus};
+    bus::Recorder<msg::ProcessReconnectFrame> scripts{f.bus};
+    f.tick(10);
+    msg::StateCause cause;
+    cause.unix_s = 100;
+    f.publish_state(cause);
+    f.tick(11);
+    REQUIRE(f.engine.hunter().enabled);
+    CHECK(first_reads == 0);
+    f.tick(70);
+    REQUIRE(f.submits.size() == 1);
+    CHECK(first_reads == 1);
+    CHECK(photos.empty());
+    f.finish(ok_result());
+    REQUIRE(photos.size() == 1);
+    msg::FrameReceived frame;
+    frame.reconnect = photos.last().id;
+    frame.game_visible = true;
+    frame.jpeg = msg::make_bytes({1, 2});
+    f.bus.publish(frame);
+    f.tick(71);
+    REQUIRE(scripts.size() == 1);
+    CHECK(f.submits.size() == 1);
+    CHECK(second_reads == 0);
+    step = json::array({json{{"keyboard", "e"}}});
+    SECTION("script failure stops before reading the next sequence") {
+        f.bus.publish(msg::ReconnectScriptFinished{photos.last().id, false});
+        f.tick(72);
+        CHECK(second_reads == 0);
+        CHECK(f.submits.size() == 1);
+    }
+    SECTION("script success loads the updated sequence") {
+        f.bus.publish(msg::ReconnectScriptFinished{photos.last().id, true});
+        f.tick(72);
+        REQUIRE(f.submits.size() == 2);
+        CHECK(second_reads == 1);
+        CHECK(f.submits.last().steps == step);
+    }
+}
+
+TEST_CASE("rejection 14 requests one reason photo per completed workflow") {
+    PolicyFixture f;
+    f.hid(true, true, true);
+    f.bus.publish(msg::BattleRejected{14, 1001, 100.0});
+    f.publish_state();
+    f.bus.publish(msg::BattleRejected{14, 1001, 100.1});
+    f.publish_state();
+    f.tick(101.1);
+    CHECK(f.reason_requests.empty());
+    f.finish(ok_result());
+    CHECK(f.reason_requests.size() == 1);
+    CHECK(f.engine.rejection_paused());
+    f.bus.publish(msg::ReasonFrameProcessed{false, "테스트 실패"});
+    f.bus.dispatch();
+    f.bus.publish(msg::BattleRejected{14, 1001, 102.0});
+    f.publish_state();
+    f.tick(103.0);
+    CHECK(f.reason_requests.size() == 1);
+    f.finish(ok_result());
+    CHECK(f.reason_requests.size() == 2);
     // 다른 거절 코드는 사진도 정지도 요청하지 않는다.
     PolicyFixture other;
     other.bus.publish(msg::BattleRejected{3, 1001});

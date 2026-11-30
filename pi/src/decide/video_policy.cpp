@@ -31,6 +31,7 @@ std::optional<msg::FramePolicy> VideoPolicy::update(const VideoInput& input) {
         reading = input.has_pattern ? msg::ReadingMode::Camera : msg::ReadingMode::Pattern;
         if (input.retreat) reading = msg::ReadingMode::Retreat;
     }
+    if (!input.battle_active && input.portraits) { rate = 2; reading = msg::ReadingMode::Portraits; }
     msg::FrameKey key{input.battle_key.capture_epoch, input.battle_key.session.value_or(0),  // (언어/문법 설명) FrameKey 를 중괄호로 필드 순서대로 초기화. session 은 optional 이라 value_or(0).
                       input.battle_key.battle_number, display_stage_text(input.stage), input.mode, input.shot};
     // '사진 한 장'은 shot 번호가 바뀔 때만 새 요청 키를 만든다.
@@ -43,6 +44,7 @@ std::optional<msg::FramePolicy> VideoPolicy::update(const VideoInput& input) {
     }
     // 전투 불가 기록 중에는 다른 요청보다 기록 FPS 를 우선한다.
     if (input.recording) rate = kRejectionRecordFps;
+    if (input.mobile_viewing && rate < 20) rate = 20;
     msg::FramePolicy next = current_;  // (언어/문법 설명) 지금 조건을 복사한 뒤 필요한 필드만 바꿔 새 조건을 만든다(policy_id 는 아래에서 결정).
     next.key = key;
     next.rate = rate;

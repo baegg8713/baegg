@@ -230,6 +230,47 @@ std::vector<WhiteBox> find_white_boxes(const cv::Mat& roi) {
         }
         if (std::popcount(sides) >= 3) boxes.push_back({cv::Rect(x, y, w, h), sides});  // (언어/문법 설명) std::popcount: 켜진 비트 수 = 확인된 변의 수
     }
+    if (!boxes.empty()) return boxes;
+
+    // A single full edge admits two rectangles. Use the map boundary and
+    // independent white pixels on the other three edges to distinguish them.
+    constexpr int viewport_width = 64;
+    const cv::Rect image(0, 0, width, height);
+    for (int i = 1; i < n; ++i) {
+        const int x = stats.at<int>(i, cv::CC_STAT_LEFT);
+        const int y = stats.at<int>(i, cv::CC_STAT_TOP);
+        const int w = stats.at<int>(i, cv::CC_STAT_WIDTH);
+        const int h = stats.at<int>(i, cv::CC_STAT_HEIGHT);
+        const bool horizontal_edge = std::abs(w - viewport_width) <= 2 && h <= 5;
+        const bool vertical_edge = std::abs(h - kViewportHeight) <= 2 && w <= 5;
+        if (!horizontal_edge && !vertical_edge) continue;
+        // Even-length opening kernels displace a line by one pixel along its axis.
+        const int ex = horizontal_edge ? x - 1 : x + (w - 1) / 2;
+        const int ey = vertical_edge ? y - 1 : y + (h - 1) / 2;
+        std::vector<WhiteBox> candidates;
+        std::vector<int> support;
+        for (bool reverse : {false, true}) {
+            cv::Rect rect(ex - (vertical_edge && reverse ? viewport_width - 1 : 0),
+                          ey - (horizontal_edge && reverse ? kViewportHeight - 1 : 0),
+                          viewport_width, kViewportHeight);
+            const cv::Point2f center(rect.x + 31.5f, rect.y + 22.f);
+            if (cv::pointPolygonTest(kDiamond, center, false) < 0) continue;
+            int count = 0;
+            for (int dy = 0; dy < rect.height; ++dy) {
+                for (int dx = 0; dx < rect.width; ++dx) {
+                    if (dx && dx != rect.width-1 && dy && dy != rect.height-1) continue;
+                    const cv::Point pixel(rect.x+dx, rect.y+dy);
+                    if ((horizontal_edge ? std::abs(pixel.y-ey) : std::abs(pixel.x-ex)) <= 3) continue;
+                    if (image.contains(pixel) && white.at<unsigned char>(pixel)) ++count;
+                }
+            }
+            candidates.push_back({rect, horizontal_edge ? (reverse ? kBottom : kTop) : (reverse ? kRight : kLeft)});
+            support.push_back(count);
+        }
+        if (candidates.size() == 1) boxes.push_back(candidates.front());
+        else if (candidates.size() == 2 && std::abs(support[0]-support[1]) >= 5)
+            boxes.push_back(candidates[support[1] > support[0]]);
+    }
     return boxes;
 }
 
@@ -486,6 +527,12 @@ msg::CameraReading observe_camera(const cv::Mat& roi, const std::vector<int>& di
         // 네 변이 다 보이거나 크기가 정상 사각형(약 64×45)과 같으면 경계 중앙을 그대로 쓴다.
         if (std::popcount(sides) == 4 || (62 <= r.width && r.width <= 66 && 43 <= r.height && r.height <= 47)) {
             reading.center = msg::PointF{r.x + (r.width - 1) / 2.0, r.y + (r.height - 1) / 2.0};
+        } else if (43 <= r.height && r.height <= 47 && r.width < 64 &&
+                   ((sides == (kTop | kBottom | kLeft) && r.br().x == roi.cols) ||
+                    (sides == (kTop | kBottom | kRight) && r.x == 0))) {
+            // 좌우 ROI 경계에 잘린 시야는 보이는 세 변과 정상 폭 64px로 복원한다.
+            const double cx = (sides & kLeft) ? r.x + 31.5 : r.br().x - 1 - 31.5;
+            reading.center = msg::PointF{cx, r.y + (r.height - 1) / 2.0};
         } else if (sides == (kTop | kLeft | kRight) && r.y + r.height == roi.rows && r.height <= kViewportHeight) {
             // ROI 아래 경계에 닿아 아래 변만 잘린 경우는 정상 높이로 중앙 y 를 추정한다.
             reading.center = msg::PointF{r.x + (r.width - 1) / 2.0, r.y + (kViewportHeight - 1) / 2.0};

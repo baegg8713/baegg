@@ -236,3 +236,48 @@ TEST_CASE("Retreat mode reports the overlay with the Python detail text") {
     CHECK(nothing.retreat == msg::RetreatOverlay::NoOverlay);
     CHECK(nothing.detail == "퇴각 메뉴·확인창 미검출");
 }
+
+TEST_CASE("camera reconstructs the missing side at either horizontal ROI boundary") {
+    for (int x : {-13, 168}) {
+        auto roi = blank_roi();
+        cv::rectangle(roi, cv::Rect(x, 35, 64, 45), kGray, 1);
+        const auto read = vision::observe_camera(roi);
+        REQUIRE(read.center);
+        CHECK(read.center->x == Approx(x+31.5).margin(1));
+        CHECK(read.center->y == Approx(57).margin(1));
+    }
+}
+
+TEST_CASE("one full horizontal or vertical viewport edge identifies a unique map center") {
+    auto roi = blank_roi();
+    cv::line(roi, {85, 18}, {148, 18}, kGray);
+    auto reading = vision::observe_camera(roi);
+    REQUIRE(reading.center);
+    CHECK(reading.center->x == Approx(116.5).margin(1));
+    CHECK(reading.center->y == Approx(40).margin(1));
+    roi = blank_roi();
+    cv::line(roi, {60, 39}, {60, 83}, kGray);
+    reading = vision::observe_camera(roi);
+    REQUIRE(reading.center);
+    CHECK(reading.center->x == Approx(91.5).margin(1));
+    CHECK(reading.center->y == Approx(61).margin(1));
+    roi = blank_roi();
+    cv::line(roi, {85, 61}, {148, 61}, kGray);
+    CHECK_FALSE(vision::observe_camera(roi).center);
+}
+
+TEST_CASE("field portrait strip distinguishes a hidden panel, dim faces and living low HP faces") {
+    auto frame = blank_frame();
+    auto read = [&] { return vision::classify_decoded(frame, msg::ReadingMode::Portraits).portraits; };
+    CHECK(read() == msg::PortraitStatus::Hidden);
+    cv::rectangle(frame, cv::Rect(163,5,69,32), cv::Scalar::all(110), cv::FILLED);
+    CHECK(read() == msg::PortraitStatus::LeaderDead);
+    cv::rectangle(frame, cv::Rect(173,10,24,12), cv::Scalar::all(240), cv::FILLED);
+    CHECK(read() == msg::PortraitStatus::Alive);
+    cv::rectangle(frame, cv::Rect(163,44,69,32), cv::Scalar::all(110), cv::FILLED);
+    CHECK(read() == msg::PortraitStatus::MemberDead);
+    cv::rectangle(frame, cv::Rect(165,77,20,2), cv::Scalar(30,30,220), cv::FILLED);
+    CHECK(read() == msg::PortraitStatus::Alive);
+    frame.rowRange(0,42).setTo(cv::Scalar::all(0));
+    CHECK(read() == msg::PortraitStatus::LeaderDead);
+}

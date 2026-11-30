@@ -42,6 +42,7 @@ struct Battle {
 
     // (언어/문법 설명) explicit 생성자: Battle b = 3.0; 같은 암묵적 변환을 막는다.
     explicit Battle(double now, bool zero_lead = true) {
+        settings.data["hp_offset_px"] = 180; // 테스트 체력바 아래 120 프레임 px
         if (zero_lead)
             for (auto& target : settings.data["targets"]) target["lead_px"] = 0;
         plan = std::make_unique<BattleCamera>(BattleKey{1, 1, 1}, now, settings);
@@ -84,6 +85,16 @@ TEST_CASE("plan_approach presses an arrow only to bring the projected target int
         CHECK(*move == ApproachMove{c.expected, 50, std::nullopt});
     }
     CHECK_FALSE(plan_approach(P(840, 420), {}, {}, 50));
+    // At three o'clock left and down are needed, even though the vertical overflow is larger.
+    const auto inward = plan_approach(P(310, 900), {}, {}, 50, false, P(176, 61));
+    REQUIRE(inward);
+    CHECK(inward->arrow == "down");
+    const auto tied = plan_approach(P(320-15.5, 516), {}, {}, 50, false, P(176,61));
+    REQUIRE(tied);
+    CHECK(tied->arrow == "left");
+    const auto alternate = plan_approach(P(310, 900), {}, {"left"}, 50, false, P(176, 61));
+    REQUIRE(alternate);
+    CHECK(alternate->arrow == "down");
 }
 
 // (앱으로서 설명) 전투 시작 시퀀스: q, 6 을 누른 뒤 내 진영 안쪽 지점을 우클릭한다.
@@ -97,9 +108,30 @@ TEST_CASE("startup sequence presses q and six then right clicks the inward point
         const auto sequence = battle.next(std::nullopt, 1);
         REQUIRE(sequence);
         validate(*sequence);
-        CHECK(non_wait(*sequence) == json::array({json{{"keyboard", "q"}}, json{{"keyboard", "6"}},
+        const std::map<int, std::string> inward{{3, "left"}, {6, "up"}, {9, "right"}, {12, "down"}};
+        CHECK(sequence->at(1) == json{{"wait", 100}});
+        CHECK(non_wait(*sequence) == json::array({json{{"keydown", inward.at(me)}}, json{{"keyup", inward.at(me)}},
+                                                  json{{"goto", {{"x", xy.first}, {"y", xy.second}}}},
+                                                  json{{"keyboard", "q"}}, json{{"keyboard", "6"}},
                                                   json{{"goto", {{"x", xy.first}, {"y", xy.second}}}},
                                                   json{{"click", 1}}}));
+    }
+}
+
+TEST_CASE("an opening without a camera center never sends an inward recovery on fresh frames") {
+    for (auto [side, arrow] : std::map<int, std::string>{{3, "left"}, {6, "up"}, {9, "right"}, {12, "down"}}) {
+        Battle battle(1);
+        battle->set_pattern(side, {side == 6 ? 3 : 6}, {P(175, 61)}, obs(1, std::nullopt));
+        REQUIRE(battle.next(std::nullopt, 1));
+        battle.submit();
+        battle.finish(ok_result());
+        CHECK_FALSE(battle.next(obs(1.1, std::nullopt), 1.2));
+        CHECK_FALSE(battle.next(obs(1.3, std::nullopt), 1.3));
+        CHECK_FALSE(battle.next(obs(1.3, std::nullopt), 1.55));
+        CHECK_FALSE(battle.next(obs(1.55, std::nullopt), 1.55));
+        CHECK_FALSE(battle.next(obs(1.8, std::nullopt), 1.8));
+        CHECK_FALSE(battle.next(obs(2.2, std::nullopt), 2.2));
+        CHECK(battle->stalled(7.1));
     }
 }
 
@@ -238,13 +270,15 @@ TEST_CASE("saved battle inputs apply to each group without replacing queued inpu
         data["targets"][index]["attack"] = json::array({json{{"keyboard", "e"}}, json{{"wait", 2100 + index}}});
     }
     save(data);
-    CHECK((*battle.next(std::nullopt, 1))[1] == json{{"wait", 29}});
+    CHECK((*battle.next(std::nullopt, 1))[7] == json{{"wait", 29}});
 
     const std::vector<int> order = *battle->groups;
     for (std::size_t index = 0; index < order.size(); ++index) {
         const auto target = points.at(order[index]);
         const double frame_time = 2 + index * 5.0;
-        const auto move = battle.next(obs(frame_time, own, opening), frame_time);
+        // 한 방향키가 움직인 축만 달라지는 두 관측 프레임을 공급한다.
+        const auto before = order[index] == 12 ? own : P(own.x, target.y);
+        const auto move = battle.next(obs(frame_time, before, opening), frame_time);
         REQUIRE(move);
         CHECK((*move)[1] == json{{"wait", data["targets"][index]["pan_ms"]}});
         battle.submit();
@@ -347,9 +381,9 @@ TEST_CASE("watchdog retreat moves to the next step without frames only after a s
 TEST_CASE("opening search uses each fresh frame only once") {
     Battle battle(1);
     const auto frame = obs(1.05, std::nullopt);
-    CHECK((*battle.next(frame, 1.05))[0] == json{{"keydown", "left"}});
+    CHECK_FALSE(battle.next(frame, 1.05));
     CHECK_FALSE(battle.next(frame, 1.10));
-    CHECK((*battle.next(obs(1.15, std::nullopt), 1.15))[0] == json{{"keydown", "right"}});
+    CHECK_FALSE(battle.next(obs(1.15, std::nullopt), 1.15));
     CHECK_FALSE(battle.next(obs(1.2, P(100, 60)), 1.2));
     CHECK(battle.next(std::nullopt, 9) == retreat_open());
 }
@@ -557,4 +591,42 @@ TEST_CASE("camera aims once at the average of the visible monsters") {
     CHECK(battle.next(obs(2, camera, opening), 2, scene) == attack_at(1260, 564));
     CHECK(battle->last_aim["aim_segment"][1] == point_json(P(840, 376)));
     CHECK(battle->last_aim["matched_health_bars"].size() == 2);
+}
+
+TEST_CASE("battle inputs upgrade and both edited opening stages run in order") {
+    Battle battle(1);
+    auto saved = battle.settings.data;
+    saved.erase("opening");
+    saved.erase("hp_offset_px");
+    saved["start"] = json::array({json{{"keyboard", "2"}}});
+    auto upgraded = upgrade_battle_inputs(saved);
+    CHECK(upgraded.at("hp_offset_px") == 100);
+    CHECK(upgraded.at("start") == saved.at("start"));
+    upgraded["opening"]["3"] = json::array({json{{"keyboard", "w"}}});
+    validate_battle_inputs(upgraded);
+    battle.settings.data = upgraded;
+    battle->set_pattern(3, {6}, {P(175,61)}, obs(1, P(175,61)));
+    CHECK(battle.next(std::nullopt, 1) == join_steps(upgraded["opening"]["3"], saved["start"]));
+}
+TEST_CASE("a single visible flank can trigger an attack on a spread group") {
+    Battle battle(1);
+    const auto camera = P(117,61);
+    const Groups groups{{3,{P(120,61),P(138,61)}},{9,{P(65,61)}}};
+    battle->set_pattern(9, {3}, {P(65,61)}, obs(1,camera,groups));
+    REQUIRE(battle.next(std::nullopt,1));
+    CHECK(battle.next(obs(2,camera,groups),2,actor_at(686,360)) == attack_at(1029,540));
+}
+
+TEST_CASE("aim uses the saved desktop pixel distance below the HP bar") {
+    for (int offset : {100, 160}) {
+        Battle battle(1);
+        battle.settings.data["hp_offset_px"] = offset;
+        const auto center = P(117,61);
+        const Groups groups{{9,{P(70,61)}},{3,{center}}};
+        battle->set_pattern(9, {3}, {P(70,61)}, obs(1,center,groups));
+        REQUIRE(battle.next(std::nullopt,1));
+        auto scene = actor_at();
+        scene.bars.front().y = 294; // HP바 하단 300 frame px = 450 desktop px
+        CHECK(battle.next(obs(2,center,groups),2,scene) == attack_at(960,450+offset));
+    }
 }

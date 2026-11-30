@@ -26,6 +26,7 @@
 
 #include "decide/input_port.hpp"  // (개발지식을 위한 설명) input_port.hpp: Hunter 가 아는 유일한 "밖" - 제출/취소 함수만 있는 추상 통로.
 #include "decide/random.hpp"
+#include "messages/frame.hpp"
 #include "decide/screen_mapping.hpp"
 #include "decide/targeting.hpp"
 #include "messages/hid.hpp"
@@ -51,6 +52,7 @@ inline constexpr double kClickJitterSeconds = .05;
 // combat_setup_sequence 는 전투모드 확인 뒤 한 번 누르는 키(F) 시퀀스입니다.
 // 전투모드 확인 후 F 를 눌러야 몬스터 선택을 시작한다(README). 전투모드 epoch 마다 한 번만 보낸다.
 nlohmann::json combat_setup_sequence();
+nlohmann::json notification_sequence();
 
 // field_recovery_prefix 는 필드 정체 복구 때 포만감 시퀀스 앞에 붙이는 입력(Esc → 2초 → Esc → 250ms)입니다.
 // 열린 창·메뉴가 클릭을 가로막아 사냥이 멈춘 상태를 풀려는 것으로 보인다.
@@ -78,7 +80,7 @@ struct CharacterKey {
 // FieldAction 은 진행 중 제출의 종류입니다(Python field_action, 우클릭이면 None).
 // 결과를 거둘 때 종류에 따라 전투모드 준비 완료·포만감 처리 같은 후속 상태를 바꾼다.
 struct FieldAction {
-    enum class Kind { Mode, Prepare, Feed, Recovery } kind = Kind::Mode;
+    enum class Kind { Mode, Prepare, Feed, Recovery, PortraitRecovery } kind = Kind::Mode;
     int epoch = 0;   // Prepare 일 때 F 를 보낸 전투모드 epoch
 };
 
@@ -108,6 +110,7 @@ public:
 
     // stop 은 자동 사냥을 끄고 진행 중인 시퀀스를 취소합니다.
     // 결과는 비우지 않는다: 다음 tick 이 완료를 거둬야 수동 시퀀스가 "자동 입력 중단 완료"를 확인할 수 있다.
+    void activate(double now);
     void stop();
 
     // deliver 는 제출 결과를 받습니다(제출 id 가 지금 것이 아니면 무시하고 false).
@@ -128,6 +131,12 @@ public:
     // 사용자가 편집기로 바꾼 파일을 다음 사용부터 반영하려고 ConfigLoaded 로 받은 최신 내용을 쓴다.
     nlohmann::json satiety_sequence() const;
 
+    void request_portraits(double now);
+    bool portraits_confirmed = false;
+    bool checking_portraits = false;
+    bool toggled_portraits = false;
+    double portraits_after = 0;
+    std::optional<msg::PortraitStatus> portraits;
     bool enabled = false;
     double next_click = 0;              // 다음 우클릭을 제출할 수 있는 monotonic
     double next_candidate_log = 0;      // 후보 없음 사유를 다시 로그로 남길 monotonic(2초 간격)

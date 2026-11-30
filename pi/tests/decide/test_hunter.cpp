@@ -241,7 +241,7 @@ TEST_CASE("stationary entities do not expire and unknown satiety allows clicking
 }
 
 // (앱으로서 설명) 전투모드를 모르면 A 를 누르고 서버 확인을 기다린 뒤 F 로 준비하고 나서 클릭한다.
-TEST_CASE("unknown combat mode presses a then waits for my packet and prepares with f before clicking") {
+TEST_CASE("unknown combat mode presses a then waits for my packet before clicking without f") {
     HuntFixture f;
     f.state.combat.reset();
     f.state.entities = {f.state.entities[0], entity(0x8001, 11, 10, 100, 0x44, std::nullopt, 100)};
@@ -257,14 +257,8 @@ TEST_CASE("unknown combat mode presses a then waits for my packet and prepares w
     f.state.combat_epoch = 2;
     f.publish_state();
     f.tick(2.5);
-    CHECK(f.calls() == 1);
-    f.tick(3);
-    CHECK(f.call(f.calls() - 1) == json::array({json{{"keyboard", "f"}}}));
-    f.tick(3.5);
-    CHECK(f.calls() == 2);
-    f.finish(ok_result());
-    f.tick(6);
-    CHECK(f.call(f.calls() - 1).back() == json{{"click", 1}});
+    REQUIRE(f.calls() == 2);
+    CHECK(f.call(1).back() == json{{"click", 1}});
 }
 
 // (앱으로서 설명) 전투모드가 명시적으로 꺼져 있으면 클릭하지 않고 정해진 간격으로 A 를 다시 시도한다.
@@ -401,4 +395,56 @@ TEST_CASE("battle signals exclude even a recently moving monster") {
     monster.paired_signal_at = 100;
     CHECK(exclusion_reason(world, monster, 100.4) == std::optional<std::string>("유저-몬스터 연속 신호 · 클릭 제외"));
     CHECK_FALSE(battle_exclusion_reason(world, monster, 111.1));
+}
+
+TEST_CASE("missing leader line after activation recovers without toggling F") {
+    HuntFixture f;
+    auto& hunter = f.engine.hunter();
+    hunter.request_portraits(0);
+    hunter.portraits = msg::PortraitStatus::Alive;
+    f.tick(1);
+    REQUIRE(hunter.portraits_confirmed);
+    if (hunter.running()) { f.finish(ok_result()); f.tick(1.1); }
+    hunter.request_portraits(2);
+    hunter.portraits = msg::PortraitStatus::Hidden;
+    f.tick(2);
+    REQUIRE(f.submits.last().steps.front() == json{{"keyboard","enter"}});
+}
+TEST_CASE("field portraits gate clicks, open once and recover the leader before feeding") {
+    HuntFixture f;
+    auto& hunter = f.engine.hunter();
+    hunter.request_portraits(0);
+    f.tick(1);
+    REQUIRE(f.calls() == 0);
+    hunter.portraits = msg::PortraitStatus::Hidden;
+    f.tick(2);
+    REQUIRE(f.call(0) == json::array({json{{"keyboard","f"}}}));
+    f.finish(ok_result());
+    f.tick(3);
+    REQUIRE(f.calls() == 1);
+    hunter.portraits = msg::PortraitStatus::LeaderDead;
+    f.tick(4);
+    json expected = json::array({json{{"keyboard","enter"}},json{{"wait",500}},json{{"keyboard","enter"}}});
+    expected = join_steps(expected, hunter.satiety_sequence());
+    REQUIRE(f.call(1) == expected);
+    f.tick(5);
+    CHECK(f.calls() == 2);
+}
+
+TEST_CASE("only a dead party member feeds without pressing enter and hidden portraits never toggle twice") {
+    HuntFixture f;
+    auto& hunter = f.engine.hunter();
+    hunter.request_portraits(0);
+    SECTION("dead member") {
+        hunter.portraits = msg::PortraitStatus::MemberDead;
+        f.tick(1);
+        REQUIRE(f.call(0) == hunter.satiety_sequence());
+    }
+    SECTION("hidden after toggle") {
+        hunter.toggled_portraits = true;
+        hunter.portraits = msg::PortraitStatus::Hidden;
+        f.tick(1);
+        CHECK_FALSE(hunter.enabled);
+        CHECK(f.calls() == 0);
+    }
 }

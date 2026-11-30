@@ -197,6 +197,9 @@ void HidAdapter::push(Command command) {
  * (언어/문법 설명) for (;;) 는 무한 루프. std::unique_lock 은 condition_variable 이 잠금을 풀고 다시 잡아야 하므로 lock_guard 대신 쓴다.
  */
 void HidAdapter::service_main() {
+    bool requested = false;
+    bool running = false;
+    std::chrono::steady_clock::time_point next_attempt{};
     for (;;) {
         std::optional<Command> command;
         {
@@ -209,9 +212,18 @@ void HidAdapter::service_main() {
         }
         // (언어/문법 설명) optional 과 값의 == 비교: command 가 비어 있으면 어떤 Command 와도 같지 않다(그래서 명령 없음 = 상태만 발행).
         try {
-            if (command == Command::Start) start_service();
-            else if (command == Command::Stop || command == Command::Quit) stop_service();
-            publish_status();
+            if (command == Command::Start) {
+                requested = true;
+                next_attempt = {};
+            } else if (command == Command::Stop || command == Command::Quit) {
+                requested = false;
+                stop_service();
+            }
+            if (requested && !running && std::chrono::steady_clock::now() >= next_attempt) {
+                start_service();
+                next_attempt = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            }
+            running = publish_status();
         } catch (const std::exception& error) {
             log(std::string("BLE 오류: ") + error.what());
         }
@@ -279,7 +291,7 @@ void HidAdapter::stop_service() {
 // running·keyboard·absolute_mouse 는 판단 계층이 입력 가능 여부에 쓰므로 필드로 두고, 나머지 키는 detail 에 그대로 담는다.
 // 전송이 없으면 running=false 인 빈 상태다(Python 의 빈 dict).
 // (앱으로서 설명) HidStatus.running/keyboard/absolute_mouse 는 InputArbiter::check_run 이 'BLE 가 연결·구독됐나' 를 볼 때 쓰인다.
-void HidAdapter::publish_status() {
+bool HidAdapter::publish_status() {
     msg::HidStatus status;
     status.adapter = options_.adapter;
     status.error = last_error_;
@@ -293,7 +305,9 @@ void HidAdapter::publish_status() {
         for (const char* key : {"running", "keyboard", "absolute_mouse"}) values.erase(key);  // (언어/문법 설명) 초기화 목록 { ... } 을 도는 범위 기반 for. erase 로 필드로 옮긴 키를 detail 에서 뺀다.
         status.detail = std::move(values);
     }
+    const bool running = status.running;
     bus_.publish(std::move(status));
+    return running;
 }
 
 void HidAdapter::log(std::string text) { bus_.publish(msg::LogLine{std::move(text), kLogSource}); }  // (언어/문법 설명) msg::LogLine{문구, 출처} 집합체 초기화.

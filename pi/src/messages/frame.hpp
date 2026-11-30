@@ -42,7 +42,7 @@ namespace pi::msg {
  */
 // ReadingMode 는 프레임을 어떤 판독으로 해석할지입니다(Python FrameRequest.mode).
 // 전투 단계마다 필요한 판독이 달라 판단 계층이 정하고, 해석 계층은 그대로 따른다.
-enum class ReadingMode { None, Pattern, Camera, Retreat };
+enum class ReadingMode { None, Pattern, Camera, Retreat, Portraits };
 
 /*
  * (앱으로서 설명) "어느 캡처의, 어느 세션의, 몇 번째 전투의, 어느 화면 단계에서" 요청한 프레임인지 나타내는 이름표.
@@ -84,6 +84,7 @@ struct FramePolicy {
 // RequestReasonFrame 은 전투 거절 14 사진 한 장을 요청합니다(Python FrameInterpretation.request_reason).
 // 다음 요청 하나를 이 사진으로 쓰고, 받은 사진은 저장 adapter 가 reason.png 로 저장한다.
 struct RequestReasonFrame {};
+struct RequestReconnectFrame { std::int64_t id; };
 
 /*
  * (앱으로서 설명) 프레임 한 장이 "언제 요청 → 노트북이 언제 보냄 → Pi 가 언제 받음 → 언제 판독 끝" 이었는지의 기록.
@@ -127,6 +128,7 @@ struct FrameReceived {
     FrameTiming timing;
     bool reason = false;             // RequestReasonFrame 에 대한 응답
     std::optional<std::int64_t> recording;  // 전투 불가 기록 구간이면 기록 ID
+    std::optional<std::int64_t> reconnect;
 };
 
 // (앱으로서 설명) 노트북 송신기가 연결됐는지/끊겼는지. UI 상단 상태 표시와 판단 계층의 진단에 쓴다. 바뀔 때만 publish.
@@ -197,6 +199,8 @@ enum class RetreatOverlay { Unknown, Menu, Dialog, NoOverlay };
 // FrameReading 은 해석 계층이 프레임 한 장을 판독한 결과입니다(Python _latest 8튜플).
 // 판단 계층은 policy_id·key 로 지금 요청의 결과인지 확인하고, 이름 있는 필드만 읽는다.
 // pattern 은 두 프레임 연속 확인을 거친 값이다(확인 전이면 비어 있고 detail 에 ' · 다음 프레임 확인' 이 붙는다).
+enum class PortraitStatus { Hidden, Alive, MemberDead, LeaderDead };
+
 struct FrameReading {
     std::uint64_t policy_id = 0;
     FrameKey key;
@@ -210,6 +214,7 @@ struct FrameReading {
     std::optional<int> direction;           // 내 방향 판독
     double requested_at = 0;                // mono
     FrameTiming timing;
+    std::optional<PortraitStatus> portraits;
     bool analyzed = true;                   // false 면 판독 전에 더 새 프레임에 밀려 건너뛴 프레임(판독 필드 없음). 판단 계층은 버린다
 };
 

@@ -92,6 +92,17 @@ void validate_battle_inputs(const Json& data) {
     const int width = common::kDesktopWidth;
     const int height = common::kDesktopHeight;
     common::validate_sequence(resolve_start(at(data, "start")), width, height);
+    if (data.contains("opening")) {
+        for (const char* side : {"3", "6", "9", "12"}) {
+            const auto& steps = data.at("opening").at(side);
+            if (!(steps.is_array() && steps.empty())) common::validate_sequence(steps, width, height);
+        }
+    }
+    if (data.contains("hp_offset_px")) {
+        const auto& offset = data.at("hp_offset_px");
+        if (!offset.is_number_integer() || offset < 0 || offset > 1080)
+            throw std::invalid_argument("HP바 아래 거리는 0~1080 사이 정수여야 합니다.");
+    }
     const Json& targets = at(data, "targets");
     if (!targets.is_array() || targets.size() != 3)
         throw std::invalid_argument("첫 번째부터 세 번째까지 대상 설정이 필요합니다.");

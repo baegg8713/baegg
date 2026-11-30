@@ -165,7 +165,7 @@ using RateTable = std::vector<std::pair<std::string, double>>;  // (언어/문�
 nlohmann::json arrow_pulse(const std::string& arrow, long long hold_ms);
 
 // plan_approach 는 대상 투영점을 보이는 영역 안으로 끌어오기 위해 누를 화살표 하나를 고릅니다(이미 안이면 비어 있음).
-// 한 번에 한 번만 눌러 새 프레임으로 결과를 확인하려는 설계다. 우선순위: 막히지 않은 화살표 → 더 많이 벗어난 축 → 예상 진척.
+// 한 번에 한 번만 눌러 새 프레임으로 결과를 확인하려는 설계다. 우선순위: 막히지 않은 화살표 → 현재 시야에서 중앙으로 향하는 축 → 더 많이 벗어난 축 → 예상 진척.
 // search_closer 면 영역을 화면 중앙 ±80px 로 좁힌다(예측상 보여야 하는데 체력바가 안 보일 때).
 /*
  * (앱으로서 설명) 대상 부대의 투영점(projected, 프레임 px)이 화면의 "보이는 영역" 밖이면, 그쪽으로 시점을 옮길 화살표를 하나 고른다.
@@ -174,7 +174,7 @@ nlohmann::json arrow_pulse(const std::string& arrow, long long hold_ms);
  */
 std::optional<ApproachMove> plan_approach(const msg::PointF& projected, const RateTable& rates,
                                           const std::set<std::string>& blocked, long long hold_ms,
-                                          bool search_closer = false);
+                                          bool search_closer = false, std::optional<msg::PointF> camera_center = std::nullopt);
 
 // BattleCamera 는 전투 하나(key)의 진행 상태를 들고 매 주기 다음 HID 입력을 정합니다.
 // 입력 하나를 보낸 뒤에는 그 입력이 끝난 다음에 요청된 새 프레임을 보고서야 다음 입력을 정해, 화면과 어긋난 연속 입력을 막는다.
@@ -296,6 +296,7 @@ public:
     nlohmann::json last_aim;             // null 이면 없음(진단 기록용 dict)
     bool started = false;
     bool finished = false;
+    bool completed_targets = false;
     std::optional<double> input_finished_at;
     double after = 0;
     std::vector<std::pair<std::string, std::deque<double>>> rates;  // (언어/문법 설명) std::deque<double>: 앞뒤 삽입·삭제가 빠른 큐. 최근 3개 표본만 남기려고 앞에서 지운다.
@@ -341,6 +342,7 @@ public:
     CandidateGroup* group(int slot);  // (언어/문법 설명) 포인터 반환(CandidateGroup*): 없으면 nullptr. optional<T&> 는 표준에 없어서 포인터로 "없을 수 있는 참조"를 표현한다.
 
 private:
+    // 시작 입력 뒤 첫 유효 시야를 얻을 때까지만 한 번의 중앙 복구 이동을 허용한다.
     // move_camera 는 고른 화살표 입력을 측정 대기로 기록하고 그 펄스 시퀀스를 돌려줍니다.
     // 입력 전 흰 사각형 중심과 프레임 시각을 남겨야 다음 프레임에서 실제 이동량을 재고 속도를 배울 수 있다.
     nlohmann::json move_camera(const ApproachMove& move, const msg::PointF& center, double stamp, int target_direction);

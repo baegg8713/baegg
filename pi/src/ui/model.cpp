@@ -382,6 +382,8 @@ void UiModel::toggle_hunt() {
     });
 }
 
+void UiModel::test_rejection14() { send(msg::TestRejection14{}); }
+
 void UiModel::stop_inputs() {
     send(msg::StopInputs{});
     reason_text = "입력 중단";
@@ -553,6 +555,7 @@ void UiModel::refresh_battle_fields() {
             battle_targets.push_back(fields);
         }
     }
+    hp_offset_text = text_of(battle_data->value("hp_offset_px", Json(100)));
     if (battle_data->contains("retreat_gap_ms")) retreat_gap_text = text_of((*battle_data)["retreat_gap_ms"]);
 }
 
@@ -573,6 +576,7 @@ void UiModel::save_battle_numbers() {
             targets[i]["lead_px"] = python_int(battle_targets[i].lead_px);
             targets[i]["pan_ms"] = python_int(battle_targets[i].pan_ms);
         }
+        data["hp_offset_px"] = python_int(hp_offset_text);
         data["retreat_gap_ms"] = python_int(retreat_gap_text);
         validate_battle_inputs(data);
         msg::SaveBattleInputs command;

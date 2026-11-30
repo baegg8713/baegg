@@ -20,6 +20,17 @@ cd "$(dirname "$0")"
 
 # (언어/문법 설명) 셸 변수 대입은 = 양쪽에 공백이 없어야 한다. 쓸 때는 "$BUILD_DIR" 처럼 따옴표로 감싼다(공백 경로 대비).
 BUILD_DIR=build
+# CMake 캐시에는 소스·빌드 절대 경로가 남는다. 복사된 캐시는 보존하고 이 위치에서 만든 캐시만 재사용한다.
+source_dir=$(pwd -P)
+while [ -f "$BUILD_DIR/CMakeCache.txt" ]; do
+    cache="$BUILD_DIR/CMakeCache.txt"
+    if grep -Fqx "CMAKE_HOME_DIRECTORY:INTERNAL=$source_dir" "$cache" &&
+       grep -Fqx "CMAKE_CACHEFILE_DIR:INTERNAL=$(cd "$BUILD_DIR" && pwd -P)" "$cache"; then
+        break
+    fi
+    echo "현재 경로와 다른 CMake 캐시를 보존합니다: $BUILD_DIR" >&2
+    BUILD_DIR="$BUILD_DIR-local"
+done
 APP="$BUILD_DIR/pi_app"
 
 # 설정은 빌드 디렉터리를 처음 만들 때 한 번만 한다. 이미 있으면 사용자가 바꾼 옵션(PI_BUILD_TESTS 등)을 덮어쓰지 않고,
@@ -32,6 +43,13 @@ if [ ! -f "$BUILD_DIR/CMakeCache.txt" ]; then
     else
         cmake -S . -B "$BUILD_DIR" -DCMAKE_BUILD_TYPE=Release -DPI_BUILD_UI=ON -DPI_BUILD_TESTS=OFF
     fi
+fi
+
+# 모바일 설정을 나중에 추가한 기존 빌드도 설치한 HTTP 라이브러리를 다시 찾는다.
+if [ -f "$HOME/.config/pi-packet/mobile.json" ] &&
+    { ! grep -q '^MOBILE_HTTP_FOUND:INTERNAL=1$' "$BUILD_DIR/CMakeCache.txt" ||
+      ! grep -q '^MOBILE_CURL_FOUND:INTERNAL=1$' "$BUILD_DIR/CMakeCache.txt"; }; then
+    cmake -S . -B "$BUILD_DIR"
 fi
 
 # 앱 실행 파일만 빌드한다(테스트·도구는 빌드하지 않는다). --parallel 2 는 Pi 의 메모리와 발열을 고려한 값이다.

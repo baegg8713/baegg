@@ -137,6 +137,7 @@ msg::FrameReading FrameInterpreter::interpret(const msg::FrameReceived& frame, c
         try {
             auto analysis = analyzer_(*frame.jpeg, policy.mode);  // (언어/문법 설명) frame.jpeg 는 shared_ptr<const vector<uint8_t>>(msg::Bytes). * 로 벡터를 꺼내 복사 없이 참조로 넘긴다
             reading.detail = analysis.detail;
+            reading.portraits = analysis.portraits;
             reading.direction = analysis.direction;
             reading.camera = std::move(analysis.camera);
             reading.scene = std::move(analysis.scene);

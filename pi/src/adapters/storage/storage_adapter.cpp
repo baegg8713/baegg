@@ -33,6 +33,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <ctime>
 #include <stdexcept>
 
 #include <opencv2/imgcodecs.hpp>  // (개발지식을 위한 설명) OpenCV 이미지 인코딩·디코딩 모듈
@@ -144,6 +146,47 @@ StorageAdapter::StorageAdapter(bus::Bus& bus, StoragePaths paths) : bus_(bus), p
     bus_.subscribe<msg::TraceClose>([this](const msg::TraceClose& m) { on_trace_close(m); });
     bus_.subscribe<msg::FrameReceived>([this](const msg::FrameReceived& m) { on_frame(m); });
     bus_.subscribe<msg::LogLine>([this](const msg::LogLine& m) { on_log(m); });
+    bus_.subscribe<msg::ProcessReconnectFrame>([this](const msg::ProcessReconnectFrame& m) {
+        std::lock_guard lock(reason_mutex_);
+        reason_queue_.push_back([this, m] {
+            bool ok = false;
+            try {
+                const auto dir = fs::path(paths_.log_dir) / "reconnect";
+                storage_detail::make_directories(dir.string());
+                const auto path = dir / (storage_detail::stamp_local_now() + ".jpg");
+                storage_detail::write_atomic(path.string(), std::string(m.jpeg->begin(), m.jpeg->end()));
+                log("재접속 화면 저장 · " + path.string());
+                ok = run_command(m.command, "재접속 스크립트", "재접속 스크립트", 0).ok;
+            } catch (const std::exception& e) { log(std::string("재접속 처리 실패 · ") + e.what()); }
+            bus_.publish(msg::ReconnectScriptFinished{m.id, ok});
+        });
+        reason_wake_.notify_one();
+    });
+    bus_.subscribe<msg::HuntingSessionEnded>([this](const msg::HuntingSessionEnded& session) {
+        post([this, session] {
+            try {
+                auto clock_text = [](double wall, const char* format) {
+                    auto time = static_cast<std::time_t>(wall);
+                    std::tm tm{};
+                    localtime_r(&time, &tm);
+                    char buffer[32]{};
+                    std::strftime(buffer, sizeof(buffer), format, &tm);
+                    return std::string(buffer);
+                };
+                const auto date = clock_text(session.start_wall, "%y.%m.%d");
+                const auto path = fs::path(paths_.log_dir) / ("전투집계_" + date + ".log");
+                std::ifstream prior(path);
+                unsigned number = 1;
+                for (std::string line; std::getline(prior, line);) ++number;
+                auto summary = date + " " + std::to_string(number) + "번 기록 · 시각 " +
+                    clock_text(session.start_wall, "%H:%M") + " ~ " + clock_text(session.end_wall, "%H:%M") +
+                    " · 정상전투 " + std::to_string(session.normal) + "회 · 비정상 전투 " +
+                    std::to_string(session.abnormal) + "회";
+                storage_detail::append_file(path.string(), summary + "\n");
+                log(summary);
+            } catch (const std::exception& error) { log(std::string("전투 집계 저장 실패 · ") + error.what()); }
+        });
+    });
     bus_.subscribe<msg::Shutdown>([this](const msg::Shutdown& m) { on_shutdown(m); });
 
     // Python ui.Application 이 기동 때 설정·로그 디렉터리를 만들던 것과 같다. 실패해도 앱은 뜨게 로그만 남긴다.
@@ -421,7 +464,7 @@ void StorageAdapter::on_frame(const msg::FrameReceived& frame) {
             if (reason_queue_.size() >= kReasonQueueLimit) {
                 dropped = true;
             } else {
-                reason_queue_.push_back(frame.jpeg);
+                reason_queue_.push_back([this, jpeg = frame.jpeg] { process_reason(jpeg); });
             }
         }
         if (dropped) {
@@ -487,15 +530,15 @@ void StorageAdapter::on_shutdown(const msg::Shutdown&) {
 // (개발지식을 위한 설명) 다른 작업 루프와 달리 닫히면 남은 사진을 처리하지 않고 바로 끝난다(종료가 60초씩 늦어지지 않게).
 void StorageAdapter::reason_work() {
     for (;;) {
-        msg::Bytes jpeg;
+        std::function<void()> task;
         {
             std::unique_lock lock(reason_mutex_);
             reason_wake_.wait(lock, [this] { return reason_closing_ || !reason_queue_.empty(); });
             if (reason_closing_) return;
-            jpeg = std::move(reason_queue_.front());
+            task = std::move(reason_queue_.front());
             reason_queue_.pop_front();
         }
-        process_reason(jpeg);
+        task();
     }
 }
 
@@ -520,6 +563,9 @@ void StorageAdapter::reason_work() {
  *   - while (...) { } 의 빈 본문: EINTR 이면 다시 waitpid 를 부르는 것만 반복한다.
  */
 void StorageAdapter::process_reason(const msg::Bytes& jpeg) {
+    auto finished = [this](bool ok, std::string error = {}) {
+        bus_.publish(msg::ReasonFrameProcessed{ok, std::move(error)});
+    };
     std::string path = (fs::path(paths_.log_dir) / "14" / "reason.png").string();
     try {
         cv::Mat encoded(1, static_cast<int>(jpeg->size()), CV_8U, const_cast<std::uint8_t*>(jpeg->data()));
@@ -532,60 +578,107 @@ void StorageAdapter::process_reason(const msg::Bytes& jpeg) {
     } catch (const std::exception& error) {
         // 사진 저장에 실패하면 이전 사진으로 후처리하지 않도록 여기서 끝낸다.
         log(std::string("전투 거절 14 사진 저장 실패 · ") + error.what());
+        finished(false, std::string("사진 저장 실패 · ") + error.what());
         return;
     }
-    if (paths_.reason_command.empty()) return;
-    std::vector<char*> argv;
-    for (auto& argument : paths_.reason_command) argv.push_back(const_cast<char*>(argument.c_str()));
-    argv.push_back(nullptr);
-    posix_spawnattr_t attributes;
-    posix_spawnattr_init(&attributes);
-    // 새 프로세스 그룹: 타임아웃 때 후처리가 띄운 자식까지 한 번에 kill 하려는 것이다.
-    posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP);
-    posix_spawnattr_setpgroup(&attributes, 0);
-    pid_t pid = 0;
-    int rc = posix_spawnp(&pid, argv[0], nullptr, &attributes, argv.data(), environ);
-    posix_spawnattr_destroy(&attributes);
-    if (rc != 0) {
-        log("전투 거절 14 사진 후처리 시작 실패 · [Errno " + std::to_string(rc) + "] " + std::strerror(rc) + ": '" +
-            paths_.reason_command.front() + "'");
-        return;
-    }
-    double deadline = steady_now() + paths_.reason_timeout_s;
-    int status = 0;
-    bool killed_by_timeout = false;
-    bool killed_by_stop = false;
-    for (;;) {
-        pid_t done = ::waitpid(pid, &status, WNOHANG);
-        if (done == pid) break;
-        if (done < 0 && errno != EINTR) {
-            log(std::string("전투 거절 14 사진 후처리 상태 확인 실패 · ") + std::strerror(errno));
-            return;
+    finish_reason_commands(path);
+}
+
+StorageAdapter::CommandResult StorageAdapter::run_command(std::vector<std::string> arguments,
+        const std::string& log_prefix, const std::string& error_prefix, double timeout_s) {
+        CommandResult result;
+        if (arguments.empty()) return result;
+        std::vector<char*> argv;
+        for (auto& argument : arguments) argv.push_back(argument.data());
+        argv.push_back(nullptr);
+
+        posix_spawnattr_t attributes;
+        posix_spawnattr_init(&attributes);
+        // 새 프로세스 그룹: 타임아웃 때 스크립트가 띄운 자식까지 한 번에 kill 하려는 것이다.
+        posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP);
+        posix_spawnattr_setpgroup(&attributes, 0);
+        pid_t pid = 0;
+        const int rc = posix_spawnp(&pid, argv[0], nullptr, &attributes, argv.data(), environ);
+        posix_spawnattr_destroy(&attributes);
+        if (rc != 0) {
+            const std::string detail = "[Errno " + std::to_string(rc) + "] " + std::strerror(rc) + ": '" +
+                                       arguments.front() + "'";
+            log(log_prefix + " 시작 실패 · " + detail);
+            return CommandResult{false, false, error_prefix + " 시작 실패 · " + detail};
         }
-        if (stopping_ || steady_now() >= deadline) {
-            killed_by_stop = stopping_;
-            killed_by_timeout = !killed_by_stop;
-            ::kill(-pid, SIGKILL);
-            ::kill(pid, SIGKILL);
-            while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+
+        const double deadline = timeout_s > 0 ? steady_now() + timeout_s : 0;
+        int status = 0;
+        bool killed_by_timeout = false;
+        bool killed_by_stop = false;
+        for (;;) {
+            const pid_t done = ::waitpid(pid, &status, WNOHANG);
+            if (done == pid) break;
+            if (done < 0 && errno != EINTR) {
+                const std::string detail = std::strerror(errno);
+                log(log_prefix + " 상태 확인 실패 · " + detail);
+                return CommandResult{false, false, error_prefix + " 상태 확인 실패 · " + detail};
             }
-            break;
+            if (stopping_ || (timeout_s > 0 && steady_now() >= deadline)) {
+                killed_by_stop = stopping_;
+                killed_by_timeout = !killed_by_stop;
+                ::kill(-pid, SIGKILL);
+                ::kill(pid, SIGKILL);
+                while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+                }
+                break;
+            }
+            // sleep 대신 condition_variable 로 20ms 대기한다. 앱 종료면 즉시 깬다.
+            std::unique_lock lock(reason_mutex_);
+            reason_wake_.wait_for(lock, std::chrono::duration<double>(kReasonPollS), [this] { return stopping_.load(); });
         }
-        // (개발지식을 위한 설명) sleep 대신 condition_variable 로 20ms 대기: 앱 종료(stopping_)면 바로 깬다.
-        std::unique_lock lock(reason_mutex_);
-        reason_wake_.wait_for(lock, std::chrono::duration<double>(kReasonPollS), [this] { return stopping_.load(); });
+
+        if (killed_by_timeout) {
+            log(log_prefix + " 시간 초과 · " + seconds_text(timeout_s) + "초 뒤 강제 종료");
+            return CommandResult{false, false, error_prefix + " 시간 초과"};
+        }
+        if (killed_by_stop) {
+            log(log_prefix + " 중단 · 앱 종료");
+            return CommandResult{false, true, "앱 종료로 " + error_prefix + " 중단"};
+        }
+        if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+            log(log_prefix + " 완료");
+            return result;
+        }
+        // 정상 종료면 종료 코드, 시그널로 죽었으면 -시그널 번호, 그 밖은 -1.
+        const int code = WIFEXITED(status) ? WEXITSTATUS(status) : WIFSIGNALED(status) ? -WTERMSIG(status) : -1;
+        log(log_prefix + " 실패 · 종료 코드 " + std::to_string(code));
+        return CommandResult{false, false, error_prefix + " 종료 코드 " + std::to_string(code)};
+}
+
+void StorageAdapter::finish_reason_commands(const std::string& path) {
+    auto finished = [this](bool ok, std::string error) {
+        bus_.publish(msg::ReasonFrameProcessed{ok, std::move(error)});
+    };
+    auto arguments = paths_.reason_command;
+    if (!arguments.empty()) arguments.push_back(path);
+    const CommandResult photo =
+        run_command(std::move(arguments), "전투 거절 14 사진 후처리", "후처리", paths_.reason_timeout_s);
+    if (photo.stopped) {
+        finished(false, photo.error);
+        return;
     }
-    if (killed_by_timeout) {
-        log("전투 거절 14 사진 후처리 시간 초과 · " + seconds_text(paths_.reason_timeout_s) + "초 뒤 강제 종료");
-    } else if (killed_by_stop) {
-        log("전투 거절 14 사진 후처리 중단 · 앱 종료");
-    } else if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
-        log("전투 거절 14 사진 후처리 완료");
-    } else {
-        // (언어/문법 설명) 중첩 삼항: 정상 종료면 종료 코드, 시그널로 죽었으면 -시그널 번호, 그 밖은 -1.
-        int code = WIFEXITED(status) ? WEXITSTATUS(status) : WIFSIGNALED(status) ? -WTERMSIG(status) : -1;
-        log("전투 거절 14 사진 후처리 실패 · 종료 코드 " + std::to_string(code));
+    if (!photo.ok && !paths_.notice_command.empty())
+        log("전투 거절 14 사진 후처리 경고 · " + photo.error + " · 공지글 스크립트는 계속 실행합니다.");
+
+    if (paths_.notice_command.empty()) {
+        finished(photo.ok, photo.error);
+        return;
     }
+    log("카페 공지글 스크립트 실행 시작");
+    // 사용자가 의도한 블로킹 단계라 시간 제한은 두지 않는다. 앱 종료 요청 때는 위 루프가 프로세스 그룹을 중단한다.
+    const CommandResult notice = run_command(paths_.notice_command, "카페 공지글 스크립트", "공지글 스크립트", 0);
+    if (!notice.ok) {
+        finished(false, notice.error);
+        return;
+    }
+    // ok=true이면서 error가 있으면 사진 후처리만 실패했고, 공지글 파일 생성은 성공했다는 뜻이다.
+    finished(true, photo.ok ? std::string{} : photo.error);
 }
 
 }  // namespace pi::adapters

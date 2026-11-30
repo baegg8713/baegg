@@ -18,6 +18,7 @@
 
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -60,6 +61,9 @@ public:
     // random 은 클릭 간격·포만감 추첨용이고, 테스트가 고정 값을 넣을 수 있게 주입받는다(null 이면 MersenneRandom).
     DecisionEngine(bus::Bus& bus, std::shared_ptr<Random> random);  // (언어/문법 설명) bus::Bus& 는 참조(소유하지 않음), std::shared_ptr<Random> 은 공유 소유 스마트 포인터(참조 카운트로 수명 관리).
     DecisionEngine(const DecisionEngine&) = delete;
+    using SequenceLoader = std::function<nlohmann::json()>;
+    void configure_reconnect(double seconds, SequenceLoader first, SequenceLoader second,
+                             std::vector<std::string> command);
     DecisionEngine& operator=(const DecisionEngine&) = delete;
 
     // 아래 접근자는 테스트·진단용입니다(다른 계층은 버스로만 상태를 본다).
@@ -119,6 +123,7 @@ private:
     void on_frame_reading(const msg::FrameReading& reading);
     void on_feed_status(const msg::FeedStatus& status);
     void on_sequence_finished(const msg::SequenceFinished& finished);
+    void on_reason_frame_processed(const msg::ReasonFrameProcessed& result);
     void on_hid_status(const msg::HidStatus& status);
     void on_config_loaded(const msg::ConfigLoaded& config);
     void on_shutdown();
@@ -133,13 +138,15 @@ private:
      *   advance_video(): 영상 요청 정책(VideoPolicy) 갱신 → 필요하면 BattleCamera 생성 → 모인 프레임 판독으로 배치 확정·부대 추적
      *     → 전투 중이면 update_battle_camera().
      *   update_battle_camera(): 감시(16초·정체) 취소, BLE·사망 확인 뒤 BattleCamera::next_sequence 결과를 run_sequence(battle=true)로 제출한다.
-     *   handle_rejected(): 거절 14 → 모든 자동 입력 정지(rejection_paused_) + 증거 사진 요청.
+     *   handle_rejected(): 거절 14 → 입력 정지 → 1초 뒤 커서 이동 → 사진·후처리 → 공지 → 자동 사냥 복원.
      *   run_sequence()/start_hunting()/start_corner() 등: UI 명령 처리. 실패는 DecisionError → CommandReply(ok=false).
      */
     void flush_deferred();
     void handle_rejected(const msg::BattleRejected& message);
     void handle_rejection_notice(const msg::RejectionNoticeSeen& message);
     void handle_battle_ended(const msg::BattleEnded& message);
+    void advance_rejection_workflow();
+    void finish_rejection_workflow(const std::string& result);
     void advance();
     void advance_video();
     void update_battle_camera(const BattleKey& battle_key);
@@ -206,7 +213,37 @@ private:
     HidReadiness ble_;
     std::optional<int> ble_io_cpu_;
     bool closing_ = false;
+    bool hunt_manually_stopped_ = false;
+    bool mobile_manual_ = false;
+    double mobile_view_until_ = 0;
+    std::optional<double> battle_expected_since_;
+    bool battle_delay_reported_ = false;
+    bool login_hunt_pending_ = false;
+    bool login_tab_pending_ = false;
+    std::optional<double> login_started_;
+    int normal_battles_ = 0, abnormal_battles_ = 0;
+    std::optional<BattleKey> pending_retreat_;
+    bool pending_retreat_normal_ = false;
+    void finish_login_session();
+    enum class ReconnectPhase { Idle, Logout, Photo, Script, LoginReady, Login };
+    ReconnectPhase reconnect_phase_ = ReconnectPhase::Idle;
+    double reconnect_interval_ = 0, reconnect_due_ = 0, photo_deadline_ = 0;
+    std::int64_t reconnect_id_ = 0;
+    SequenceLoader load_logout_steps_, load_login_steps_;
+    std::vector<std::string> reconnect_command_;
+    void advance_reconnect();
+    void stop_reconnect(const std::string& reason);
+    std::deque<double> reason_frame_deadlines_;
     bool rejection_paused_ = false;
+    bool rejection_workflow_active_ = false;
+    bool rejection_capture_move_due_ = false;
+    bool rejection_postprocess_ready_ = false;
+    enum class ReasonPhoto { Idle, Requested, DiscardResult };
+    ReasonPhoto reason_photo_ = ReasonPhoto::Idle;
+    bool resume_hunting_after_rejection_ = false;
+    int rejection_min_satiety_ = 0;
+    std::optional<std::int64_t> rejection_capture_move_id_;
+    std::optional<std::int64_t> rejection_notification_id_;
     std::optional<BattleKey> battle_handled_;
     std::optional<std::int64_t> rejection_recording_;
     double rejection_record_until_ = 0;

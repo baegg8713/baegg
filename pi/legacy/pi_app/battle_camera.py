@@ -84,7 +84,7 @@ def movement_rate(rates, arrow):
                                      if value == (coordinate, -sign) and key in rates), None)
 
 
-def plan_approach(projected, rates, blocked, hold_ms, *, search_closer=False):
+def plan_approach(projected, rates, blocked, hold_ms, *, search_closer=False, camera_center=None):
     """plan_approach 는 대상 투영점을 보이는 영역 안으로 끌어오기 위해 누를 화살표 하나를 고릅니다.
 
     가장자리 여유를 두고 예측 대상을 보이는 영역으로 밀되, 한 번에 한 번만 눌러 새 프레임으로 결과를 확인하려는 설계입니다.
@@ -105,9 +105,10 @@ def plan_approach(projected, rates, blocked, hold_ms, *, search_closer=False):
         rate = movement_rate(rates, arrow)
         progress = min(overflow, rate * hold_ms) if rate else overflow
         # min() 으로 고르므로 False(막히지 않음)가 먼저, 큰 값을 우선하려는 항목은 음수로 넣는다.
-        candidates.append((arrow in blocked, -overflow, -progress, arrow, rate))
+        inward = camera_center is not None and ((117, 61)[coordinate] - camera_center[coordinate]) * sign > 0
+        candidates.append((arrow in blocked, -overflow, -progress, not inward, arrow, rate))
     if candidates:
-        _, _, _, arrow, rate = min(candidates)
+        _, _, _, _, arrow, rate = min(candidates)
         return arrow, hold_ms, rate
 
 
@@ -539,16 +540,6 @@ class BattleCamera:
         self.observe(observation)
         if self.attack_pending:
             return None
-        # 3) 배치 확정 전, 흰 사각형을 한 번도 못 찾았으면 화살표로 시야를 흔들어 찾는다(새 프레임마다 한 번).
-        if not self.groups and not self.center_seen and observation is not None:
-            stamp, center, _ = observation
-            if self.after < stamp and now - stamp <= FRAME_MAX_AGE and center is None:
-                self.after = stamp
-                arrow = SEARCH_ARROWS[self.search_index % len(SEARCH_ARROWS)]
-                self.search_index += 1
-                self.detail = f'흰 사각형 탐색 · {arrow} ({self.search_index})'
-                hold_ms = self.settings.data['targets'][0]['pan_ms']
-                return arrow_pulse(arrow, hold_ms)
         if not self.groups:
             self.detail = '전투 패턴 읽기' if self.groups is None else '미니맵에서 상대 부대 확인 대기'
             return None
@@ -562,7 +553,10 @@ class BattleCamera:
                 return None
             self.started = True
             self.detail = f'{self.direction}시 · 전투 시작 시퀀스'
-            return resolve_start(self.settings.data['start'], self.direction)
+            arrow = {3: 'left', 6: 'up', 9: 'right', 12: 'down'}[self.direction]
+            default = join_steps(arrow_pulse(arrow, 100), resolve_start([{'goto': 'inward'}], self.direction))
+            opening = self.settings.data.get('opening', {}).get(str(self.direction), default)
+            return join_steps(opening, resolve_start(self.settings.data['start'], self.direction))
 
         # 6) 현재 대상: 새롭고 신선한 프레임, 온전한 흰 사각형이 있어야 판단한다.
         direction = self.groups[self.index]
@@ -614,7 +608,7 @@ class BattleCamera:
             self.last_aim['projected_group_guide'] = projected
             # 두 프레임(0.2초) 넘게 안 보이면 영역을 중앙 ±80px 로 좁혀 더 가깝게 끌어온다.
             move = plan_approach(projected, self.movement_rates(), self.blocked_arrows, inputs['pan_ms'],
-                                 search_closer=captured_after - self.hidden_since >= 2 / BATTLE_FPS)
+                                 search_closer=captured_after - self.hidden_since >= 2 / BATTLE_FPS, camera_center=center)
             if move is None:
                 self.detail = f'{direction}시 · 후보군 화면 내 체력바 확인 대기'
                 return None
@@ -624,13 +618,18 @@ class BattleCamera:
         self.hidden_since = None
         own_screen = project_target(center, self.own_center)
         lead_px = inputs['lead_px']
-        desktop_target = desktop_cursor(visual.center)
-        x, y = attack_cursor(own_screen, visual.center, lead_px)
+        offset = self.settings.data.get('hp_offset_px', 100) / 1.5
+        aim_center = (visual.center[0], sum(bar.rect[1]+bar.rect[3] for bar in visual.bars)/len(visual.bars)+offset)
+        if not (160<=aim_center[0]<1120 and 0<=aim_center[1]<610):
+            self.detail = f'{direction}시 · 보정 조준점이 전투 화면 밖'
+            return None
+        desktop_target = desktop_cursor(aim_center)
+        x, y = attack_cursor(own_screen, aim_center, lead_px)
         self.last_aim.update(target=visual.position, matched_health_bars=[bar.rect for bar in visual.bars],
-                             screen_target=visual.center,
+                             screen_target=aim_center,
                              desktop_target=desktop_target, desktop_aim=(x, y), lead_px=lead_px,
                              applied_lead_px=round(dist(desktop_target, (x, y)), 1),
-                             aim_segment=(own_screen, visual.center),
+                             aim_segment=(own_screen, aim_center),
                              screen_roi_age_ms=round((now - captured_after) * 1000, 1),
                              association_error_minimap_px=round(visual.association_error, 2))
         if now - captured_after > AIM_FRAME_MAX_AGE:

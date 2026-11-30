@@ -39,6 +39,21 @@ struct LogLine {
     std::string source;   // 보낸 계층·부품 이름(선택)
 };
 
+// ReasonFrameProcessed 는 거절 14 사진 저장, 사진 후처리, 공지글 수집이 모두 끝났음을 판단 계층에 알립니다.
+// ok=false 면 필수 단계가 실패한 것이고, ok=true인데 error가 있으면 사진 후처리만 실패했지만 공지글은 준비된 것이다.
+struct ReasonFrameProcessed {
+    bool ok = false;
+    std::string error;
+};
+
+struct HuntingSessionEnded {
+    double start_wall, end_wall;
+    int normal, abnormal;
+};
+
+struct ReconnectScriptFinished { std::int64_t id; bool ok; };
+struct ProcessReconnectFrame { std::int64_t id; Bytes jpeg; std::vector<std::string> command; };
+
 // ---------------------------------------------------------------- 설정 (시작 때 한 번 읽고, 판단이 바꾸면 저장)
 
 // (앱으로서 설명) 설정 파일의 종류. 실제 파일 이름 대응은 storage adapter 의 config_file_name 에 한 곳만 있다.

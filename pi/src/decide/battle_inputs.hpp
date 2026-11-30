@@ -33,6 +33,8 @@ msg::PointI inward_point(int direction);
 // default_battle_inputs 는 기본 설정 JSON 입니다(Python BattleInputs.__init__ 의 data).
 // 파일이 없거나 깨져도 전투가 돌아가게 기본값을 한 곳에서 만든다.
 Json default_battle_inputs();
+Json opening_steps(int direction);
+Json upgrade_battle_inputs(Json data);
 
 // default_retreat 는 퇴각 3단계 기본 시퀀스입니다(open: Esc, click: 중앙 좌클릭, confirm: Enter).
 // 단계마다 화면을 확인한 뒤 다음 단계를 보내야 해서 한 시퀀스로 합치지 않는다.

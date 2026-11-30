@@ -68,6 +68,15 @@ struct SaveRecentPackets { std::uint64_t request_id = 0; };
  */
 struct StartHunting { std::uint64_t request_id = 0; int min_satiety = 0; };
 struct StopInputs { std::uint64_t request_id = 0; };
+struct TestRejection14 { std::uint64_t request_id = 0; };
+struct RejectionAlarm { std::string text; };
+struct MobileCommand {
+    enum class Action { Begin, End, Sequence };
+    std::uint64_t request_id;
+    Action action;
+    Json steps;
+};
+struct MobileViewing {};
 struct CornerBegin { std::uint64_t request_id = 0; };
 struct CornerFinish { std::uint64_t request_id = 0; };
 struct CornerCancel { std::uint64_t request_id = 0; };
@@ -123,6 +132,7 @@ struct UiView {
 
     // 자동 입력
     bool hunting = false;
+    bool mobile_manual = false;
     std::string hunting_reason;
     bool rejection_paused = false;
     bool input_running = false;

@@ -96,13 +96,17 @@ struct Harness {
     bus::Recorder<msg::LogLine> logs{bus};
     bus::Recorder<msg::TraceOpened> opened{bus};
     bus::Recorder<msg::TraceStats> stats{bus};
+    bus::Recorder<msg::ReasonFrameProcessed> reason_results{bus};
     std::unique_ptr<adapters::StorageAdapter> adapter;
     adapters::StoragePaths paths;
-    explicit Harness(std::vector<std::string> command = {"/bin/sh", "-c", "exit 0"}, double timeout = 60) {
+    explicit Harness(std::vector<std::string> command = {"/bin/sh", "-c", "exit 0"}, double timeout = 60,
+                     std::vector<std::string> notice_command = {}) {
         paths.config_dir = (dir.path / "config").string();
         paths.log_dir = (dir.path / "logs").string();
         paths.satiety_sequence = (dir.path / "포만감.json").string();
         paths.reason_command = std::move(command);
+        // 기존 사진 후처리 단위 테스트에서는 운영 환경의 카페 스크립트를 실행하지 않는다.
+        paths.notice_command = std::move(notice_command);
         paths.reason_timeout_s = timeout;
         adapter = std::make_unique<adapters::StorageAdapter>(bus, paths);
     }
@@ -386,6 +390,8 @@ TEST_CASE("Reason frame is saved as PNG and the post process runs", "[storage]")
     frame.jpeg = msg::make_bytes(real_jpeg());
     h.publish(frame);
     REQUIRE(pump(h.bus, [&] { return h.has_log("전투 거절 14 사진 후처리 완료"); }));
+    REQUIRE(h.reason_results.size() == 1);
+    CHECK(h.reason_results.last().ok);
     fs::path png = fs::path(h.paths.log_dir) / "14" / "reason.png";
     CHECK(h.has_log("전투 거절 14 사진 저장 · " + png.string()));
     cv::Mat image = cv::imread(png.string());
@@ -405,6 +411,8 @@ TEST_CASE("A hanging post process is killed after the timeout", "[storage]") {
     double started = mono();
     h.publish(frame);
     REQUIRE(pump(h.bus, [&] { return h.has_log("전투 거절 14 사진 후처리 시간 초과 · 0.3초 뒤 강제 종료"); }));
+    REQUIRE(h.reason_results.size() == 1);
+    CHECK_FALSE(h.reason_results.last().ok);
     CHECK(mono() - started < 2.0);
 }
 
@@ -417,6 +425,8 @@ TEST_CASE("Post process exit code and spawn failure are logged", "[storage]") {
         frame.jpeg = msg::make_bytes(real_jpeg());
         h.publish(frame);
         REQUIRE(pump(h.bus, [&] { return h.has_log("전투 거절 14 사진 후처리 실패 · 종료 코드 3"); }));
+        REQUIRE(h.reason_results.size() == 1);
+        CHECK_FALSE(h.reason_results.last().ok);
     }
     {
         Harness h({"/nonexistent/python", "x.py"});
@@ -428,7 +438,25 @@ TEST_CASE("Post process exit code and spawn failure are logged", "[storage]") {
             return h.has_log("전투 거절 14 사진 후처리 시작 실패 · [Errno 2] No such file or directory: "
                              "'/nonexistent/python'");
         }));
+        REQUIRE(h.reason_results.size() == 1);
+        CHECK_FALSE(h.reason_results.last().ok);
     }
+}
+
+// (앱으로서 설명) 사진 후처리에는 reason.png 경로를 넘기고, 그 진단 단계가 실패해도 공지글 수집은 실행한다.
+TEST_CASE("Reason image path is passed and notice collection survives diagnostic failure", "[storage]") {
+    Harness h({"/bin/sh", "-c", "test -f \"$1\" && exit 3 || exit 9", "reason-test"}, 60,
+              {"/bin/sh", "-c", "exit 0"});
+    msg::FrameReceived frame;
+    frame.reason = true;
+    frame.jpeg = msg::make_bytes(real_jpeg());
+    h.publish(frame);
+    REQUIRE(pump(h.bus, [&] { return h.has_log("카페 공지글 스크립트 완료"); }));
+    REQUIRE(h.reason_results.size() == 1);
+    CHECK(h.reason_results.last().ok);
+    CHECK(h.reason_results.last().error == "후처리 종료 코드 3");
+    CHECK(h.has_log("전투 거절 14 사진 후처리 실패 · 종료 코드 3"));
+    CHECK(h.has_log("카페 공지글 스크립트 실행 시작"));
 }
 
 // (앱으로서 설명) 디코딩할 수 없는 원인 사진은 저장하지도 후처리하지도 않는다.
@@ -442,6 +470,8 @@ TEST_CASE("An undecodable reason frame is not saved and runs nothing", "[storage
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
     h.bus.dispatch();
     CHECK_FALSE(h.has_log("전투 거절 14 사진 후처리 완료"));
+    REQUIRE(h.reason_results.size() == 1);
+    CHECK_FALSE(h.reason_results.last().ok);
 }
 
 // (앱으로서 설명) 로그 줄은 지역 시각을 붙여 application.log 에 덧붙인다.

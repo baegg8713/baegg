@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#12201f">
+<link rel="manifest" href="/panel.webmanifest">
+<link rel="icon" href="/icon-192.png">
+<title>거상 · 원격 패널</title>
+<style>
+:root{color-scheme:dark;font:16px/1.45 "Roboto",system-ui,sans-serif;color:#f0f6f3;background:#101918}
+*{box-sizing:border-box}body{margin:0}main{max-width:880px;margin:auto;padding:clamp(16px,4vw,36px)}
+header,.row{display:flex;align-items:center;justify-content:space-between;gap:12px}h1{font-size:1.4rem;letter-spacing:-.05em;margin:0}
+header{padding:2px 0 18px;border-bottom:1px solid #354440}#connection{color:#adc2b9;font-size:.82rem}
+figure{position:relative;display:grid;place-items:center;aspect-ratio:16/9;background:#090e0d;margin:20px 0 10px;border:1px solid #354440;border-radius:12px;overflow:hidden}
+img{width:100%;height:100%;object-fit:contain;position:absolute;inset:0}figcaption{color:#a8beb4}
+.row{font-size:.85rem;color:#a8beb4;margin-bottom:22px}h2{font-size:.92rem;font-weight:600;margin:22px 0 10px}
+button,input{font:inherit;border-radius:9px;padding:12px;border:1px solid #4a6058;color:inherit;background:#263630}button{cursor:pointer;min-height:48px}
+button:focus-visible,input:focus-visible{outline:3px solid #b4f9c4}button:disabled{opacity:.43;cursor:default}
+.modes,.slots{display:grid;gap:8px}.modes{grid-template-columns:repeat(2,1fr)}.modes button:enabled{background:#b4f9c4;color:#102c1a;font-weight:700}
+.slots{grid-template-columns:repeat(auto-fit,minmax(112px,1fr))}.slots button{text-align:left;overflow-wrap:anywhere}.slots small{display:block;color:#bed1c7}
+#alert{border-left:3px solid #dfb575;padding:8px 12px;color:#f3dcb7;margin:16px 0}
+form{margin:24px 0}label{display:block;margin:0 0 8px}input{width:min(65%,420px)}#feedback{min-height:1.5em;color:#e0c48b}
+[hidden]{display:none!important}
+</style>
+<main>
+<header><h1>거상 원격 패널</h1><span id="connection">연결 대기</span></header>
+<form id="login"><label for="key">Pi 접속 키</label><input type="password" id="key" autocomplete="current-password" required> <button>연결</button></form>
+<section id="panel" hidden>
+<figure><img id="screen" alt="현재 게임 화면" hidden><figcaption id="waiting">게임 화면 대기 중</figcaption></figure>
+<div class="row"><span id="stage"></span><span id="mode"></span></div>
+<div class="modes"><button data-command="begin" disabled>버튼 입력 시작</button><button data-command="end" disabled>버튼 입력 종료</button></div>
+<h2>저장된 시퀀스</h2><div class="slots" id="slots"></div>
+<p id="alert" hidden></p>
+<section id="notifications" hidden>
+<h2>이 기기의 푸시 알림</h2>
+<p id="pushStatus" role="status"></p>
+<button id="pushToggle" disabled>알림 켜기</button>
+<button id="pushTest" hidden>테스트 알림 보내기</button>
+</section>
+<p><button id="forget" type="button">이 기기의 접속 키 지우기</button></p>
+</section>
+<p id="feedback" role="status"></p>
+</main>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const buttons = [];
+const keyName = 'pi-key';
+let key = location.hash.slice(1) || localStorage.getItem(keyName) || sessionStorage.getItem(keyName) || '';
+if (location.hash) history.replaceState(null, '', location.pathname);
+let connected = false, busy = false, version = '', imageUrl = '', generation = 0;
+for (let i = 1; i <= 5; i++) {
+  const b = document.createElement('button'), name = document.createElement('small');
+  b.dataset.command = String(i); b.textContent = i + '번 시퀀스'; b.append(name);
+  b.disabled = true; el('slots').append(b); buttons.push(b);
+}
+function offline() {
+  connected = false; generation++; version = '';
+  el('screen').hidden = true; el('waiting').hidden = false;
+  el('connection').textContent = '연결 대기';
+  document.querySelectorAll('[data-command]').forEach(b => b.disabled = true);
+}
+async function api(path, options = {}) {
+  const sentKey = key;
+  const response = await fetch(path, {...options, cache:'no-store',
+    headers:{Authorization:'Bearer ' + sentKey, ...options.headers}});
+  if (response.status === 401 && sentKey === key) {
+    if (localStorage.getItem(keyName) === sentKey) localStorage.removeItem(keyName);
+    key = ''; sessionStorage.removeItem(keyName); offline();
+    el('login').hidden = false; el('panel').hidden = true;
+  }
+  if (!response.ok) throw Error((await response.text()).slice(0,180) || 'Pi 응답 오류');
+  return response;
+}
+async function refresh() {
+  const checkedKey = key;
+  const state = await (await api('/state')).json();
+  if (!checkedKey || checkedKey !== key) return;
+  if (typeof state.manual !== 'boolean') throw Error('Pi 엔진 준비 중');
+  connected = true;
+  if (localStorage.getItem(keyName) !== key) localStorage.setItem(keyName, key);
+  sessionStorage.removeItem(keyName);
+  el('key').value = '';
+  el('login').hidden = true; el('panel').hidden = false; el('connection').textContent = 'Pi 연결됨';
+  el('stage').textContent = state.stage; el('mode').textContent = state.manual ? '수동 입력' : state.hunting ? '자동 우클릭' : '입력 정지';
+  if (state.pushKey && state.pushKey !== pushKey) preparePush(state.pushKey);
+  el('alert').hidden = !state.alert; el('alert').textContent = state.alert ? '최근 알림 · ' + state.alert : '';
+  document.querySelector('[data-command="begin"]').disabled = busy || state.manual;
+  document.querySelector('[data-command="end"]').disabled = busy || !state.manual;
+  buttons.forEach((b,i) => { b.lastChild.textContent = state.slots[i] || '미등록';
+    b.disabled = busy || state.busy || !state.manual || !state.slots[i]; });
+}
+el('forget').onclick = () => {
+  key = '';
+  sessionStorage.removeItem(keyName);
+  localStorage.removeItem(keyName);
+  location.reload();
+};
+window.addEventListener('storage', event => {
+  if (event.storageArea === localStorage && event.key === keyName && key !== (event.newValue || '')) {
+    key = ''; sessionStorage.removeItem(keyName); location.reload();
+  }
+});
+el('login').onsubmit = async event => {
+  event.preventDefault(); key = el('key').value.trim();
+  try { await refresh(); el('feedback').textContent = ''; } catch (err) { el('feedback').textContent = err.message; }
+};
+el('panel').onclick = async event => {
+  const b = event.target.closest('[data-command]');
+  if (!b || b.disabled || busy) return;
+  busy = true; document.querySelectorAll('[data-command]').forEach(x => x.disabled = true);
+  try { await api('/control/' + b.dataset.command,{method:'POST'});
+    el('feedback').textContent = b.textContent + ' · 접수됨';
+  } catch (err) { el('feedback').textContent = err.message; }
+  finally { busy = false; try { await refresh(); } catch { offline(); } }
+};
+async function poll() {
+  for (;;) {
+    if (key && !document.hidden && !busy) {
+      try { await refresh(); } catch (err) { offline(); el('feedback').textContent = err.message; }
+    }
+    await sleep(1000);
+  }
+}
+async function frames() {
+  for (;;) {
+    if (!connected || document.hidden) { await sleep(250); continue; }
+    const current = generation;
+    try {
+      const response = await api('/frame',{headers:{'If-None-Match':version}});
+      if (current !== generation) continue;
+      if (response.status === 204) { el('screen').hidden = true; el('waiting').hidden = false; continue; }
+      const blob = await response.blob(), next = URL.createObjectURL(blob);
+      const old = imageUrl; imageUrl = next;
+      el('screen').src = next; el('screen').hidden = false; el('waiting').hidden = true;
+      if (old) URL.revokeObjectURL(old);
+      version = response.headers.get('ETag') || '';
+    } catch { el('screen').hidden = true; el('waiting').hidden = false; await sleep(500); }
+  }
+}
+let pushKey = '', registration, subscription;
+async function pushPost(path, value) {
+  return api('/push/' + path, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(value)});
+}
+function pushControls(message) {
+  el('pushStatus').textContent = message;
+  el('pushToggle').textContent = subscription ? '알림 끄기' : '알림 켜기';
+  el('pushToggle').disabled = !registration;
+  el('pushTest').hidden = !subscription;
+  el('pushTest').disabled = false;
+}
+function publicKeyBytes(key) {
+  return Uint8Array.from(atob(key.replace(/-/g,'+').replace(/_/g,'/') + '='.repeat((4-key.length%4)%4)), c => c.charCodeAt(0));
+}
+async function preparePush(key) {
+  pushKey = key; el('notifications').hidden = false;
+  if (!isSecureContext || !('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    pushControls('Android Chrome에서 Pi의 Tailscale HTTPS 주소를 여세요.'); return;
+  }
+  try {
+    await navigator.serviceWorker.register('/sw.js');
+    registration = await navigator.serviceWorker.ready;
+    subscription = await registration.pushManager.getSubscription();
+    if (subscription) {
+      const oldKey = new Uint8Array(subscription.options.applicationServerKey || []);
+      if (String(oldKey) !== String(publicKeyBytes(key))) {
+        await subscription.unsubscribe(); subscription = null;
+      } else await pushPost('subscribe', subscription.toJSON());
+    }
+    pushControls(subscription ? '이 기기로 전투 알림을 받습니다.' : '전투 거부와 진입 지연을 알려줍니다.');
+  } catch (err) { pushControls(err.message); }
+}
+el('pushToggle').onclick = async () => {
+  el('pushToggle').disabled = el('pushTest').disabled = true;
+  try {
+    if (subscription) {
+      await pushPost('unsubscribe',{endpoint:subscription.endpoint});
+      await subscription.unsubscribe(); subscription = null;
+    } else {
+      if (await Notification.requestPermission() !== 'granted') throw Error('Android Chrome 사이트 설정에서 알림을 허용하세요.');
+      const sub = await registration.pushManager.subscribe({userVisibleOnly:true, applicationServerKey:publicKeyBytes(pushKey)});
+      await pushPost('subscribe',sub.toJSON()); subscription = sub;
+    }
+    pushControls(subscription ? '이 기기로 전투 알림을 받습니다.' : '이 기기의 알림이 꺼졌습니다.');
+  } catch (err) { pushControls(err.message); }
+};
+el('pushTest').onclick = async () => {
+  el('pushToggle').disabled = el('pushTest').disabled = true;
+  try { await pushPost('test',{endpoint:subscription.endpoint}); pushControls('푸시 서비스에 접수됐습니다. Android 알림을 확인하세요.'); }
+  catch (err) { pushControls(err.message); }
+};
+poll(); frames();
+</script>
+</html>

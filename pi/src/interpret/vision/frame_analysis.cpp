@@ -182,6 +182,59 @@ FrameAnalysis classify_battle_frame(const std::vector<std::uint8_t>& jpeg, msg::
  */
 FrameAnalysis classify_decoded(const cv::Mat& frame, msg::ReadingMode mode) {
     FrameAnalysis result;
+    if (mode == msg::ReadingMode::Portraits && !frame.empty()) {
+        cv::Mat view;
+        if (is_frame_size(frame)) view = frame;
+        else if (std::abs(double(frame.cols)/frame.rows - 16.0/9.0) < 0.01)
+            cv::resize(frame, view, cv::Size(1280,720), 0, 0, cv::INTER_AREA);
+        else { result.detail = kResolutionReason; return result; }
+        auto status = msg::PortraitStatus::Hidden;
+        bool missing_slot = false;
+        for (int slot = 0; slot < 12; ++slot) {
+            const int boundary = cvRound(36 + slot * 38.55);
+            double edge = 0;
+            for (int y = boundary-3; y <= boundary+1; ++y) {
+                const auto diff = cv::mean(view(cv::Rect(168,y,60,1))) -
+                                  cv::mean(view(cv::Rect(168,y+1,60,1)));
+                edge = std::max(edge, (diff[0]+diff[1]+diff[2])/3);
+            }
+            if (edge < 18) {
+                missing_slot = true;
+                continue;
+            }
+            if (slot > 0 && status == msg::PortraitStatus::Hidden) {
+                status = msg::PortraitStatus::LeaderDead;
+                break;
+            }
+            if (missing_slot) status = msg::PortraitStatus::MemberDead;
+            bool hp = false;
+            for (int y = boundary+1; y <= boundary+4; ++y) {
+                int red = 0;
+                for (int x = 165; x < 185; ++x) {
+                    const auto pixel = view.at<cv::Vec3b>(y,x);
+                    red += pixel[2] > 145 && pixel[2] > pixel[1]+75 && pixel[2] > pixel[0]+75;
+                }
+                hp |= red >= 2;
+            }
+            // Dead portraits are dimmed as well as missing their HP strip.
+            // A bright face with very little red HP still represents a living character.
+            int highlights = 0;
+            const cv::Rect face(167,boundary-28,60,24);
+            for (int y = face.y; y < face.br().y; ++y) {
+                for (int x = face.x; x < face.br().x; ++x) {
+                    const auto pixel = view.at<cv::Vec3b>(y,x);
+                    highlights += std::max({pixel[0],pixel[1],pixel[2]}) >= 215;
+                }
+            }
+            const bool dead = !hp && highlights < face.area()/25;
+            if (dead && slot == 0) { status = msg::PortraitStatus::LeaderDead; break; }
+            if (dead) status = msg::PortraitStatus::MemberDead;
+            else if (slot == 0) status = msg::PortraitStatus::Alive;
+        }
+        result.portraits = status;
+        result.detail = "일반 필드 초상화 확인";
+        return result;
+    }
     if (!is_frame_size(frame)) {
         result.detail = kResolutionReason;
         return result;

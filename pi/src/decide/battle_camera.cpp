@@ -107,16 +107,17 @@ json arrow_pulse(const std::string& arrow, long long hold_ms) {
 /*
  * (앱으로서 설명) 대상 부대의 예상 화면 위치(projected)가 보이는 영역 밖이면 그 방향 화살표를 고른다.
  *   네 화살표 각각에 대해 "가장자리를 얼마나 넘었나(overflow)"를 미니맵 px 로 구하고, 아래 우선순위로 가장 좋은 것 하나를 고른다.
- *   1) 막히지 않은 화살표 우선 2) 더 많이 벗어난 축 우선 3) 이번 한 번 눌러 기대되는 진척이 큰 것 4) 이름 순(동점 방지).
+ *   막히지 않은 후보 중 벗어난 거리와 예상 진척을 우선한다. 동률일 때 중앙 방향을 먼저 고른다.
  * (개발지식을 위한 설명) 여러 기준의 우선순위 비교를 tuple 의 사전식(lexicographic) 비교로 한 번에 표현하는 기법이다.
  *   최대화하고 싶은 값은 부호를 뒤집어(-overflow) "가장 작은 tuple" 을 고르는 문제로 바꾼다.
  * (언어/문법 설명) std::tuple 은 서로 다른 타입 여러 개를 묶는다. std::make_tuple 로 만들고 std::get<N> 으로 꺼내며, < 는 앞 요소부터 비교한다.
- *   5번째 요소(rate, optional)는 비교에서 빼려고 4개짜리 tuple 을 다시 만들어 비교한다.
  */
 std::optional<ApproachMove> plan_approach(const msg::PointF& projected, const RateTable& rates,
-                                          const std::set<std::string>& blocked, long long hold_ms, bool search_closer) {
-    // (막힘, -벗어남, -진척, 이름, 속도) 를 사전식으로 비교해 가장 작은 것을 고른다(Python min).
-    std::optional<std::tuple<bool, double, double, std::string, std::optional<double>>> best;
+                                          const std::set<std::string>& blocked, long long hold_ms, bool search_closer,
+                                          std::optional<msg::PointF> camera_center) {
+    std::optional<std::tuple<bool, double, double, bool, std::string>> best;
+    std::optional<ApproachMove> move;
+    constexpr msg::PointF minimap_center{117, 61};
     const double centers[2] = {common::kFrameCenterX, common::kFrameCenterY};
     for (const auto& arrow : kArrows) {
         const double origin = centers[arrow.axis];
@@ -129,14 +130,15 @@ std::optional<ApproachMove> plan_approach(const msg::PointF& projected, const Ra
         if (overflow <= 0) continue;
         const auto rate = movement_rate(rates, arrow.name);
         const double progress = rate && *rate != 0 ? std::min(overflow, *rate * static_cast<double>(hold_ms)) : overflow;  // (언어/문법 설명) static_cast<double>: 명시적 타입 변환. rate && *rate != 0 은 optional 에 값이 있고 0 이 아닐 때.
-        auto candidate = std::make_tuple(blocked.count(arrow.name) > 0, -overflow, -progress, std::string(arrow.name), rate);
-        if (!best || std::make_tuple(std::get<0>(candidate), std::get<1>(candidate), std::get<2>(candidate),
-                                     std::get<3>(candidate)) <
-                         std::make_tuple(std::get<0>(*best), std::get<1>(*best), std::get<2>(*best), std::get<3>(*best)))
-            best = candidate;
+        const bool inward = camera_center &&
+            (axis_of(minimap_center, arrow.axis) - axis_of(*camera_center, arrow.axis)) * arrow.sign > 0;
+        auto rank = std::make_tuple(blocked.count(arrow.name) > 0, -overflow, -progress, !inward, std::string(arrow.name));
+        if (!best || rank < *best) {
+            best = rank;
+            move = ApproachMove{arrow.name, hold_ms, rate};
+        }
     }
-    if (!best) return std::nullopt;
-    return ApproachMove{std::get<3>(*best), hold_ms, std::get<4>(*best)};  // (언어/문법 설명) 집합 초기화 ApproachMove{arrow, hold_ms, rate}: 멤버 선언 순서대로 값을 채운다.
+    return move;
 }
 
 /*
@@ -598,23 +600,15 @@ std::optional<json> BattleCamera::next_sequence(const std::optional<Observation>
     if (trigger) return finish(*trigger + " · Esc", now, mouse_ready, keys_ready);
     observe(observation);
     if (attack_pending) return std::nullopt;
-    // 3) 배치 확정 전 흰 사각형을 한 번도 못 찾았으면 화살표로 시야를 흔들어 찾는다(새 프레임마다 한 번).
-    if ((!groups || groups->empty()) && !center_seen && observation) {
-        if (after < observation->stamp && now - observation->stamp <= kFrameMaxAge && !observation->center) {
-            after = observation->stamp;
-            const std::string arrow = kSearchArrows[search_index % std::size(kSearchArrows)];  // (언어/문법 설명) std::size(배열): C++17 의 배열 길이 함수. % 로 순환 인덱스를 만든다.
-            search_index += 1;
-            detail = "흰 사각형 탐색 · " + arrow + " (" + std::to_string(search_index) + ")";
-            const long long hold_ms = settings_.data.at("targets").at(0).at("pan_ms").get<long long>();  // (언어/문법 설명) .at("targets").at(0).at("pan_ms").get<long long>(): JSON 경로를 따라가며 없으면 예외, 마지막에 정수로 꺼낸다.
-            return arrow_pulse(arrow, hold_ms);
-        }
-    }
     if (!groups || groups->empty()) {
         detail = !groups ? "전투 패턴 읽기" : "미니맵에서 상대 부대 확인 대기";
         return std::nullopt;
     }
     // 4) 모든 대상을 처리했으면 퇴각한다.
-    if (index == groups->size()) return finish("모든 대상 처리 완료 · Esc", now, mouse_ready, keys_ready);
+    if (index == groups->size()) {
+        completed_targets = true;
+        return finish("모든 대상 처리 완료 · Esc", now, mouse_ready, keys_ready);
+    }
     // 5) 시작 시퀀스(기본 Q·6·inward 우클릭)는 마우스가 필요하므로 연결을 기다려 한 번만 보낸다.
     if (!started) {
         if (!mouse_ready) {
@@ -623,7 +617,9 @@ std::optional<json> BattleCamera::next_sequence(const std::optional<Observation>
         }
         started = true;
         detail = std::to_string(*direction) + "시 · 전투 시작 시퀀스";
-        return resolve_start(settings_.data.at("start"), *direction);
+        const auto opening = settings_.data.contains("opening")
+            ? settings_.data.at("opening").at(std::to_string(*direction)) : opening_steps(*direction);
+        return join_steps(opening, resolve_start(settings_.data.at("start"), *direction));
     }
     // 6) 지금 대상: 새롭고 신선한 프레임과 온전한 흰 사각형이 있어야 판단한다.
     const int target_direction = (*groups)[index];
@@ -686,7 +682,7 @@ std::optional<json> BattleCamera::next_sequence(const std::optional<Observation>
         // 두 프레임(0.2초) 넘게 안 보이면 영역을 중앙 ±80px 로 좁혀 더 가깝게 끌어온다.
         const auto move = plan_approach(projected, movement_rates(), blocked_arrows,
                                         inputs.at("pan_ms").get<long long>(),
-                                        captured_after - *hidden_since >= 2.0 / kBattleFps);  // (언어/문법 설명) 2.0 / kBattleFps = 0.2초(10 FPS 두 장). 마지막 인자는 search_closer bool 로 전달된다.
+                                        captured_after - *hidden_since >= 2.0 / kBattleFps, center);
         if (!move) {
             detail = prefix + "후보군 화면 내 체력바 확인 대기";
             return std::nullopt;
@@ -698,13 +694,22 @@ std::optional<json> BattleCamera::next_sequence(const std::optional<Observation>
     const msg::PointF own_screen = project_target(center, *own_center);
     const json lead_json = inputs.at("lead_px");
     const double lead_px = lead_json.get<double>();
-    const msg::PointI desktop_target = desktop_cursor(visual->center);
-    const msg::PointI aim = attack_cursor(own_screen, visual->center, lead_px);  // (앱으로서 설명) attack_cursor: 적 중심에서 내 부대 쪽으로 lead_px 당긴 데스크톱 조준 좌표(geometry.cpp). 몬스터가 다가오는 쪽을 노린다.
+    const double offset = double(settings_.data.value("hp_offset_px", 100)) * common::kFrameHeight / common::kDesktopFrameHeight;
+    auto aim_center = visual->center;
+    double bottom_sum = 0;
+    for (const auto& bar : visual->bars) bottom_sum += bar.y + bar.h;
+    aim_center.y = bottom_sum / visual->bars.size() + offset;
+    if (!in_playfield(aim_center)) {
+        detail = prefix + "보정 조준점이 전투 화면 밖";
+        return std::nullopt;
+    }
+    const msg::PointI desktop_target = desktop_cursor(aim_center);
+    const msg::PointI aim = attack_cursor(own_screen, aim_center, lead_px);  // (앱으로서 설명) attack_cursor: 적 중심에서 내 부대 쪽으로 lead_px 당긴 데스크톱 조준 좌표(geometry.cpp). 몬스터가 다가오는 쪽을 노린다.
     json bars = json::array();
     for (const auto& bar : visual->bars) bars.push_back(json::array({bar.x, bar.y, bar.w, bar.h}));
     last_aim["target"] = point_json(visual->position);
     last_aim["matched_health_bars"] = bars;
-    last_aim["screen_target"] = point_json(visual->center);
+    last_aim["screen_target"] = point_json(aim_center);
     last_aim["desktop_target"] = json::array({desktop_target.x, desktop_target.y});
     last_aim["desktop_aim"] = json::array({aim.x, aim.y});
     last_aim["lead_px"] = lead_json;
@@ -712,7 +717,7 @@ std::optional<json> BattleCamera::next_sequence(const std::optional<Observation>
         py_round(py_dist({static_cast<double>(desktop_target.x), static_cast<double>(desktop_target.y)},
                          {static_cast<double>(aim.x), static_cast<double>(aim.y)}),
                  1);
-    last_aim["aim_segment"] = json::array({point_json(own_screen), point_json(visual->center)});
+    last_aim["aim_segment"] = json::array({point_json(own_screen), point_json(aim_center)});
     last_aim["screen_roi_age_ms"] = py_round((now - captured_after) * 1000, 1);
     last_aim["association_error_minimap_px"] = py_round(visual->association_error, 2);
     if (now - captured_after > kAimFrameMaxAge) {

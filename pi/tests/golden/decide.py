@@ -690,7 +690,7 @@ def main():
     (OUT / 'geometry.json').write_text(json.dumps(geometry_cases(rng), ensure_ascii=False))
     (OUT / 'mapping.json').write_text(json.dumps(jsonable(mapping_cases(rng)), ensure_ascii=False))
     with (OUT / 'battle_camera.jsonl').open('w', encoding='utf-8') as out:
-        for _ in range(25):
+        for _ in range(30):
             out.write(json.dumps(camera_scenario(rng), ensure_ascii=False) + '\n')
     with (OUT / 'hunter.jsonl').open('w', encoding='utf-8') as out:
         for _ in range(25):

@@ -20,7 +20,7 @@ from .state import Phase
 
 # SATIETY_SEQUENCE 는 포만감 회복에 쓰는 사용자 작성 시퀀스 JSON(pi/포만감.json)입니다.
 # 코드에 넣지 않고 시퀀스 편집기로 만든 파일을 매번 읽어 써서, 앱을 고치지 않고 회복 동작을 바꿀 수 있게 합니다.
-SATIETY_SEQUENCE = Path(__file__).resolve().parents[1] / '포만감.json'
+SATIETY_SEQUENCE = Path(__file__).resolve().parents[2] / '포만감.json'
 # COMBAT_SETUP 은 전투모드가 켜진 것을 확인한 뒤 한 번 누르는 키(F)입니다.
 # README 에 따르면 전투모드 확인 후 F 를 눌러야 몬스터 선택을 시작합니다. 전투모드 epoch 마다 한 번만 보냅니다.
 COMBAT_SETUP = [{'keyboard': 'f'}]
@@ -113,14 +113,6 @@ class Hunter:
                     self.mode_next = monotonic + MODE_RETRY_SECONDS
                     return self.submit_field(hid, [{'keyboard': 'a'}], ('mode', None),
                                              'A 입력 · 전투모드 패킷 대기')
-            return
-        # 전투모드가 다시 켜질 때마다 combat_epoch 가 올라가므로(state.py), 새 epoch 에서 F 를 한 번 더 보낸다.
-        if self.prepared_epoch != state.combat_epoch:
-            if not status.get('keyboard'):
-                self.reason = '전투모드 준비 대기 · BLE 키보드 연결 필요'
-            elif monotonic >= self.mode_setup_after:
-                return self.submit_field(hid, COMBAT_SETUP, ('prepare', state.combat_epoch),
-                                         '본캐릭터 전투모드 확인 · F')
             return
 
     def recover_satiety(self, satiety, hid, status):
@@ -295,7 +287,7 @@ class Hunter:
             return message
         message = self.prepare_field(state, hid, status, monotonic)
         # 준비 시퀀스를 냈거나 아직 이번 epoch 의 F 를 못 보냈거나 전투모드가 아니면 우클릭하지 않는다.
-        if message or self.prepared_epoch != state.combat_epoch or state.combat is not True:
+        if message or state.combat is not True:
             return message
         if phase != Phase.FIELD_READY or not all(status.get(key) for key in ('absolute_mouse', 'keyboard')):
             self.reason = (f'대기: {phase.value}' if phase != Phase.FIELD_READY

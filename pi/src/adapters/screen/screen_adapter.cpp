@@ -165,6 +165,11 @@ std::uint32_t get_be32(const std::uint8_t* p) {
 ScreenAdapter::ScreenAdapter(bus::Bus& bus, ScreenOptions options) : bus_(bus), options_(std::move(options)) {
     bus_.subscribe<msg::FramePolicy>([this](const msg::FramePolicy& m) { on_policy(m); });
     bus_.subscribe<msg::RequestReasonFrame>([this](const msg::RequestReasonFrame& m) { on_reason(m); });
+    bus_.subscribe<msg::RequestReconnectFrame>([this](const msg::RequestReconnectFrame& m) {
+        std::lock_guard lock(mutex_);
+        reconnect_token_ = next_token_++;
+        reconnect_id_ = m.id;
+    });
     bus_.subscribe<msg::CursorCheckRequest>([this](const msg::CursorCheckRequest& m) { on_cursor(m); });
     bus_.subscribe<msg::Shutdown>([this](const msg::Shutdown&) { request_stop(); });
 
@@ -300,7 +305,14 @@ ScreenAdapter::Request ScreenAdapter::current_request() {
         request.reason = true;
         return request;
     }
-    return Request{policy_token_, policy_, false};
+    if (reconnect_token_) {
+        Request request{};
+        request.token = *reconnect_token_;
+        request.policy.rate = 1;
+        request.reconnect = reconnect_id_;
+        return request;
+    }
+    return Request{policy_token_, policy_, false, std::nullopt};
 }
 
 // set_status 는 연결 상태 문구가 바뀌었을 때만 FeedStatus 를 보냅니다.
@@ -593,7 +605,14 @@ void ScreenAdapter::serve(int fd) {
             preview_ = jpeg;  // (개발지식을 위한 설명) shared_ptr 복사: JPEG 바이트는 공유되고 참조 카운트만 오른다
             preview_frame_id_ = frame_id_;
         }
-        if (request.reason) {
+        if (request.reconnect) {
+            std::lock_guard lock(mutex_);
+            if (reconnect_token_ == request.token) {
+                reconnect_token_.reset();
+                frame.reconnect = request.reconnect;
+                bus_.publish(std::move(frame));
+            }
+        } else if (request.reason) {
             // 지금 걸려 있는 거절 사진 요청과 같은 연결의 본문 있는 응답만 받는다. 그 밖의 거절 사진 응답은 버린다(Python offer).
             bool accept = false;
             {

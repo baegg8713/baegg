@@ -13,9 +13,12 @@
 #include "ui/application.hpp"
 
 #include <chrono>
+#include <atomic>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
@@ -116,7 +119,30 @@ void set_gl_attributes(const GlChoice& choice) {
  */
 struct Application::Impl {
     Impl(bus::Bus& bus_ref, UiOptions options_value)
-        : bus(bus_ref), options(std::move(options_value)), inbox(bus_ref), model(bus_ref, options.sequence_dir) {}
+        : bus(bus_ref), options(std::move(options_value)), inbox(bus_ref), model(bus_ref, options.sequence_dir) {
+        bus.subscribe<msg::RejectionAlarm>([this](const auto&) { ++alarms; });
+    }
+    std::atomic<unsigned> alarms{0};
+    SDL_AudioDeviceID audio = 0;
+    void queue_alarm() {
+        if (!audio) {
+            SDL_AudioSpec spec{};
+            spec.freq = 22050;
+            spec.channels = 1;
+            spec.samples = 512;
+            spec.format = AUDIO_S16SYS;
+            if (SDL_InitSubSystem(SDL_INIT_AUDIO) == 0)
+                audio = SDL_OpenAudioDevice(nullptr, 0, &spec, nullptr, 0);
+            if (!audio) { log(std::string("거절 알림음 장치 오류 · ") + SDL_GetError()); return; }
+            SDL_PauseAudioDevice(audio, 0);
+        }
+        std::vector<Sint16> sound(3 * 6000);
+        for (int beat = 0; beat < 3; ++beat)
+            for (int i = 0; i < 3300; ++i)
+                sound[beat * 6000 + i] = static_cast<Sint16>(6000 * std::sin(i * (2 * 3.14159265 * 880 / 22050)));
+        if (SDL_QueueAudio(audio, sound.data(), sound.size() * sizeof(Sint16)) != 0)
+            log(std::string("거절 알림음 재생 오류 · ") + SDL_GetError());
+    }
 
     bus::Bus& bus;  // (언어/문법 설명) 참조 멤버: 버스는 App 이 소유하고 UI 는 빌려 쓴다. 참조라 다른 버스로 바꿀 수 없다.
     UiOptions options;
@@ -186,6 +212,7 @@ struct Application::Impl {
     // close_window 는 GL·SDL 자원을 만든 반대 순서로 정리합니다.
     // (개발지식을 위한 설명) 자원은 '만든 반대 순서'로 해제한다: 텍스처(컨텍스트가 살아 있어야 지울 수 있음) → 컨텍스트 → 창 → SDL 종료.
     void close_window() {
+        close_audio();
         if (preview_texture) glDeleteTextures(1, &preview_texture);
         preview_texture = 0;
         if (gl_context) SDL_GL_DeleteContext(gl_context);
@@ -195,14 +222,27 @@ struct Application::Impl {
         SDL_Quit();
     }
 
+    void close_audio() {
+        if (audio) {
+            SDL_CloseAudioDevice(audio);
+            SDL_QuitSubSystem(SDL_INIT_AUDIO);
+            audio = 0;
+        }
+    }
+
     // load_font 는 한글 글꼴을 읽습니다. 파일이 없으면 기본 글꼴을 쓰고 로그를 남긴다.
     // ImGui 1.92 는 글자를 필요할 때 아틀라스에 올리므로 한글 범위를 미리 지정하지 않는다.
     // (앱으로서 설명) 기본 ImGui 글꼴에는 한글이 없으므로 Noto Sans CJK 를 읽는다. 없으면 한글이 '?' 로 보이지만 앱은 뜬다.
     void load_font() {
         ImGuiIO& io = ImGui::GetIO();
         std::error_code error;  // (언어/문법 설명) filesystem 함수에 error_code 를 넘기면 예외 대신 오류 코드로 실패를 알린다(여기서는 무시).
+        const ImWchar* ranges = nullptr;
+#ifndef IMGUI_HAS_TEXTURES
+        // 고정 아틀라스에서는 첫 프레임 전에 한글 글리프를 포함해야 한다.
+        ranges = io.Fonts->GetGlyphRangesKorean();
+#endif
         if (!options.font_path.empty() && std::filesystem::exists(options.font_path, error) &&
-            io.Fonts->AddFontFromFileTTF(options.font_path.c_str(), options.font_size)) {
+            io.Fonts->AddFontFromFileTTF(options.font_path.c_str(), options.font_size, nullptr, ranges)) {
             return;
         }
         io.Fonts->AddFontDefault();
@@ -216,6 +256,7 @@ struct Application::Impl {
      * (언어/문법 설명) 'const auto& item' : auto 는 타입 추론, const& 는 복사 없이 읽기 전용으로 참조.
      */
     void apply_inbox() {
+        for (unsigned n = alarms.exchange(0); n; --n) queue_alarm();
         for (const auto& item : inbox.drain()) model.apply(item);
     }
 
@@ -336,9 +377,18 @@ struct Application::Impl {
         ImGui::CreateContext();
         ImGuiIO& io = ImGui::GetIO();
         io.IniFilename = nullptr;
+#ifdef IMGUI_HAS_TEXTURES
         io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+#endif
         io.DisplaySize = ImVec2(static_cast<float>(kMainWindowWidth), static_cast<float>(kMainWindowHeight));
         load_font();
+#ifndef IMGUI_HAS_TEXTURES
+        // 창 없는 모드에서는 OpenGL 백엔드 대신 고정 글꼴 아틀라스를 직접 준비한다.
+        if (!io.Fonts->Build()) {
+            ImGui::DestroyContext();
+            throw std::runtime_error("ImGui 글꼴 아틀라스 생성 실패");
+        }
+#endif
         bool limited = false;
         int frames = 0;
         while (true) {
@@ -348,6 +398,7 @@ struct Application::Impl {
             ImGui::NewFrame();
             draw();
             ImGui::Render();
+#ifdef IMGUI_HAS_TEXTURES
             for (ImTextureData* texture : ImGui::GetPlatformIO().Textures) {
                 if (texture->Status == ImTextureStatus_WantCreate) {
                     texture->SetTexID(static_cast<ImTextureID>(1));
@@ -359,6 +410,7 @@ struct Application::Impl {
                     texture->SetStatus(ImTextureStatus_Destroyed);
                 }
             }
+#endif
             if (options.max_frames > 0 && ++frames >= options.max_frames) {
                 limited = true;
                 break;
@@ -393,6 +445,7 @@ int Application::run() {
     bool closed_here = false;
     if (impl.headless) {
         closed_here = impl.run_headless();
+        impl.close_audio();
     } else {
         closed_here = impl.run_windowed();
         impl.close_window();

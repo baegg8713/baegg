@@ -501,7 +501,7 @@ json type_json(const std::optional<MonsterType>& type) {
 json hunter_summary(const Hunter& h) {
     json action;
     if (h.field_action) {
-        static const char* names[] = {"mode", "prepare", "feed", "recovery"};
+        static const char* names[] = {"mode", "prepare", "feed", "recovery", "portrait_recovery"};
         action = json::array({names[static_cast<int>(h.field_action->kind)],
                               h.field_action->kind == FieldAction::Kind::Prepare ? json(h.field_action->epoch) : json()});
     }

@@ -69,6 +69,21 @@ Json default_retreat() {
  * (앱으로서 설명) 기본 전투 입력: 시작은 q → 6 → 안쪽 좌표로 이동 → 오른쪽 클릭(시퀀스 버튼 1=오른쪽).
  *   대상마다 공격은 e 키 뒤 2초 대기, 복귀는 3 키 두 번(게임 안의 시점/선택 단축키를 쓰는 사용자 설정값).
  */
+Json opening_steps(int direction) {
+    const auto point = inward_point(direction);
+    const char* key = direction == 3 ? "left" : direction == 6 ? "up" : direction == 9 ? "right" : "down";
+    return Json::array({Json{{"keydown", key}}, Json{{"wait", 100}}, Json{{"keyup", key}},
+                        gap_step(), goto_step(point)});
+}
+
+Json upgrade_battle_inputs(Json data) {
+    if (!data.contains("opening")) {
+        for (int side : {3, 6, 9, 12}) data["opening"][std::to_string(side)] = opening_steps(side);
+    }
+    if (!data.contains("hp_offset_px")) data["hp_offset_px"] = 100;
+    return data;
+}
+
 Json default_battle_inputs() {
     Json start = Json::array({Json{{"keyboard", "q"}}, Json{{"wait", 10}}, Json{{"keyboard", "6"}}, Json{{"wait", 10}},
                               Json{{"goto", "inward"}}, Json{{"wait", 10}}, Json{{"click", 1}}});
@@ -81,7 +96,7 @@ Json default_battle_inputs() {
             {"return", Json::array({Json{{"keyboard", "3"}}, Json{{"wait", 50}}, Json{{"keyboard", "3"}}})},
         });
     }
-    return Json{{"start", start}, {"targets", targets}, {"retreat_gap_ms", 250}, {"retreat", default_retreat()}};
+    return upgrade_battle_inputs(Json{{"start", start}, {"targets", targets}, {"retreat_gap_ms", 250}, {"retreat", default_retreat()}});
 }
 
 Json goto_step(const msg::PointI& point) { return Json{{"goto", {{"x", point.x}, {"y", point.y}}}}; }
@@ -113,7 +128,7 @@ Json at_aim(const Json& steps, const msg::PointI& point) {
  */
 Json join_steps(const Json& first, const Json& second) {
     Json out = first;
-    if (!second.empty() && !has_key(first.back(), "wait") && !has_key(second[0], "wait")) out.push_back(gap_step());
+    if (!first.empty() && !second.empty() && !has_key(first.back(), "wait") && !has_key(second[0], "wait")) out.push_back(gap_step());
     for (const auto& step : second) out.push_back(step);
     return out;
 }
@@ -127,6 +142,17 @@ Json join_steps(const Json& first, const Json& second) {
 void validate_battle_inputs(const Json& data) {
     // 'inward' 를 좌표로 풀어야 goto 검증이 되므로 임의 방향(3시)으로 해석해 본다.
     check_sequence(resolve_start(field(data, "start"), 3));
+    if (data.contains("opening")) {
+        for (const char* side : {"3", "6", "9", "12"}) {
+            const auto& steps = data.at("opening").at(side);
+            if (!(steps.is_array() && steps.empty())) check_sequence(steps);
+        }
+    }
+    if (data.contains("hp_offset_px")) {
+        const auto& offset = data.at("hp_offset_px");
+        if (!offset.is_number_integer() || offset < 0 || offset > 1080)
+            throw DecisionError("HP바 아래 거리는 0~1080 사이 정수여야 합니다.");
+    }
     const Json& targets = field(data, "targets");
     if (!targets.is_array() || targets.size() != 3)
         throw DecisionError("첫 번째부터 세 번째까지 대상 설정이 필요합니다.");

@@ -127,7 +127,7 @@ private:
     void service_main();
     void start_service();
     void stop_service();
-    void publish_status();
+    bool publish_status();
     // log 는 진단 한 줄을 msg::LogLine(source="hid")으로 냅니다.
     // 옛 pi_hid 의 stderr·Python 로그('BLE 오류' 등)를 앱 로그 한 곳으로 모으기 위한 것이다. 아무 스레드에서 불러도 된다.
     void log(std::string text);

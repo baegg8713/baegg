@@ -209,6 +209,7 @@ struct BattleEnded {
 struct BattleRejected {
     int code = 0;
     double unix_s = 0;
+    double captured_mono = 0;
 };
 
 // RejectionNoticeSeen 은 클라이언트의 전투 불가 신호(C2S 0x30DE, 포트 8000)를 본 것입니다.

@@ -16,6 +16,7 @@
 #include "ui/views.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -73,7 +74,8 @@ bool combo(const char* id, std::string& value, const std::vector<std::string>& i
 // image 는 GL 텍스처를 주어진 크기로 그립니다.
 // (개발지식을 위한 설명) ImTextureID 는 렌더러가 정의하는 텍스처 핸들. OpenGL 백엔드에선 GL 텍스처 이름(정수)을 그대로 쓴다.
 void image(const PreviewTexture& preview, int width, int height) {
-    ImGui::Image(ImTextureRef(static_cast<ImTextureID>(preview.id)),
+    // 패키지에 따라 ImTextureID가 포인터 또는 정수다. GL 이름은 포인터 크기를 거쳐 전달한다.
+    ImGui::Image((ImTextureID)(std::uintptr_t)preview.id,
                  ImVec2(static_cast<float>(width), static_cast<float>(height)));
 }
 
@@ -323,7 +325,15 @@ void draw_battle_tab(UiModel& model) {
     if (!model.battle_data) {
         ImGui::TextUnformatted("전투 입력 설정을 기다리는 중");
     } else {
-        if (ImGui::Button("전투 시작 시퀀스")) model.open_battle_edit("시작", "/start");
+        ImGui::TextUnformatted("전투 시작 시퀀스 1");
+        for (int side : {3, 6, 9, 12}) {
+            ImGui::SameLine();
+            const auto label = std::to_string(side) + "시";
+            if (button(label)) model.open_battle_edit("시작 1 · " + label, "/opening/" + std::to_string(side));
+        }
+        if (ImGui::Button("전투 시작 시퀀스 2")) model.open_battle_edit("전투 시작 시퀀스 2", "/start");
+        ImGui::SetNextItemWidth(80);
+        ImGui::InputText("HP바 아래 거리 (노트북 px)", &model.hp_offset_text);
         if (ImGui::BeginTable("battle_inputs", 5, ImGuiTableFlags_SizingFixedFit)) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
@@ -402,7 +412,7 @@ bool draw_screen_tab(UiModel& model, const PreviewTexture& preview) {
 // draw_log 는 로그 창입니다. 새 줄이 오면 맨 아래로 내린다.
 // (개발지식을 위한 설명) BeginChild 는 스크롤 가능한 하위 영역. 새 줄이 생겼을 때만(serial 비교) SetScrollHereY(1.0) 로 맨 아래로 내려, 사용자가 위로 스크롤해 읽는 중에는 방해하지 않는다.
 void draw_log(UiModel& model) {
-    if (ImGui::BeginChild("log", ImVec2(0, 0), ImGuiChildFlags_Borders)) {
+    if (ImGui::BeginChild("log", ImVec2(0, 0), true)) {
         for (const auto& line : model.log_lines) text(line);
         if (model.log_drawn_serial != model.log_serial) {
             ImGui::SetScrollHereY(1.0f);
@@ -529,6 +539,8 @@ bool draw_main_window(UiModel& model, const PreviewTexture& preview) {
         if (button(model.toggle_text() + "###toggle")) model.toggle_hunt();
         ImGui::SameLine();
         if (ImGui::Button("전체 입력 중단")) model.stop_inputs();
+        ImGui::SameLine();
+        if (ImGui::Button("14번 거절 테스트")) model.test_rejection14();
         ImGui::SameLine();
         ImGui::PushTextWrapPos(0);
         text(model.reason_text);

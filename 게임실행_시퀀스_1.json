@@ -1,0 +1,182 @@
+[
+
+
+  {
+    "keyboard": "alt+esc"
+  },
+  {
+    "wait": 4000
+  },
+  {
+    "goto": {
+      "x": 1915,
+      "y": 1055
+    }
+  },
+  {
+    "wait": 300
+  },
+  {
+    "click": 1
+  },
+  {
+    "wait": 500
+  },
+  {
+    "goto": {
+      "x": 700,
+      "y": 1050
+    }
+  },
+  {
+    "wait": 300
+  },
+  {
+    "click": 1
+  },
+  {
+    "wait": 250
+  },
+  {
+    "keyboard_string": {
+      "text": "power",
+      "interval_ms": 80,
+      "layout": "us"
+    }
+  },
+  {
+    "wait": 1000
+  },
+  {
+    "goto": {
+      "x": 800,
+      "y": 300
+    }
+  },
+  {
+    "wait": 800
+  },
+  {
+    "click": 2
+  },
+  {
+    "wait": 500
+  },
+  {
+    "goto": {
+      "x": 820,
+      "y": 310
+    }
+  },
+  {
+    "wait": 900
+  },
+  {
+    "click": 1
+  },
+  {
+    "wait": 1000
+  },
+  {
+    "goto": {
+      "x": 860,
+      "y": 700
+    }
+  },
+  {
+    "wait": 300
+  },
+  {
+    "click": 1
+  },
+
+  {
+    "wait": 3000
+  },
+  {
+    "keyboard_string": {
+      "text": "taskkill /F /T /IM \"gersang-traders.exe\"",
+      "interval_ms": 80,
+      "layout": "us"
+    }
+  },
+  {
+    "wait": 3000
+  },
+  {
+    "keyboard_string": {
+      "text": "taskkill /F /T /IM \"Gersang.exe\"",
+      "interval_ms": 80,
+      "layout": "us"
+    }
+  },
+  {
+    "wait": 8000
+  },
+  {
+    "goto": {
+      "x": 940,
+      "y": 1050
+    }
+  },
+  {
+    "wait": 200
+  },
+  {
+    "click": 1
+  },
+  {
+    "wait": 800
+  },
+  {
+    "goto": {
+      "x": 860,
+      "y": 700
+    }
+  },
+  {
+    "wait": 1000
+  },
+  {
+    "click": 1
+  },
+  {
+    "wait": 6000
+  },
+  {
+    "goto": {
+      "x": 190,
+      "y": 20
+    }
+  },
+  {
+    "wait": 500
+  },
+  {
+    "click": 1
+  },
+  {
+    "wait": 2000
+  },
+  {
+    "goto": {
+      "x": 120,
+      "y": 490
+    }
+  },
+  {
+    "wait": 300
+  },
+  {
+    "click": 1
+  },
+  {
+    "wait": 15000
+  },
+  {
+    "click": 1
+  },
+  {
+    "wait": 1000
+  }
+]

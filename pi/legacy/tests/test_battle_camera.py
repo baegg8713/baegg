@@ -32,7 +32,7 @@ from pi_app.frame_input import ReceivedFrame
 
 # actor_at 은 기준점 (x,y) 위 129px 에 106x6 체력바 하나가 있는 프레임 장면을 만듭니다.
 def actor_at(x=640, y=360):
-    return BattleScene((HealthBar((x - 53, y - 129, 106, 6), (x, y)),))
+    return BattleScene((HealthBar((x - 53, y - 126, 106, 6), (x, y)),))
 
 
 # attack_at 은 데스크톱 (x,y) 로 커서를 옮긴 뒤의 기본 공격(+복귀) 시퀀스 기대값을 만듭니다.
@@ -50,6 +50,7 @@ RETREAT_CONFIRM = DEFAULT_RETREAT['confirm']
 # battle_camera 는 리드(lead_px)를 0 으로 둔 기본 설정의 BattleCamera 를 만듭니다(조준 좌표를 리터럴로 비교하려고).
 def battle_camera(key, now):
     inputs = BattleInputs()
+    inputs.data['hp_offset_px'] = 180
     for target in inputs.data['targets']:
         target['lead_px'] = 0
     return BattleCamera(key, now, inputs)
@@ -230,8 +231,10 @@ class BattleCameraTests(unittest.TestCase):
                 battle.set_pattern(me, (enemy,), (center,), (1, center, {}))
                 sequence = battle.next_sequence(None, 1)
                 validate_sequence(sequence, 1920, 1080)
+                arrow = {3: 'left', 6: 'up', 9: 'right', 12: 'down'}[me]
+                self.assertEqual(sequence[:3], arrow_pulse(arrow, 100))
                 self.assertEqual([step for step in sequence if 'wait' not in step], [
-                    {'keyboard': 'q'}, {'keyboard': '6'}, {'goto': {'x': x, 'y': y}}, {'click': 1},
+                    {'keydown': arrow}, {'keyup': arrow}, {'goto': {'x': x, 'y': y}}, {'keyboard': 'q'}, {'keyboard': '6'}, {'goto': {'x': x, 'y': y}}, {'click': 1},
                 ])
 
     def test_attack_order_is_clockwise_from_me_with_opposite_last(self):
@@ -338,6 +341,7 @@ class BattleCameraTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             path = Path(directory) / 'battle_inputs.json'
             settings = BattleInputs(path)
+            settings.data['hp_offset_px'] = 180
             points = {3: [(175, 65)], 9: [(59, 65)], 12: [(117, 33)]}
             own = ((117, 86),)
             battle = BattleCamera('battle', 0, settings)
@@ -352,12 +356,13 @@ class BattleCameraTests(unittest.TestCase):
             loaded = BattleInputs(path)
             loaded.load()
             self.assertEqual(loaded.data, settings.data)
-            self.assertEqual(battle.next_sequence(None, 1)[1], {'wait': 29})
+            self.assertEqual(battle.next_sequence(None, 1)[7], {'wait': 29})
 
             for index, direction in enumerate(battle.groups):
                 target = points[direction][0]
                 frame_time = 2 + index * 5
-                move = battle.next_sequence((frame_time, own[0], points), frame_time)
+                before = (own[0][0], target[1]) if direction in (3, 9) else own[0]
+                move = battle.next_sequence((frame_time, before, points), frame_time)
                 self.assertEqual(move[1], {'wait': data['targets'][index]['pan_ms']})
                 battle.future = Future()
                 battle.input_finished_at = frame_time + .08
@@ -444,9 +449,9 @@ class BattleCameraTests(unittest.TestCase):
         """시작 탐색이 같은 프레임을 두 번 쓰지 않고 새 프레임마다 다음 화살표를 보내는지 검증합니다."""
         battle = battle_camera('battle', 1)
         frame = (1.05, None, {})
-        self.assertEqual(battle.next_sequence(frame, 1.05)[0], {'keydown': 'left'})
+        self.assertIsNone(battle.next_sequence(frame, 1.05))
         self.assertIsNone(battle.next_sequence(frame, 1.10))
-        self.assertEqual(battle.next_sequence((1.15, None, {}), 1.15)[0], {'keydown': 'right'})
+        self.assertIsNone(battle.next_sequence((1.15, None, {}), 1.15))
         self.assertIsNone(battle.next_sequence((1.2, (100, 60), {}), 1.2))
         self.assertEqual(battle.next_sequence(None, 9), RETREAT_OPEN)
 

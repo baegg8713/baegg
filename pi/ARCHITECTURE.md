@@ -419,7 +419,7 @@ include 규칙(`tools/check_layers.cmake`, ctest `architecture_layers`): 각 디
 
 ```
 배치 확정 (FrameInterpreter 가 두 프레임 연속 확인, 상대가 두 부대가 아니면 퇴각 사유)
-  → 시작 시퀀스 (resolve_start: {"goto":"inward"} → 내 방향 좌표)
+  → 중앙 방향키 100ms + 시작 시퀀스를 한 번에 제출 (resolve_start: {"goto":"inward"} → 내 방향 좌표)
   → 대상마다 (내 방향에서 시계 방향, 정반대 부대는 마지막):
        시점 이동: 대상 체력바가 안 보이면 plan_approach 가 화살표 하나를 고름 → 누른 뒤 새 프레임 확인
                   measure_movement 가 흰 사각형 이동으로 속도(px/ms)를 배움(화살표별 최근 3개 중앙값)
@@ -438,7 +438,7 @@ include 규칙(`tools/check_layers.cmake`, ctest `architecture_layers`): 각 디
 
 ### 9.4 전투 거절 14 와 전투 불가 영상 기록
 
-- S2C 거절 14(현재 세션, 8000, `BattleRejected.code == 14`): `RequestReasonFrame` 을 보내고 `rejection_paused_` 를 세운 뒤 입력을 멈춘다. 화면 adapter 는 다음 요청을 이 사진으로 쓰고, 저장 adapter 가 `logs/14/reason.png` 에 원자적으로 저장한 뒤 외부 후처리 프로세스를 자기 스레드에서 실행한다(60초 넘으면 프로세스 그룹을 SIGKILL). 사용자가 자동 우클릭을 다시 켜면 풀리고 `AcknowledgeRejection` 으로 상태 계층의 거부 표시도 푼다.
+- S2C 거절 14(현재 세션, 8000, `BattleRejected.code == 14`): `rejection_paused_` 를 세우고 입력을 즉시 멈춘다. 패킷 수신 단조 시각에서 1초가 지난 첫 Tick에 `RequestReasonFrame`을 보낸다. 화면 adapter 는 다음 요청을 이 사진으로 쓰고, 저장 adapter 가 `logs/14/reason.png` 에 원자적으로 저장한 뒤 외부 후처리 프로세스를 자기 스레드에서 실행한다(60초 넘으면 프로세스 그룹을 SIGKILL). 사용자가 자동 우클릭을 다시 켜면 풀리고 `AcknowledgeRejection` 으로 상태 계층의 거부 표시도 푼다.
 - C2S 0x30DE(`RejectionNoticeSeen`): 기록 ID(그때의 `now_wall_ns`)를 정하고 20초 동안 `FramePolicy.recording` 을 실어 20 FPS 로 요청한다. 화면 adapter 는 송신기가 `R` 을 지원하면 `R`+ID 로 노트북도 같은 프레임을 저장하게 하고, 저장 adapter 는 기록 구간 프레임을 `logs/video_rx/rejection_<ID>/` 에 쓴다.
 
 ### 9.5 영상 요청 정책 (`decide/video_policy.cpp`)

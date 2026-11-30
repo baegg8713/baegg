@@ -179,7 +179,7 @@ void StateModel::on_packet(const msg::PacketEvent& event) {
     // 서버(8000)가 현재 세션에서 보낸 전투 거절. 코드별 대응(14 면 입력 중단)은 판단 계층이 정한다.
     if (auto* rejection = std::get_if<msg::BattleRejectionResponse>(&event.decoded);
         rejection && server && meta.server_port == 8000 && state_.world.session == meta.session)
-        bus_.publish(msg::BattleRejected{rejection->code_raw, meta.unix_s});
+        bus_.publish(msg::BattleRejected{rejection->code_raw, meta.unix_s, meta.captured_mono});
     // 클라이언트의 전투 불가 신호(C2S 0x30DE)는 판단 계층이 영상 기록을 시작하게 알린다.
     if (auto* notice = std::get_if<msg::BattleRejectionNoticeCandidate>(&event.decoded);
         notice && !server && meta.server_port == 8000)

@@ -161,6 +161,7 @@ public:
     // stop_inputs 는 '전체 입력 중단' 입니다(StopInputs, 안내 문구 '입력 중단').
     // 캡처 중지·블루투스 해제·실행 중단 버튼이 모두 이 한 경로로 입력을 멈춘다(Python 과 같다).
     void stop_inputs();
+    void test_rejection14();
 
     // ---------------------------------------------------------------- 연결 탭
 
@@ -326,6 +327,7 @@ public:
     std::optional<nlohmann::json> battle_data;
     std::vector<BattleTargetFields> battle_targets;
     std::string retreat_gap_text;
+    std::string hp_offset_text = "100";
     std::optional<BattleEditSession> battle_session;
 
     SequenceEditorModel free_editor;   // 시퀀스 탭의 자유 편집기(실행 가능), 시퀀스 만들기 창

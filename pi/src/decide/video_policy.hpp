@@ -54,6 +54,8 @@ struct VideoInput {
     bool retreat = false;
     std::optional<std::int64_t> recording;  // (언어/문법 설명) std::int64_t: 64비트 부호 있는 정수(나노초 기록 ID 를 담을 만큼 큼).
     double record_until = 0;
+    bool portraits = false;
+    bool mobile_viewing = false;
 };
 
 /*

@@ -133,6 +133,7 @@ private:
         std::uint64_t token = 0;
         msg::FramePolicy policy;
         bool reason = false;
+        std::optional<std::int64_t> reconnect;
     };
 
     // CursorCheck 는 커서 확인 요청 하나와 결과를 한 번만 보내기 위한 표시입니다.
@@ -176,6 +177,8 @@ private:
     bool has_policy_ = false;
     std::uint64_t policy_token_ = 1;
     std::optional<std::uint64_t> reason_token_;  // (앱으로서 설명) 거절 사진 요청이 걸려 있으면 그 token, 아니면 비어 있음
+    std::optional<std::uint64_t> reconnect_token_;
+    std::int64_t reconnect_id_ = 0;
     std::uint64_t next_token_ = 2;
     std::uint64_t connection_ = 0;      // 연결·끊김마다 1씩 오른다(Python _connection)
     std::deque<std::shared_ptr<CursorCheck>> cursor_queue_;   // 소켓 스레드가 꺼낼 대기열(최대 4)

@@ -151,6 +151,12 @@ file(GLOB app_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/app/*.cp
 list(FILTER app_sources EXCLUDE REGEX "/main\\.cpp$")
 if(app_sources)
     add_library(pi_app_core STATIC ${app_sources})
+    pkg_check_modules(MOBILE_HTTP QUIET IMPORTED_TARGET cpp-httplib)
+    pkg_check_modules(MOBILE_CURL QUIET IMPORTED_TARGET libcurl)
+    if(MOBILE_HTTP_FOUND AND MOBILE_CURL_FOUND)
+        target_compile_definitions(pi_app_core PRIVATE PI_MOBILE_HTTP)
+        target_link_libraries(pi_app_core PRIVATE PkgConfig::MOBILE_HTTP PkgConfig::MOBILE_CURL)
+    endif()
     target_include_directories(pi_app_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_link_libraries(pi_app_core PUBLIC pi_interpret pi_state pi_decide ${PI_ADAPTERS})
     # 기본 pi 디렉터리(logs/·포만감.json·gersang_lookup.json)는 소스 트리다. 실행 때 PI_APP_ROOT 로 바꿀 수 있다.

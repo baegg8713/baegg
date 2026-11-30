@@ -300,6 +300,10 @@ def observe_camera(roi, *, dim_directions=()):
         # 네 변이 다 보이거나 크기가 정상 사각형(약 64x45)과 같으면 경계 중앙을 그대로 쓴다.
         if len(sides) == 4 or (62 <= w <= 66 and 43 <= h <= 47):
             center = (x + (w - 1) / 2, y + (h - 1) / 2)
+        elif 43 <= h <= 47 and w < 64 and sides == {'top','bottom','left'} and x+w == roi.shape[1]:
+            center = (x+31.5, y+(h-1)/2)
+        elif 43 <= h <= 47 and w < 64 and sides == {'top','bottom','right'} and x == 0:
+            center = (x+w-1-31.5, y+(h-1)/2)
         # ROI 아래 경계에 닿아 아래 변만 잘린 경우는 정상 높이로 중앙 y 를 추정한다.
         elif sides == {'top', 'left', 'right'} and y + h == roi.shape[0] and h <= VIEWPORT_HEIGHT:
             center = (x + (w - 1) / 2, y + (VIEWPORT_HEIGHT - 1) / 2)

@@ -17,11 +17,13 @@
  *   try/catch(...), std::filesystem, std::error_code(예외 대신 오류 코드를 받는 오버로드)가 쓰인다.
  */
 #include "app/app.hpp"
+#include "app/mobile_panel.hpp"
 
 #include <algorithm>
 #include <cstdio>
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <system_error>
 
@@ -91,8 +93,32 @@ App::App(bus::Bus& bus, AppOptions options, AppMode mode) : bus_(bus), options_(
         // (언어/문법 설명) 삼항 연산자로 "주입된 난수가 있으면 그것, 없으면 메르센 트위스터 기본 난수" 를 고른다. 두 쪽 타입이 같아야 한다(shared_ptr<Random>).
     auto random = options_.random ? options_.random : std::make_shared<decide::MersenneRandom>();
     decide_ = std::make_unique<decide::DecisionEngine>(bus_, std::move(random));
+    const auto config_path = std::filesystem::path(options_.root) / "reconnect.json";
+    if (std::ifstream config{config_path}; config) {
+        try {
+            const auto settings = nlohmann::json::parse(config);
+            auto sequence_loader = [&](const char* key, const char* fallback) {
+                auto path = std::filesystem::absolute(config_path.parent_path() / settings.value(key, std::string(fallback))).lexically_normal();
+                return [path] {
+                    std::ifstream file(path);
+                    if (!file) throw std::runtime_error("시퀀스 열기 실패 · " + path.string());
+                    auto steps = nlohmann::json::parse(file);
+                    if (!steps.is_array() || steps.empty()) throw std::runtime_error("시퀀스가 비어 있거나 배열이 아닙니다 · " + path.string());
+                    return steps;
+                };
+            };
+            auto script = std::filesystem::absolute(config_path.parent_path() / "../게임실행_스크립트.py").lexically_normal();
+            decide_->configure_reconnect(settings.at("interval_seconds").get<double>(),
+                sequence_loader("sequence_1", "../게임실행_시퀀스_1.json"),
+                sequence_loader("sequence_2", "../게임실행_시퀀스_2.json"),
+                settings.value("command", std::vector<std::string>{"/usr/bin/python3", script.string()}));
+        } catch (const std::exception& e) { log(std::string("재접속 설정 오류 · ") + e.what()); }
+    }
     screen_ = std::make_unique<adapters::ScreenAdapter>(bus_, options_.screen);
     hid_ = std::make_unique<adapters::HidAdapter>(bus_, options_.hid);
+    try {
+        mobile_ = MobilePanel::open(bus_, options_.root, options_.storage.config_dir);
+    } catch (const std::exception& e) { log(std::string("휴대폰 패널 시작 실패 · ") + e.what()); }
 }
 
 // (언어/문법 설명) 소멸자에서 stop() 을 부른다. stop() 은 여러 번 불러도 안전(stopped_ 확인)하게 만들어져 있어 명시적 stop 뒤에도 문제없다(멱등성).
@@ -106,6 +132,7 @@ void App::start() {
     if (started_) return;
     started_ = true;
     if (mode_ == AppMode::Full) {
+        bus_.publish(msg::HidControl{msg::HidControl::Action::Start});
         log(std::string("앱 v") + kAppVersion + " · 실행 파일 " + executable_text() + " · 몬스터 보정 단위: 화면 픽셀");
         log("앱 로그 저장 위치 · " + absolute_text(options_.storage.log_dir));
     }

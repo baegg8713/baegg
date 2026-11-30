@@ -65,6 +65,7 @@ namespace pi::app {
 // AppMode 는 무엇을 조립할지입니다.
 // SequenceBuilder 는 Python sequence_builder.py 처럼 캡처·BLE·판단 없이 시퀀스 편집기(파일 읽기·쓰기)만 띄우는 실행이다.
 enum class AppMode { Full, SequenceBuilder };
+class MobilePanel;
 
 /*
  * (앱으로서 설명) main.cpp 가 Bus → App → (UI) 순으로 만들고 app.start() → ui.run() → app.wait_shutdown() → stop 순으로 쓴다.
@@ -150,6 +151,7 @@ private:
     std::unique_ptr<decide::DecisionEngine> decide_;
     std::unique_ptr<adapters::ScreenAdapter> screen_;
     std::unique_ptr<adapters::HidAdapter> hid_;
+    std::unique_ptr<MobilePanel> mobile_;
 
         // (언어/문법 설명) std::atomic<bool> shutdown_{false}: 엔진 스레드와 다른 스레드가 같이 읽고 쓰는 플래그. 중괄호 초기화로 false.
         // (개발지식을 위한 설명) done_mutex_ + done_wake_ + engine_done_ 는 "엔진 루프가 끝났다" 를 기다리는 조건 변수 세트다(wait_shutdown 이 사용).

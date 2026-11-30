@@ -15,9 +15,14 @@
 #include <algorithm>
 #include <cmath>
 #include <vector>
+#include <iostream>
+#include <fstream>
+#include <string>
+
 
 #include "common/py_json.hpp"  // (개발지식을 위한 설명) common/: 여러 계층이 공유하는 순수 함수(py_dumps, 시퀀스 검증). 계층 규칙상 decide 가 include 할 수 있다.
 #include "common/sequence.hpp"
+#include "decide/battle_inputs.hpp"
 #include "decide/errors.hpp"
 #include "decide/geometry.hpp"
 #include "decide/pyfmt.hpp"
@@ -54,13 +59,59 @@ std::string percent0(double chance) { return py_fixed(chance * 100, 0) + "%"; }
 
 json combat_setup_sequence() { return json::array({json{{"keyboard", "f"}}}); }  // (앱으로서 설명) F 키 하나를 누르는 시퀀스. JSON: [{"keyboard": "f"}].
 
+json notification_sequence() {
+    // stprocess.py가 replace()로 교체하는 파일을 매번 새로 연다.
+    std::ifstream file("/home/pi/stprocess/결과.txt");
+    if (!file.is_open()) throw DecisionError("공지 결과 파일을 열 수 없습니다: /home/pi/stprocess/결과.txt");
+
+    std::string text;
+    std::getline(file, text);
+    if (!text.empty() && text.back() == '\r') text.pop_back();
+    if (text.empty()) throw DecisionError("공지 결과 파일이 비어 있습니다.");
+
+    // click 2는 왼쪽 버튼이다. keyboard_string의 us 레이아웃은 ASCII 공지문을 입력한다.
+    return json::array({
+        json{{"keyboard", "g"}},
+        json{{"wait", 300}},
+        json{{"goto", {{"x", 860}, {"y", 600}}}},
+        json{{"wait", 300}},
+        json{{"click", 2}},
+        json{{"wait", 300}},
+        json{{"keyboard_string", {{"text", text}, {"interval_ms", 80}, {"layout", "us"}}}},
+        json{{"wait", 300}},
+        json{{"goto", {{"x", 875}, {"y", 675}}}},
+        json{{"wait", 300}},
+        json{{"click", 2}},
+    });
+}
+
+
+
+
+
+
+
 json field_recovery_prefix() {
     return json::array({json{{"keyboard", "esc"}}, json{{"wait", 2000}}, json{{"keyboard", "esc"}}, json{{"wait", 250}}});
 }
 
 Hunter::Hunter(InputPort& port, Random& random) : port_(port), random_(random) {}  // (언어/문법 설명) 참조 멤버는 생성자 초기화 리스트(: port_(port), random_(random))에서만 묶을 수 있다.
 
+void Hunter::request_portraits(double now) {
+    checking_portraits = true;
+    toggled_portraits = false;
+    portraits_after = now;
+    portraits.reset();
+}
+
+void Hunter::activate(double now) {
+    request_portraits(now);
+    enabled = true;
+}
+
 void Hunter::stop() {
+    checking_portraits = false;
+    portraits.reset();
     enabled = false;
     field_idle_since.reset();
     port_.cancel();  // (앱으로서 설명) 실행 중 시퀀스 취소 요청. 결과(cancelled)는 나중에 deliver 로 온다.
@@ -106,14 +157,6 @@ std::optional<std::string> Hunter::prepare_field(const msg::StateSnapshot& state
             }
         }
         return std::nullopt;
-    }
-    // 전투모드가 다시 켜질 때마다 combat_epoch 가 오르므로 새 epoch 에서 F 를 한 번 더 보낸다.
-    if (prepared_epoch != state.combat_epoch) {
-        if (!status.keyboard)
-            reason = "전투모드 준비 대기 · BLE 키보드 연결 필요";
-        else if (monotonic >= mode_setup_after)
-            return submit_field(combat_setup_sequence(), FieldAction{FieldAction::Kind::Prepare, state.combat_epoch},
-                                "본캐릭터 전투모드 확인 · F");
     }
     return std::nullopt;
 }
@@ -227,6 +270,12 @@ std::optional<std::string> Hunter::tick(const msg::StateSnapshot& state, const S
             if (!click_report.empty()) reason += " · " + click_report;
             return reason;
         }
+        if (action && enabled && result.status == msg::SequenceStatus::Cancelled &&
+            (action->kind == FieldAction::Kind::Prepare || action->kind == FieldAction::Kind::PortraitRecovery)) {
+            request_portraits(monotonic);
+            reason = "초상화 입력 중단 · 일반 필드 재확인";
+            return reason;
+        }
         if (!action) {
             reason = std::string("HID ") + (result.ok() ? "completed" : msg::status_text(result.status)) + " · " +
                      click_report;
@@ -236,11 +285,13 @@ std::optional<std::string> Hunter::tick(const msg::StateSnapshot& state, const S
             // A 뒤 전투모드 패킷이 올 시간을 1초 주고 나서 F 를 보낸다.
             mode_setup_after = monotonic + 1.0;
         } else if (action->kind == FieldAction::Kind::Prepare && result.ok() && same_character) {
-            prepared_epoch = action->epoch;
-        } else if ((action->kind == FieldAction::Kind::Feed || action->kind == FieldAction::Kind::Recovery) &&
+            portraits_after = monotonic + 0.35;
+            portraits.reset();
+        } else if ((action->kind == FieldAction::Kind::Feed || action->kind == FieldAction::Kind::Recovery ||
+                    action->kind == FieldAction::Kind::PortraitRecovery) &&
                    result.ok()) {
             // 방금 회복했으므로 현재 구간에서 포만감 추첨을 한 번 건너뛰게 한다.
-            if (action->kind == FieldAction::Kind::Recovery && same_character) satiety_chance = 1;
+            if (action->kind != FieldAction::Kind::Feed && same_character) satiety_chance = 1;
             return "포만감 입력 완료 · " + common::py_dumps(result.step_timings);
         }
     }
@@ -300,6 +351,33 @@ std::optional<std::string> Hunter::tick(const msg::StateSnapshot& state, const S
         reason = "HID 입력 실행 중";
         return std::nullopt;
     }
+    if (checking_portraits) {
+        reason = "일반 필드 초상화 확인 대기";
+        if (!portraits) return std::nullopt;
+        if (*portraits == msg::PortraitStatus::Hidden && !portraits_confirmed) {
+            if (toggled_portraits) {
+                stop();
+                reason = "F 입력 후에도 초상화 미검출 · 자동 우클릭 정지";
+                return reason;
+            }
+            if (!status.keyboard) return std::nullopt;
+            toggled_portraits = true;
+            portraits.reset();
+            return submit_field(combat_setup_sequence(), {FieldAction::Kind::Prepare, 0}, "초상화 미표시 · F 입력");
+        }
+        portraits_confirmed = true;
+        if (*portraits == msg::PortraitStatus::Hidden) portraits = msg::PortraitStatus::LeaderDead;
+        if (*portraits != msg::PortraitStatus::Alive) {
+            if (!status.keyboard || !status.absolute_mouse) return std::nullopt;
+            auto sequence = json::array();
+            if (*portraits == msg::PortraitStatus::LeaderDead)
+                sequence = json::array({json{{"keyboard","enter"}}, json{{"wait",500}}, json{{"keyboard","enter"}}});
+            sequence = join_steps(sequence, satiety_sequence());
+            checking_portraits = false;
+            return submit_field(sequence, {FieldAction::Kind::PortraitRecovery,0}, "사망 초상화 확인 · 회복 입력");
+        }
+        checking_portraits = false;
+    }
     if (monotonic - *field_idle_since >= kFieldIdleSeconds && status.absolute_mouse && status.keyboard) {  // (앱으로서 설명) [H] 5분 정체 복구: 키보드·마우스가 모두 연결돼 있을 때만.
         field_idle_since = monotonic;
         json sequence = field_recovery_prefix();
@@ -310,7 +388,7 @@ std::optional<std::string> Hunter::tick(const msg::StateSnapshot& state, const S
     if (auto message = recover_satiety(state.satiety, status)) return message;  // (앱으로서 설명) [I] 포만감 회복. if 안 초기화: 문구가 있으면(제출·추첨 미선택) 그대로 반환.
     auto message = prepare_field(state, status, monotonic);  // (앱으로서 설명) [J] 전투모드 준비(A/F).
     // 준비 시퀀스를 냈거나 아직 이번 epoch 의 F 를 못 보냈거나 전투모드가 아니면 우클릭하지 않는다.
-    if (message || prepared_epoch != state.combat_epoch || state.combat != true) return message;
+    if (message || state.combat != true) return message;
     if (phase != msg::Phase::FieldReady || !status.absolute_mouse || !status.keyboard) {
         reason = phase != msg::Phase::FieldReady ? std::string("대기: ") + msg::phase_text(phase)
                                                  : std::string("대기 · BLE 키보드와 마우스 연결 필요");

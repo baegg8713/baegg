@@ -49,6 +49,7 @@ void GameState::reset_character() {
     map_name.clear();
     entities.clear();
     field_monster_types.clear();
+    field_monster_names.clear();
     battle = false;
     waiting_since.reset();
     awaiting_result = false;
@@ -91,6 +92,7 @@ Entity& GameState::position(std::uint32_t raw_ident, std::optional<int> x, std::
             }
         }
     }
+    learn_name(entity);
     // 최초 출현(좌표 없음)이나 같은 좌표 재수신은 이동이 아니다. Python 의 튜플 비교처럼 None 도 값으로 비교한다.
     const bool moved = entity.x && entity.y && (entity.x != x || entity.y != y);
     if (moved) {
@@ -121,6 +123,20 @@ void GameState::describe(const msg::EntityRef& detail, double stamp) {
             field_monster_types[ident] = FieldTypeMemory{*code, *subtype, stamp};
         } else if (!is_typed_monster(entity) || !entity.subtype) {
             field_monster_types.erase(ident);
+        }
+    }
+    learn_name(entity);
+}
+
+void GameState::learn_name(Entity& entity) {
+    if (battle || entity.name.empty()) return;
+    if (is_typed_monster(entity) && entity.subtype) {
+        field_monster_names[entity.name] = {*entity.type_code, *entity.subtype};
+    } else if (!entity.type_code) {
+        auto known = field_monster_names.find(entity.name);
+        if (known != field_monster_names.end()) {
+            entity.type_code = known->second.first;
+            entity.subtype = known->second.second;
         }
     }
 }
@@ -203,12 +219,16 @@ void GameState::apply(const msg::PacketEvent& event) {
     } else if (auto* p = std::get_if<msg::PlayerIdCandidate>(&decoded)) {
         const auto id = static_cast<std::uint16_t>(p->entity_id);
         // 본캐가 바뀌면 이전 캐릭터 기준의 유형 기억을 버린다.
-        if (player && *player != p->entity_id) field_monster_types.clear();
+        if (player && *player != p->entity_id) {
+            field_monster_types.clear();
+            field_monster_names.clear();
+        }
         player = id;
     } else if (auto* m = std::get_if<msg::MapTransitionCandidate>(&decoded)) {
         // 맵 이동은 객체 ID 공간이 바뀌므로 객체·신호·전투 상태를 모두 비운다.
         entities.clear();
         field_monster_types.clear();
+        field_monster_names.clear();
         battle = false;
         waiting_since.reset();
         awaiting_result = false;
@@ -229,7 +249,9 @@ void GameState::apply(const msg::PacketEvent& event) {
     } else if (auto* d = std::get_if<msg::EntityDetailCandidate>(&decoded)) {
         describe(d->entity, stamp);
     } else if (auto* n = std::get_if<msg::EntityNameOrMetadata>(&decoded)) {
-        entities.get_or_insert(static_cast<std::uint16_t>(n->id_u32 & 0xFFFF)).name = n->name;
+        Entity& named = entities.get_or_insert(static_cast<std::uint16_t>(n->id_u32 & 0xFFFF));
+        named.name = n->name;
+        learn_name(named);
         if (!player && n->player_id_by_name) player = static_cast<std::uint16_t>(*n->player_id_by_name);
     } else if (auto* e = std::get_if<msg::EntityUpdateCandidate>(&decoded)) {
         // 0x03FA 객체 갱신: 좌표를 무효화하고 그 ID 에 걸린 유형 기억·전투 신호를 모두 지운다.
@@ -239,10 +261,12 @@ void GameState::apply(const msg::PacketEvent& event) {
             entity->x.reset();
             entity->y.reset();
             entity->moved_at.reset();
-            // 서버가 같은 ID 를 다른 하위 유형의 객체에 재사용할 수 있다.
+            // 서버가 같은 ID 를 다른 하위 유형의 객체에 재사용할 수 있다. 이름도 옛 객체 것이라 지운다
+            // (남겨 두면 이름 기억이 새 객체에 옛 유형을 붙인다).
             if (is_typed_monster(*entity)) {
                 entity->type_code.reset();
                 entity->subtype.reset();
+                entity->name.clear();
             }
         }
         wait_signals.erase(ident);

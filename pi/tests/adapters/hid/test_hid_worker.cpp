@@ -156,6 +156,28 @@ TEST_CASE("cancelling during a click releases the mouse") {
     CHECK(buttons == std::vector<int>{0, 2, 0});
 }
 
+// (앱으로서 설명) 다른 제출 id 를 지정한 취소는 실행 중인 시퀀스를 끊지 않는다.
+TEST_CASE("a cancel for another submission id leaves the running sequence alone") {
+    Harness h;
+    h.transport.on_mouse = [&](const adapters::Mouse& report) {
+        if (report[0] == 2) h.worker->cancel(8);
+        return true;
+    };
+    const auto result = run(h, R"([{"goto":{"x":10,"y":10}},{"wait":100},{"click":1}])");
+    CHECK(result.ok());
+}
+
+// (앱으로서 설명) 실행 중인 제출의 id 를 지정한 취소는 그 시퀀스를 끊는다.
+TEST_CASE("a cancel for the running submission id cancels it") {
+    Harness h;
+    h.transport.on_mouse = [&](const adapters::Mouse& report) {
+        if (report[0] == 2) h.worker->cancel(7);
+        return true;
+    };
+    const auto result = run(h, R"([{"goto":{"x":10,"y":10}},{"wait":100},{"click":1}])");
+    CHECK(result.status == msg::SequenceStatus::Cancelled);
+}
+
 // (앱으로서 설명) 제출 전의 취소는 다음 시퀀스로 이월되지 않는다.
 TEST_CASE("a cancel before submit does not carry over to the next sequence") {
     Harness h;

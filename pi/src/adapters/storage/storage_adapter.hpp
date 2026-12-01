@@ -61,7 +61,8 @@ std::string default_config_dir();
 struct StoragePaths {
     std::string config_dir = default_config_dir();   // mapping.json 등
     std::string log_dir = "pi/logs";                  // application.log, battle_diagnostics/, video_rx/, 14/
-    std::string satiety_sequence = "pi/포만감.json";  // 읽기 전용, 바뀌면 다시 읽는다
+    std::string satiety_sequence = "pi/포만감.json";  // 바뀌면 다시 읽는다(입력 설정 탭에서도 저장)
+    std::string reconnect = "pi/reconnect.json";      // 주기적 재접속 설정(재접속 탭에서 저장)
     // (앱으로서 설명) 거절 14 사진을 처리하는 외부 Python OCR 프로그램. 이 저장소 밖의 도구다. 마지막 인자로 사진 경로가 붙는다.
     std::vector<std::string> reason_command = {"/home/pi/stprocess/.venv/bin/python", "/home/pi/ocr_app/stprocess.py"};
     // 사진 후처리 다음에 결과.txt를 만드는 카페 공지글 수집 프로그램. 사진 경로는 붙이지 않는다.

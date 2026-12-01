@@ -34,7 +34,6 @@
 #include "messages/storage.hpp"
 #include "ui/inbox.hpp"
 #include "ui/model.hpp"
-#include "ui/preview.hpp"
 #include "ui/views.hpp"
 
 namespace pi::ui {
@@ -153,10 +152,6 @@ struct Application::Impl {
     SDL_Window* window = nullptr;  // (언어/문법 설명) SDL 은 C 라이브러리라 원시 포인터로 자원을 준다. 정리는 close_window 가 직접 한다.
     SDL_GLContext gl_context = nullptr;
     const char* glsl = nullptr;
-    GLuint preview_texture = 0;  // (개발지식을 위한 설명) GL 텍스처는 GPU 메모리에 있는 이미지이고, 프로그램은 정수 이름(id)으로만 가리킨다. 0 은 '없음'.
-    PreviewTexture preview;
-    std::uint64_t uploaded_serial = 0;  // (개발지식을 위한 설명) 마지막으로 올린 미리보기 번호. model.preview_serial 과 같으면 새 JPEG 가 없으므로 다시 풀지 않는다.
-    bool preview_wanted = false;
 
     // log 는 UI 기반 자원(창·글꼴) 문제를 로그 창과 application.log 에 남깁니다.
     // (앱으로서 설명) UI 자신의 오류도 다른 계층과 같은 LogLine 메시지로 보내, 로그 창과 logs/application.log 에 함께 남게 한다.
@@ -213,8 +208,6 @@ struct Application::Impl {
     // (개발지식을 위한 설명) 자원은 '만든 반대 순서'로 해제한다: 텍스처(컨텍스트가 살아 있어야 지울 수 있음) → 컨텍스트 → 창 → SDL 종료.
     void close_window() {
         close_audio();
-        if (preview_texture) glDeleteTextures(1, &preview_texture);
-        preview_texture = 0;
         if (gl_context) SDL_GL_DeleteContext(gl_context);
         if (window) SDL_DestroyWindow(window);
         gl_context = nullptr;
@@ -261,44 +254,10 @@ struct Application::Impl {
     }
 
     // draw 는 ImGui 프레임 안에서 모드에 맞는 창을 그립니다.
-    // (앱으로서 설명) 모드에 따라 views.cpp 의 draw_main_window(탭 창) 또는 draw_builder_window(시퀀스 편집기)를 부른다. 반환값은 '미리보기가 화면에 보이는가'.
+    // (앱으로서 설명) 모드에 따라 views.cpp 의 draw_main_window(탭 창) 또는 draw_builder_window(시퀀스 편집기)를 부른다.
     void draw() {
-        if (options.mode == UiOptions::Mode::SequenceBuilder) {
-            draw_builder_window(model);
-            preview_wanted = false;
-        } else {
-            preview_wanted = draw_main_window(model, preview);
-        }
-    }
-
-    // update_preview_texture 는 미리보기가 보이는 동안 새 JPEG 가 오면 풀어서 GL 텍스처로 올립니다.
-    // 보이지 않을 때 20fps JPEG 를 계속 풀면 Pi CPU 를 낭비하므로 보일 때만 한다.
-    /*
-     * (앱으로서 설명) 노트북 화면 미리보기. 화면 adapter 가 보내는 JPEG(LatestPreview, 최대 10Hz)를 RGBA 픽셀로 풀어 GPU 텍스처로 올린다.
-     * (개발지식을 위한 설명) glTexImage2D 는 CPU 메모리의 픽셀을 GPU 텍스처로 복사한다. GL_LINEAR 는 확대·축소 시 부드러운 보간,
-     *   CLAMP_TO_EDGE 는 가장자리 밖을 반복하지 않게 한다. GL_UNPACK_ALIGNMENT=1 은 행마다 4바이트 정렬을 가정하지 말라는 뜻.
-     *   GL 호출은 컨텍스트를 만든 스레드(메인)에서만 해야 하므로 여기(렌더 루프)에서만 한다.
-     * (언어/문법 설명) decode_jpeg_rgba 는 std::optional 을 돌려준다. 'if (!image) return;' 은 값이 없으면(디코드 실패) 건너뛰는 것.
-     *   static_cast<T>(x) 는 명시적 타입 변환(여기서는 GLuint → uint64_t).
-     */
-    void update_preview_texture() {
-        if (!preview_wanted || model.preview_serial == uploaded_serial || !model.preview_jpeg) return;
-        uploaded_serial = model.preview_serial;
-        auto image = decode_jpeg_rgba(model.preview_jpeg);
-        if (!image) return;
-        if (!preview_texture) {
-            glGenTextures(1, &preview_texture);
-            glBindTexture(GL_TEXTURE_2D, preview_texture);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        }
-        glBindTexture(GL_TEXTURE_2D, preview_texture);
-        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, image->width, image->height, 0, GL_RGBA, GL_UNSIGNED_BYTE,
-                     image->pixels.data());
-        preview = PreviewTexture{static_cast<std::uint64_t>(preview_texture), image->width, image->height};
+        if (options.mode == UiOptions::Mode::SequenceBuilder) draw_builder_window(model);
+        else draw_main_window(model);
     }
 
     // run_windowed 는 창이 있는 이벤트 루프입니다. 반환: 사용자가 창을 닫았는지.
@@ -340,7 +299,6 @@ struct Application::Impl {
             apply_inbox();
             if (user_closed || model.shutdown_received()) break;
 
-            update_preview_texture();
             ImGui_ImplOpenGL3_NewFrame();
             ImGui_ImplSDL2_NewFrame();
             ImGui::NewFrame();

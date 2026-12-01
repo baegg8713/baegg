@@ -165,6 +165,7 @@ bool HidWorker::submit(HidJob job) {
     {
         std::lock_guard lock(mutex_);
         if (active_) return false;
+        active_id_ = job.id;
         pending_ = Pending{std::move(job), Clock::now()};  // (언어/문법 설명) optional 에 값 대입. Pending{...} 은 집합체 초기화.
         active_ = true;
         cancelled_ = false;
@@ -184,9 +185,10 @@ void HidWorker::cursor_result(std::int64_t id, int step, bool confirmed, std::st
     wake_.notify_all();
 }
 
-void HidWorker::cancel() {
+void HidWorker::cancel(std::optional<std::int64_t> id) {
     {
         std::lock_guard lock(mutex_);
+        if (id && (!active_ || active_id_ != *id)) return;
         cancelled_ = true;
     }
     wake_.notify_all();

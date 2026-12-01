@@ -11,11 +11,9 @@
 #include <string>
 
 #include <nlohmann/json.hpp>
-#include <opencv2/imgcodecs.hpp>
 
 #include "messages/common.hpp"
 #include "ui/battle_inputs_check.hpp"
-#include "ui/preview.hpp"
 #include "ui/sequence_editor_model.hpp"
 #include "ui/text.hpp"
 
@@ -216,27 +214,3 @@ TEST_CASE("validate_battle_inputs reports the same messages as Python BattleInpu
           "step 7: explicit wait required between HID actions");
 }
 
-// (앱으로서 설명) 미리보기 이미지는 비율을 지켜 줄이기만 하고 키우지 않는다.
-TEST_CASE("fit_within shrinks keeping the aspect ratio and never enlarges") {
-    CHECK(fit_within(1280, 720, 960, 540) == std::pair{960, 540});
-    CHECK(fit_within(640, 360, 960, 540) == std::pair{640, 360});
-    CHECK(fit_within(1280, 720, 400, 1000) == std::pair{400, 225});
-    CHECK(fit_within(0, 720, 400, 400) == std::pair{0, 0});
-}
-
-// (앱으로서 설명) 미리보기 JPEG 를 RGBA(텍스처용)로 디코딩하고 깨진 데이터는 거부한다.
-TEST_CASE("decode_jpeg_rgba decodes a JPEG to RGBA and rejects garbage") {
-    cv::Mat image(36, 64, CV_8UC3, cv::Scalar(0, 0, 255));
-    std::vector<std::uint8_t> encoded;
-    REQUIRE(cv::imencode(".jpg", image, encoded));
-    auto decoded = decode_jpeg_rgba(pi::msg::make_bytes(encoded));
-    REQUIRE(decoded);
-    CHECK(decoded->width == 64);
-    CHECK(decoded->height == 36);
-    REQUIRE(decoded->pixels.size() == 64u * 36u * 4u);
-    CHECK(decoded->pixels[0] > 200);   // R (BGR 의 빨강이 RGBA 첫 바이트로)
-    CHECK(decoded->pixels[2] < 50);    // B
-    CHECK(decoded->pixels[3] == 255);  // A
-    CHECK_FALSE(decode_jpeg_rgba(pi::msg::make_bytes({1, 2, 3})));
-    CHECK_FALSE(decode_jpeg_rgba(nullptr));
-}

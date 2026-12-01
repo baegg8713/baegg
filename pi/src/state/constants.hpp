@@ -22,7 +22,9 @@ inline constexpr auto MONSTER_TYPE_CANDIDATES = common::kMonsterTypeCandidates; 
 
 // FIELD_TYPE_MEMORY_SECONDS 는 필드에서 확인한 몬스터 유형을 ID 별로 기억하는 시간(초)입니다.
 // 전투에서 돌아온 뒤 위치만 받은 몬스터의 유형을 복원하되, 오래되면 서버가 ID 를 재사용했을 수 있어 버립니다.
-inline constexpr double FIELD_TYPE_MEMORY_SECONDS = 30;
+// 30초에서 120초로 늘렸다: 전투(최대 16초)·퇴각·결과 표시가 30초를 넘으면 돌아온 몬스터가 모두 유형 미분류로 남았다.
+// ID 재사용은 0x03FA 객체 갱신이 기억을 지우므로 시간을 늘려도 안전하다.
+inline constexpr double FIELD_TYPE_MEMORY_SECONDS = 120;
 
 // REJECTION_NOTICE_SECONDS 는 C2S 0x30DE(전투 불가 알림) 값을 표시하는 시간(초)입니다.
 // 패킷 하나로 끝나는 신호라 잠깐 보여 주고 지워야 오래된 값으로 오해하지 않습니다.

@@ -115,7 +115,7 @@ HidAdapter::HidAdapter(bus::Bus& bus, HidOptions options) : bus_(bus), options_(
         push(message.action == msg::HidControl::Action::Start ? Command::Start : Command::Stop);  // (언어/문법 설명) 삼항 연산자 조건 ? A : B.
     });
     bus_.subscribe<msg::SubmitSequence>([this](const msg::SubmitSequence& message) { on_submit(message); });
-    bus_.subscribe<msg::CancelSequence>([this](const msg::CancelSequence&) { on_cancel(); });
+    bus_.subscribe<msg::CancelSequence>([this](const msg::CancelSequence& message) { on_cancel(message.id); });
     bus_.subscribe<msg::CursorCheckResult>([this](const msg::CursorCheckResult& message) { on_cursor_result(message); });
     bus_.subscribe<msg::Shutdown>([this](const msg::Shutdown&) {
         // 엔진 스레드를 막지 않게 취소 표시와 종료 명령만 넘긴다. 해제·등록 해제는 서비스 스레드가 한다.
@@ -165,9 +165,9 @@ void HidAdapter::on_submit(const msg::SubmitSequence& message) {
         bus_.publish(finished(message, msg::SequenceStatus::Busy, total, "another sequence is running"));
 }
 
-void HidAdapter::on_cancel() {
+void HidAdapter::on_cancel(std::optional<std::int64_t> id) {
     std::lock_guard lock(worker_mutex_);
-    if (worker_) worker_->cancel();
+    if (worker_) worker_->cancel(id);
 }
 
 void HidAdapter::on_cursor_result(const msg::CursorCheckResult& message) {

@@ -23,6 +23,7 @@
 // 원본 Python: legacy/pi_app/frame_input.py, frame_analysis.py, battle_vision.py, screen.py, detect_gersang_minimap.py.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <map>  // (언어/문법 설명) std::map: 키 순으로 정렬된 트리 기반 맵.
 #include <optional>
@@ -187,6 +188,23 @@ struct BattleScene {
 // RetreatOverlay 는 퇴각 창 판독입니다(Python RETREAT_MENU / RETREAT_DIALOG / RETREAT_NO_OVERLAY).
 enum class RetreatOverlay { Unknown, Menu, Dialog, NoOverlay };
 
+// kPortraitSlots 는 일반 필드 왼쪽 위에 세로로 그려지는 초상화 칸 수입니다.
+// 거상 부대가 본캐 1 + 용병 11 까지라 12칸을 고정 위치로 본다.
+inline constexpr int kPortraitSlots = 12;
+
+// PortraitReading 은 초상화 판독 결과로, 칸마다 가운데 사각형의 회색조 평균 밝기(0~255)입니다. 칸이 보이지 않으면 비어 있습니다.
+// 죽은 캐릭터의 초상화는 약 절반 밝기로 어두워지는데 초상화마다 원래 밝기가 달라, 판단 계층이 칸별 기준값과 비교한다.
+struct PortraitReading {
+    std::array<std::optional<double>, kPortraitSlots> brightness;
+    // visible 은 보이는 칸이 하나라도 있는지입니다.
+    // 초상화 패널이 꺼져 있으면 모든 칸이 비므로, F 로 켤지 정하는 기준이다.
+    bool visible() const {
+        for (const auto& slot : brightness)
+            if (slot) return true;
+        return false;
+    }
+};
+
 /*
  * (앱으로서 설명)
  *   FrameInterpreter(판독 스레드)가 만든 결과. DecisionEngine::on_frame_reading 이 받아 최신 판독(latest_)으로 두고,
@@ -199,8 +217,6 @@ enum class RetreatOverlay { Unknown, Menu, Dialog, NoOverlay };
 // FrameReading 은 해석 계층이 프레임 한 장을 판독한 결과입니다(Python _latest 8튜플).
 // 판단 계층은 policy_id·key 로 지금 요청의 결과인지 확인하고, 이름 있는 필드만 읽는다.
 // pattern 은 두 프레임 연속 확인을 거친 값이다(확인 전이면 비어 있고 detail 에 ' · 다음 프레임 확인' 이 붙는다).
-enum class PortraitStatus { Hidden, Alive, MemberDead, LeaderDead };
-
 struct FrameReading {
     std::uint64_t policy_id = 0;
     FrameKey key;
@@ -214,7 +230,7 @@ struct FrameReading {
     std::optional<int> direction;           // 내 방향 판독
     double requested_at = 0;                // mono
     FrameTiming timing;
-    std::optional<PortraitStatus> portraits;
+    std::optional<PortraitReading> portraits;
     bool analyzed = true;                   // false 면 판독 전에 더 새 프레임에 밀려 건너뛴 프레임(판독 필드 없음). 판단 계층은 버린다
 };
 

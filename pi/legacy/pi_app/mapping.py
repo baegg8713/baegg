@@ -12,7 +12,8 @@ from pathlib import Path
 
 # MONSTER_CLICK_BOUNDS 는 자동 우클릭 최종 좌표가 들어가야 하는 노트북 픽셀 범위(left, top, right, bottom, 양끝 포함)입니다.
 # 게임 영역 가장자리에는 UI(미니맵·채팅·메뉴)가 겹쳐 있어 그 위를 우클릭하면 몬스터 대신 UI 를 누르게 되므로 안쪽으로 좁혔습니다.
-MONSTER_CLICK_BOUNDS = (250, 75, 1600, 890)
+# 왼쪽은 초상화 열(x 246~366)을 누르지 않도록 오른쪽 끝에서 여유 34px 를 더 둔 400 이다(C++ kMonsterClickBounds 와 같다).
+MONSTER_CLICK_BOUNDS = (400, 75, 1600, 890)
 
 
 def solve(matrix, values):

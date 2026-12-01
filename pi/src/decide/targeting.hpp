@@ -36,7 +36,14 @@ inline constexpr double kMovementWindowSeconds = 0.5;  // (언어/문법 설명)
 struct MonsterType {
     int type_code = 0;
     std::optional<int> subtype;
-    bool operator==(const MonsterType&) const = default;  // (언어/문법 설명) C++20: operator== 를 = default 로 선언하면 멤버별 비교를 자동 생성한다. const 는 이 함수가 객체를 바꾸지 않는다는 표시.
+    std::string name;   // 0x03FD 로 받은 몬스터 이름(없으면 빈 값). 같은 종류 판정(matches)에만 쓴다
+    // operator== 는 (유형 코드, 하위 유형)만 비교합니다(이름은 보지 않는다).
+    // 유형 기준이 "바뀌었는지" 로그·취소 판단은 예전과 같은 엄격한 비교를 쓰려는 것이다.
+    bool operator==(const MonsterType& other) const { return type_code == other.type_code && subtype == other.subtype; }
+    // matches 는 같은 종류의 몬스터인지 봅니다: 이름이 같으면 같은 종류, 유형 코드가 다르면 다른 종류,
+    // 하위 유형을 한쪽이라도 모르면 같은 종류로 본다. 하위 유형을 늦게 받은 같은 몬스터가 (68, None)·(68, 5) 로
+    // 갈려 자동 우클릭이 멈추던 것을 막는다.
+    bool matches(const MonsterType& other) const;
     // text 는 Python 튜플 표기("(68, 5)", 하위 유형이 없으면 "(68, None)")입니다.
     // 로그·사유 문구를 Python 판과 같게 하려고 둡니다.
     std::string text() const;

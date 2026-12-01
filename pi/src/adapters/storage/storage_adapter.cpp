@@ -68,6 +68,8 @@ const char* config_file_name(msg::ConfigName name) {
         case msg::ConfigName::BattleInputs: return "battle_inputs.json";
         case msg::ConfigName::SequenceButtons: return "sequence_buttons.json";
         case msg::ConfigName::SatietySequence: return "포만감.json";
+        case msg::ConfigName::InputSettings: return "input_settings.json";
+        case msg::ConfigName::Reconnect: return "reconnect.json";
     }
     return "";
 }
@@ -78,10 +80,11 @@ namespace {
 
 // kAllConfigs 는 ReloadConfigs 가 읽는 설정 목록과 순서입니다.
 // 받는 계층이 설정마다 ConfigLoaded 를 한 번씩 받게 한다.
-// (언어/문법 설명) constexpr C 배열. 크기 [] 를 비우면 초기화 목록 개수(5)로 정해진다.
+// (언어/문법 설명) constexpr C 배열. 크기 [] 를 비우면 초기화 목록 개수(7)로 정해진다.
 constexpr msg::ConfigName kAllConfigs[] = {msg::ConfigName::Mapping, msg::ConfigName::CornerRecords,
                                            msg::ConfigName::BattleInputs, msg::ConfigName::SequenceButtons,
-                                           msg::ConfigName::SatietySequence};
+                                           msg::ConfigName::SatietySequence, msg::ConfigName::InputSettings,
+                                           msg::ConfigName::Reconnect};
 
 // kReasonQueueLimit 은 처리를 기다리는 거절 사진 수의 상한입니다.
 // 후처리가 늦을 때 사진이 끝없이 쌓이지 않게 한다(거절 14 는 드물어 보통 하나다).
@@ -286,10 +289,11 @@ void StorageAdapter::work() {
     }
 }
 
-// (앱으로서 설명) 포만감.json 만 pi/ 디렉터리(사용자가 직접 고치는 시퀀스)에 있고 나머지는 ~/.config/pi-packet/ 에 있다.
+// (앱으로서 설명) 포만감.json·reconnect.json 은 pi/ 디렉터리(예전부터 사용자가 직접 고치던 파일)에 있고 나머지는 ~/.config/pi-packet/ 에 있다.
 // (언어/문법 설명) 멤버 함수 끝의 const: 이 함수 안에서 멤버를 바꾸지 않는다.
 std::string StorageAdapter::config_path(msg::ConfigName name) const {
     if (name == msg::ConfigName::SatietySequence) return paths_.satiety_sequence;
+    if (name == msg::ConfigName::Reconnect) return paths_.reconnect;
     return (fs::path(paths_.config_dir) / storage_detail::config_file_name(name)).string();
 }
 
@@ -355,8 +359,6 @@ void StorageAdapter::on_save_config(const msg::SaveConfig& request) {
         msg::ConfigSaved saved{request.name, request.request_id, false, ""};
         std::string path = config_path(request.name);
         try {
-            if (request.name == msg::ConfigName::SatietySequence)
-                throw std::runtime_error("포만감.json 은 읽기 전용입니다.");
             if (request.data.is_null()) {
                 // (개발지식을 위한 설명) ENOENT(파일 없음)는 "이미 지워진 것" 이라 성공으로 본다(멱등 삭제).
                 if (::unlink(path.c_str()) != 0 && errno != ENOENT)

@@ -34,9 +34,32 @@ FIELD_IDLE_SECONDS = 300
 # A 는 전투모드를 켜고 끄는 키로 보이며, 패킷 확인 전에 연타하면 켰다 껐다를 반복할 수 있어 간격을 둡니다.
 MODE_RETRY_SECONDS = 3
 # CLICK_INTERVAL_SECONDS·CLICK_JITTER_SECONDS 는 자동 우클릭 제출 간격의 평균과 ± 폭(초)입니다.
-# 0.70~0.80초에서 매번 균등 추첨합니다. 고정 주기를 피하려는 것으로 보입니다.
-CLICK_INTERVAL_SECONDS = .75
-CLICK_JITTER_SECONDS = .05
+# 0.9~1.1초에서 매번 균등 추첨한다(사용자 요청). 고정 주기를 피한다.
+CLICK_INTERVAL_SECONDS = 1.0
+CLICK_JITTER_SECONDS = .1
+
+
+class MonsterSignature(tuple):
+    """MonsterSignature 는 유형 서명 (type_code, subtype) 튜플에 이름(name)을 덧붙인 값입니다.
+    비교·표시는 예전 튜플과 같고, 같은 종류 판정(types_match)만 이름을 함께 본다.
+    """
+    def __new__(cls, type_code, subtype, name=""):
+        signature = super().__new__(cls, (type_code, subtype))
+        signature.name = name
+        return signature
+
+
+def types_match(signature, base):
+    """types_match 는 두 유형 서명이 같은 종류의 몬스터인지 봅니다.
+    이름이 같으면 같은 종류, 유형 코드가 다르면 다른 종류, 하위 유형을 한쪽이라도 모르면 같은 종류로 본다.
+    하위 유형을 늦게 받은 같은 몬스터가 (68, None)·(68, 5) 로 갈려 자동 우클릭이 멈추던 것을 막는다.
+    """
+    name, base_name = getattr(signature, "name", ""), getattr(base, "name", "")
+    if name and name == base_name:
+        return True
+    if signature[0] != base[0]:
+        return False
+    return signature[1] is None or base[1] is None or signature[1] == base[1]
 
 
 def monster_type(entity):
@@ -44,7 +67,7 @@ def monster_type(entity):
     자동 우클릭은 처음 클릭한 몬스터와 같은 유형만 계속 노리므로, 유형 비교에 쓰는 한 가지 형태를 정해 둡니다.
     """
     if entity.type_code is not None and is_monster(entity):
-        return entity.type_code, entity.subtype
+        return MonsterSignature(entity.type_code, entity.subtype, entity.name or "")
     return None
 
 
@@ -226,6 +249,8 @@ class Hunter:
         if state.battle_target is not None and state.battle_number != self.last_confirmed_battle:
             self.last_confirmed_battle = state.battle_number
             ident, signature = state.battle_target
+            known = state.world.entities.get(ident) if hasattr(state, "world") else None
+            signature = MonsterSignature(signature[0], signature[1], known.name if known else "")
             if signature != self.last_clicked_type:
                 self.last_clicked_type = signature
                 # 이전 기준으로 고른 우클릭이 진행 중이면 취소한다.
@@ -367,6 +392,6 @@ class Hunter:
         """
         if signature is None:
             return '몬스터 유형 미확인'
-        if self.last_clicked_type is not None and signature != self.last_clicked_type:
+        if self.last_clicked_type is not None and not types_match(signature, self.last_clicked_type):
             return f'이전 우클릭 유형 {self.last_clicked_type}과 다름'
         return None

@@ -27,6 +27,29 @@ using nlohmann::ordered_json;  // (언어/문법 설명) ordered_json: 키를 �
 
 namespace {
 
+// owner_of 는 입력 종류의 결과 주인(SequenceFinished.owner)입니다.
+// 주인은 HID 결과를 누구에게 배달할지와 전투 입력 여부(지터 끄기·자동 사냥 중 허용)를 정하므로 종류마다 한 곳에서 정한다.
+msg::InputOwner owner_of(common::InputKind kind) {
+    switch (kind) {
+        case common::InputKind::HunterClick:
+        case common::InputKind::CombatMode:
+        case common::InputKind::CombatSetup:
+        case common::InputKind::Satiety:
+        case common::InputKind::IdleRecovery:
+        case common::InputKind::PortraitBaseline:
+        case common::InputKind::LeaderRevive:
+        case common::InputKind::MemberRevive: return msg::InputOwner::Hunter;
+        case common::InputKind::Manual:
+        case common::InputKind::Reconnect: return msg::InputOwner::Manual;
+        case common::InputKind::RejectionMove:
+        case common::InputKind::RejectionNotice: return msg::InputOwner::Trigger;
+        case common::InputKind::LoginTab:
+        case common::InputKind::Battle:
+        case common::InputKind::Retreat: return msg::InputOwner::Battle;
+    }
+    return msg::InputOwner::Manual;
+}
+
 // result_dict 는 SequenceResult 를 Python SequenceResult.to_dict() 와 같은 키 순서의 JSON 으로 바꿉니다.
 // 수동 시퀀스 결과 로그와 전투 진단의 input_result 를 Python 판과 같은 모양으로 남기려고 둡니다.
 // (개발지식을 위한 설명) Python 판과 로그를 글자 단위로 비교할 수 있게 키 순서를 고정한 JSON 직렬화. 결과 로그·진단 기록의 호환성 유지 목적.
@@ -93,18 +116,22 @@ std::shared_ptr<const msg::StateSnapshot> default_snapshot() {
  * (언어/문법 설명) DecisionEngine::EnginePort::submit — 중첩 클래스 멤버 함수의 정의는 바깥::안쪽::함수 로 쓴다.
  *   중첩 클래스는 바깥 클래스의 private 멤버(engine_.arbiter_, engine_.bus_)에 접근할 수 있다.
  */
-std::int64_t DecisionEngine::EnginePort::submit(msg::InputOwner owner, const json& steps, bool jitter) {
+std::int64_t DecisionEngine::EnginePort::submit(common::InputKind kind, const json& steps, bool jitter) {
     try {
         common::validate_sequence(steps, common::kDesktopWidth, common::kDesktopHeight);
     } catch (const std::invalid_argument& error) {
         throw DecisionError(error.what());
     }
-    const std::int64_t id = engine_.arbiter_.next_id();
-    engine_.bus_.publish(msg::SubmitSequence{id, owner, steps, jitter});  // (언어/문법 설명) 집합 초기화 msg::SubmitSequence{id, owner, steps, jitter}: 메시지 struct 멤버 순서대로 값을 넣는다.
-    return id;
+    // 사냥은 가장 낮은 우선순위라 다른 입력이 있으면 받지 않는다. 엔진은 수동 칸이 비었을 때만 사냥을 진행하므로 보통 바로 제출된다.
+    const auto id = engine_.request_input(kind, steps, jitter);
+    if (!id) throw DecisionError("다른 시퀀스 실행 중입니다.");
+    return *id;
 }
 
-void DecisionEngine::EnginePort::cancel() { engine_.bus_.publish(msg::CancelSequence{}); }
+void DecisionEngine::EnginePort::cancel() {
+    // 사냥이 낸 입력만 취소한다. 같은 순간 HID 를 쓰는 전투·수동 입력은 건드리지 않는다.
+    if (const auto id = engine_.hunter_.future_id()) engine_.cancel_input(*id);
+}
 
 // ---------------------------------------------------------------- 생성·구독
 
@@ -124,7 +151,7 @@ DecisionEngine::DecisionEngine(bus::Bus& bus, std::shared_ptr<Random> random)
       random_(random ? std::move(random) : std::make_shared<MersenneRandom>()),
       port_(*this),
       snapshot_(default_snapshot()),
-      hunter_(port_, *random_),
+      hunter_(port_, *random_, input_settings_),
       trace_(TraceSink{
           [this](std::uint64_t id, int number) { bus_.publish(msg::TraceOpen{id, number}); },
           [this](std::uint64_t id, const std::string& event, json fields) {
@@ -185,7 +212,7 @@ DecisionEngine::DecisionEngine(bus::Bus& bus, std::shared_ptr<Random> random)
                 }
             } else {
                 if (!mobile_manual_) throw DecisionError("먼저 버튼 입력을 시작하세요.");
-                run_sequence(m.steps, false);
+                run_sequence(m.steps, common::InputKind::Manual);
             }
             return {};
         });
@@ -216,12 +243,16 @@ DecisionEngine::DecisionEngine(bus::Bus& bus, std::shared_ptr<Random> random)
         if (!frame.reconnect || *frame.reconnect != reconnect_id_ || reconnect_phase_ != ReconnectPhase::Photo) return;
         if (!frame.jpeg) { stop_reconnect("로그인 화면 수신 실패"); return; }
         reconnect_phase_ = ReconnectPhase::Script;
-        bus_.publish(msg::ProcessReconnectFrame{reconnect_id_, frame.jpeg, reconnect_command_});
+        bus_.publish(msg::ProcessReconnectFrame{reconnect_id_, frame.jpeg, reconnect_command()});
     });
     bus_.subscribe<msg::ReconnectScriptFinished>([this](const msg::ReconnectScriptFinished& m) {
         if (m.id != reconnect_id_ || reconnect_phase_ != ReconnectPhase::Script) return;
-        if (!m.ok) stop_reconnect("사진 저장 또는 스크립트 실패");
-        else reconnect_phase_ = ReconnectPhase::LoginReady;
+        if (!m.ok) {
+            stop_reconnect("사진 저장 또는 스크립트 실패");
+            return;
+        }
+        reconnect_phase_ = ReconnectPhase::LoginReady;
+        login_at_ = now_mono() + reconnect_settings_.login_delay_seconds;
     });
     bus_.subscribe<msg::CornerBegin>([this](const msg::CornerBegin& m) {
         reply(m.request_id, [&] {
@@ -297,7 +328,7 @@ DecisionEngine::DecisionEngine(bus::Bus& bus, std::shared_ptr<Random> random)
     });
     bus_.subscribe<msg::RunSequence>([this](const msg::RunSequence& m) {
         reply(m.request_id, [&] {
-            run_sequence(m.steps, false);
+            run_sequence(m.steps, common::InputKind::Manual);
             return std::string();
         });
     });
@@ -319,6 +350,42 @@ DecisionEngine::DecisionEngine(bus::Bus& bus, std::shared_ptr<Random> random)
             return std::string();
         });
     });
+    bus_.subscribe<msg::SaveReconnectSettings>([this](const msg::SaveReconnectSettings& m) {
+        reply(m.request_id, [&] {
+            // 재접속 설정 저장: 검사 → 저장 → 바로 적용(다음 재접속 시각을 새 주기로) → 화면에 새 값.
+            auto settings = common::ReconnectSettings::from_json(m.data);
+            bus_.publish(msg::SaveConfig{msg::ConfigName::Reconnect, settings.to_json(), 0});
+            apply_reconnect_settings(std::move(settings));
+            return std::string();
+        });
+    });
+    bus_.subscribe<msg::SaveInputSettings>([this](const msg::SaveInputSettings& m) {
+        reply(m.request_id, [&] {
+            // 입력 설정 저장: 전부 검사 → 저장 → 바로 적용 → 화면에 새 값. 하나라도 틀리면 아무것도 바꾸지 않는다.
+            auto next = common::InputSettings::from_json(m.data);
+            if (!m.satiety.is_null()) {
+                try {
+                    common::validate_sequence(m.satiety, common::kDesktopWidth, common::kDesktopHeight);
+                } catch (const std::invalid_argument& error) {
+                    throw DecisionError(std::string("포만감 회복: ") + error.what());
+                }
+                // 포만감.json 은 저장 adapter 가 바뀐 것을 감지해 다시 보내므로 사냥에는 그때 반영된다.
+                bus_.publish(msg::SaveConfig{msg::ConfigName::SatietySequence, m.satiety, 0});
+            }
+            input_settings_ = std::move(next);
+            bus_.publish(msg::SaveConfig{msg::ConfigName::InputSettings, input_settings_.to_json(), 0});
+            publish_input_settings_view();
+            return std::string();
+        });
+    });
+}
+
+void DecisionEngine::publish_input_settings_view() {
+    msg::InputSettingsView view;
+    view.settings = input_settings_.to_json();
+    view.satiety = hunter_.satiety_file ? *hunter_.satiety_file : json();
+    view.reconnect_paths = reconnect_paths();
+    bus_.publish(std::move(view));
 }
 
 /*
@@ -402,10 +469,10 @@ void DecisionEngine::on_state_changed(const msg::StateChanged& message) {
         !snapshot_->connection_closed && snapshot_->login_step == "현재 접속 중" &&
         snapshot_->session && snapshot_->player && snapshot_->field_confirmed) {
         login_started_ = cause.unix_s;
-        reconnect_due_ = now_mono() + reconnect_interval_;
+        reconnect_due_ = now_mono() + reconnect_settings_.interval_seconds;
         login_hunt_pending_ = true;
         login_tab_pending_ = true;
-        hunter_.portraits_confirmed = false;
+        hunter_.reset_portrait_baseline();
         hunter_.last_clicked_type.reset();
         log("게임 접속 · 전투 집계 시작");
     }
@@ -507,22 +574,20 @@ void DecisionEngine::advance_rejection_workflow() {
     if (rejection_capture_move_due_ && !rejection_capture_move_id_ && reason_photo_ == ReasonPhoto::Idle) {
         try {
             // 이동 완료 뒤 100ms까지 같은 시퀀스에서 기다려, 원격 화면에 커서 위치가 반영된 다음 사진을 요청한다.
-            const json steps = json::array({json{{"goto", {{"x", 1400}, {"y", 200}}}}, json{{"wait", 100}}});
+            const json steps = input_settings_.steps(common::InputKind::RejectionMove);
             RunConditions conditions;
             conditions.closing = closing_;
             conditions.rejection_paused = false;  // 이 내부 커서 이동만 거절 정지 상태에서 허용한다.
             conditions.corner_active = corner_.active();
             conditions.hunter_enabled = false;
-            conditions.hunter_running = false;
             conditions.ble = ble_;
             conditions.world_battle = snapshot_->battle;
             const bool jitter = arbiter_.check_run(conditions, steps, false);
-            const std::int64_t id = arbiter_.next_id();
-            rejection_capture_move_id_ = id;
+            const auto id = request_input(common::InputKind::RejectionMove, steps, jitter);
+            if (!id) throw DecisionError("다른 시퀀스 실행 중입니다.");
+            rejection_capture_move_id_ = *id;
             rejection_capture_move_due_ = false;
-            bus_.publish(msg::SubmitSequence{id, msg::InputOwner::Trigger, steps, jitter});
-            arbiter_.manual = ManualSlot{id, msg::InputOwner::Trigger, std::nullopt};
-            log("전투 거절 14 사진 촬영 전 커서 이동 시작 · (1400, 200)");
+            log("전투 거절 14 사진 촬영 전 커서 이동 시작");
         } catch (const std::exception& error) {
             finish_rejection_workflow(std::string("사진 촬영 전 커서 이동 준비 실패 · ") + error.what());
         }
@@ -539,14 +604,12 @@ void DecisionEngine::advance_rejection_workflow() {
         conditions.rejection_paused = false;  // 이 내부 공지만 거절 정지 상태에서 허용한다.
         conditions.corner_active = corner_.active();
         conditions.hunter_enabled = false;
-        conditions.hunter_running = false;
         conditions.ble = ble_;
         conditions.world_battle = snapshot_->battle;
         const bool jitter = arbiter_.check_run(conditions, steps, false);
-        const std::int64_t id = arbiter_.next_id();
-        rejection_notification_id_ = id;
-        bus_.publish(msg::SubmitSequence{id, msg::InputOwner::Trigger, steps, jitter});
-        arbiter_.manual = ManualSlot{id, msg::InputOwner::Trigger, std::nullopt};
+        const auto id = request_input(common::InputKind::RejectionNotice, steps, jitter);
+        if (!id) throw DecisionError("다른 시퀀스 실행 중입니다.");
+        rejection_notification_id_ = *id;
         log("전투 거절 14 공지 시퀀스 실행 시작");
     } catch (const std::exception& error) {
         finish_rejection_workflow(std::string("공지 시퀀스 준비 실패 · ") + error.what());
@@ -630,8 +693,7 @@ void DecisionEngine::on_frame_reading(const msg::FrameReading& reading) {
     if (reading.policy_id != video_.current().policy_id || !reading.analyzed) return;
     if (reading.connection < feed_connection_) return;
     if (reading.portraits && video_.current().mode == msg::ReadingMode::Portraits &&
-        hunter_.checking_portraits && !hunter_.has_future() && !hunter_.portraits &&
-        reading.requested_at >= hunter_.portraits_after) hunter_.portraits = reading.portraits;
+        hunter_.awaiting_portraits(reading.requested_at)) hunter_.portraits = reading.portraits;
     latest_ = reading;
     // Python FrameInterpretation 은 판독 결과마다 상태 문구를 그 프레임의 detail 로 바꿨다(진단의 connection·feed_status 값).
     feed_status_ = reading.detail;
@@ -663,6 +725,29 @@ void DecisionEngine::on_feed_status(const msg::FeedStatus& status) {
  * (언어/문법 설명) if (auto it = ...; cond) 는 C++17 의 if 초기화문: it 의 범위가 if 블록 안으로 제한된다.
  */
 void DecisionEngine::on_sequence_finished(const msg::SequenceFinished& finished) {
+    if (arbiter_.active && arbiter_.active->id == finished.id) {
+        // HID 가 비었다. 앞 입력의 취소를 기다리던 선점 입력이 있으면 바로 이어서 낸다(오래 기다렸으면 버린다).
+        arbiter_.active.reset();
+        if (arbiter_.pending) {
+            if (now_mono() - arbiter_.pending->queued_at > kPendingInputMaxSeconds) {
+                drop_pending("선점 입력 대기 시간 초과");
+            } else {
+                const PendingInput next = *arbiter_.pending;
+                arbiter_.pending.reset();
+                submit_input(next);
+            }
+        }
+    }
+    if (login_tab_id_ && *login_tab_id_ == finished.id) {
+        // Tab 이 실제로 나갔을 때만 끝낸다. 실패·취소면 다음 전투 주기에 다시 누른다(미니맵 대비가 낮으면 패턴을 못 읽는다).
+        login_tab_id_.reset();
+        if (finished.result.ok()) {
+            login_tab_pending_ = false;
+            login_tab_settle_until_ = now_mono() + kLoginTabSettleSeconds;
+        } else {
+            log("접속 후 Tab 실패 · 다시 시도");
+        }
+    }
     arbiter_.deliver(finished.id, finished.result);
     if (hunter_.deliver(finished.id, finished.result) && hunter_.target_id && finished.result.ok() &&
         !battle_expected_since_ && !snapshot_->battle && hunter_.enabled) {
@@ -672,12 +757,12 @@ void DecisionEngine::on_sequence_finished(const msg::SequenceFinished& finished)
         (reconnect_phase_ == ReconnectPhase::Logout || reconnect_phase_ == ReconnectPhase::Login)) {
         if (!finished.result.ok()) stop_reconnect("시퀀스 실패");
         else if (reconnect_phase_ == ReconnectPhase::Logout) {
-            reconnect_phase_ = ReconnectPhase::Photo;
-            photo_deadline_ = now_mono() + 15;
-            bus_.publish(msg::RequestReconnectFrame{reconnect_id_});
+            // 로그인 화면이 다 그려질 때까지 설정한 만큼 기다린 뒤 사진을 찍는다(advance_reconnect).
+            reconnect_phase_ = ReconnectPhase::PhotoWait;
+            photo_at_ = now_mono() + reconnect_settings_.photo_delay_seconds;
         } else {
             reconnect_phase_ = ReconnectPhase::Idle;
-            reconnect_due_ = now_mono() + reconnect_interval_;
+            reconnect_due_ = now_mono() + reconnect_settings_.interval_seconds;
             login_hunt_pending_ = true;
             log("재접속 시퀀스 2 완료 · 필드 확인 대기");
         }
@@ -799,6 +884,37 @@ void DecisionEngine::on_config_loaded(const msg::ConfigLoaded& config) {
                 hunter_.satiety_error =
                     config.error.empty() ? "[Errno 2] No such file or directory: '포만감.json'" : config.error;
             }
+            publish_input_settings_view();
+            break;
+        }
+        case msg::ConfigName::Reconnect: {
+            // 파일이 없으면 꺼진 기본값(예전처럼 재접속하지 않음), 틀리면 꺼 두고 이유를 남긴다.
+            common::ReconnectSettings settings;
+            if (!config.error.empty()) {
+                log("재접속 설정 읽기 실패 · 재접속 꺼짐 · " + config.error);
+            } else if (config.exists) {
+                try {
+                    settings = common::ReconnectSettings::from_json(config.data);
+                } catch (const std::exception& error) {
+                    log(std::string("재접속 설정 읽기 실패 · 재접속 꺼짐 · ") + error.what());
+                }
+            }
+            apply_reconnect_settings(std::move(settings));
+            break;
+        }
+        case msg::ConfigName::InputSettings: {
+            // 파일이 없으면 기본값(예전 코드와 같은 동작), 틀리면 기본값으로 돌아가고 이유를 남긴다.
+            input_settings_ = common::InputSettings::defaults();
+            if (!config.error.empty()) {
+                log("입력 설정 읽기 실패 · 기본값 사용 · " + config.error);
+            } else if (config.exists) {
+                try {
+                    input_settings_ = common::InputSettings::from_json(config.data);
+                } catch (const std::exception& error) {
+                    log(std::string("입력 설정 읽기 실패 · 기본값 사용 · ") + error.what());
+                }
+            }
+            publish_input_settings_view();
             break;
         }
         case msg::ConfigName::SequenceButtons: break;
@@ -852,6 +968,8 @@ void DecisionEngine::stop_inputs() {
         trace_.record("stop_inputs", json{{"battle_number", snapshot_->battle_number}});
     }
     hunter_.stop();
+    // 입력 중단은 누가 낸 입력이든 멈춘다(사냥 취소는 사냥 입력만 끊으므로 나머지를 따로 취소한다).
+    cancel_all_inputs();
 }
 
 void DecisionEngine::stop_inputs_from_ui() {
@@ -890,6 +1008,8 @@ void DecisionEngine::finish_login_session() {
     normal_battles_ = abnormal_battles_ = 0;
     pending_retreat_.reset();
     login_hunt_pending_ = login_tab_pending_ = false;
+    login_tab_id_.reset();
+    login_tab_settle_until_ = 0;
 }
 
 /*
@@ -942,7 +1062,7 @@ void DecisionEngine::preview_target(std::uint16_t ident) {
     if (!entity || !entity->x || !entity->y) throw DecisionError("선택 객체가 제거되었거나 현재 좌표가 없습니다.");
     const auto xy = mapping_.project(*own->x, *own->y, *entity->x, *entity->y);
     const double seen = entity->seen;
-    run_sequence(json::array({json{{"goto", {{"x", xy.x}, {"y", xy.y}}}}}), false);
+    run_sequence(json::array({json{{"goto", {{"x", xy.x}, {"y", xy.y}}}}}), common::InputKind::Manual);
     log("객체 " + hex4(ident) + " 이동 → (" + std::to_string(xy.x) + "," + std::to_string(xy.y) + ") · 좌표 수신 " +
         py_fixed(std::max(0.0, now_wall() - seen), 1) + "초 전");
 }
@@ -952,23 +1072,72 @@ void DecisionEngine::preview_target(std::uint16_t ident) {
  *   InputArbiter::check_run 으로 지금 실행해도 되는지·시퀀스가 유효한지 확인 → 새 id → SubmitSequence 발행 → manual 칸 차지.
  * (개발지식을 위한 설명) 단일 진입점(single entry point): 입력 제출 조건 검사를 한 곳에 모아 우회 경로가 생기지 않게 한다.
  */
-void DecisionEngine::run_sequence(const json& steps, bool battle) {
+std::int64_t DecisionEngine::run_sequence(const json& steps, common::InputKind kind) {
     if (reconnect_phase_ != ReconnectPhase::Idle)
         throw DecisionError("재접속 진행 중입니다.");
+    const bool battle = owner_of(kind) == msg::InputOwner::Battle;
     RunConditions conditions;
     conditions.closing = closing_;
     conditions.rejection_paused = rejection_paused_;
     conditions.corner_active = corner_.active();
     conditions.hunter_enabled = hunter_.enabled;
-    conditions.hunter_running = hunter_.running();
     conditions.ble = ble_;
     conditions.world_battle = snapshot_->battle;
     const bool jitter = arbiter_.check_run(conditions, steps, battle);
-    const std::int64_t id = arbiter_.next_id();
-    const auto owner = battle ? msg::InputOwner::Battle : msg::InputOwner::Manual;
-    bus_.publish(msg::SubmitSequence{id, owner, steps, jitter});
-    arbiter_.manual = ManualSlot{id, owner, std::nullopt};
+    const auto id = request_input(kind, steps, jitter);
+    if (!id) throw DecisionError("다른 시퀀스 실행 중입니다.");
     log("시퀀스 실행 시작");
+    return *id;
+}
+
+std::optional<std::int64_t> DecisionEngine::request_input(common::InputKind kind, const json& steps, bool jitter) {
+    const int priority = input_settings_.priority(kind);
+    const Admission admission = arbiter_.admit(priority);
+    if (admission == Admission::Rejected) return std::nullopt;
+    const msg::InputOwner owner = owner_of(kind);
+    const PendingInput input{arbiter_.next_id(), owner, kind, priority, steps, jitter, now_mono()};
+    if (owner != msg::InputOwner::Hunter) arbiter_.manual = ManualSlot{input.id, owner, std::nullopt};
+    if (admission == Admission::Now) {
+        submit_input(input);
+        return input.id;
+    }
+    // 낮은 우선순위 입력이 HID 를 쓰고 있다. 그것만 취소하고, 취소 결과가 오면 on_sequence_finished 가 이어서 낸다.
+    if (arbiter_.pending) drop_pending("더 높은 우선순위 입력으로 교체");
+    arbiter_.pending = input;
+    bus_.publish(msg::CancelSequence{arbiter_.active->id});
+    log(std::string("입력 선점 · ") + common::input_kind_info(kind).label + "(" + std::to_string(priority) + ")이 " +
+        common::input_kind_info(arbiter_.active->kind).label + "(" + std::to_string(arbiter_.active->priority) +
+        ") 취소 후 실행");
+    return input.id;
+}
+
+void DecisionEngine::submit_input(const PendingInput& input) {
+    arbiter_.active = ActiveInput{input.id, input.owner, input.kind, input.priority};
+    bus_.publish(msg::SubmitSequence{input.id, input.owner, input.steps, input.jitter});
+}
+
+void DecisionEngine::drop_pending(const std::string& reason) {
+    if (!arbiter_.pending) return;
+    const PendingInput dropped = *arbiter_.pending;
+    arbiter_.pending.reset();
+    // 실행되지 않은 입력도 결과가 한 번은 와야 주인이 기다림을 푼다. 버스로 보내 실제 결과와 같은 경로로 처리한다.
+    msg::SequenceFinished finished;
+    finished.id = dropped.id;
+    finished.owner = dropped.owner;
+    finished.result.status = msg::SequenceStatus::Cancelled;
+    finished.result.steps_total = dropped.steps.is_array() ? static_cast<int>(dropped.steps.size()) : 0;
+    finished.result.error = reason;
+    bus_.publish(std::move(finished));
+}
+
+void DecisionEngine::cancel_input(std::int64_t id) {
+    if (arbiter_.active && arbiter_.active->id == id) bus_.publish(msg::CancelSequence{id});
+    else if (arbiter_.pending && arbiter_.pending->id == id) drop_pending("실행 전 취소");
+}
+
+void DecisionEngine::cancel_all_inputs() {
+    drop_pending("실행 전 취소");
+    if (arbiter_.active) bus_.publish(msg::CancelSequence{arbiter_.active->id});
 }
 
 // ---------------------------------------------------------------- 주기
@@ -1006,45 +1175,95 @@ void DecisionEngine::on_tick(const msg::Tick& tick) {
  *   끝난 수동 시퀀스 결과를 로그로 남기고 칸 비우기, 그리고 manual 칸이 비어 있을 때만 Hunter::tick(필드 자동 사냥)을 진행한다.
  *   Hunter 에서 예외가 나면 사냥을 끄고 로그만 남긴다(엔진 루프는 계속).
  */
-void DecisionEngine::configure_reconnect(double seconds, SequenceLoader first, SequenceLoader second, std::vector<std::string> command) {
-    if (!std::isfinite(seconds) || seconds <= 0 || command.empty() || command.front().empty() ||
-        !first || !second) throw DecisionError("재접속 주기·시퀀스·명령을 확인하세요.");
-    reconnect_interval_ = seconds;
-    load_logout_steps_ = std::move(first);
-    load_login_steps_ = std::move(second);
-    reconnect_command_ = std::move(command);
+void DecisionEngine::set_reconnect_reader(SequenceReader reader, std::string base_dir) {
+    read_sequence_ = std::move(reader);
+    reconnect_base_ = std::move(base_dir);
+    publish_input_settings_view();
+}
+
+std::vector<std::string> DecisionEngine::reconnect_paths() const {
+    return {common::resolve_reconnect_path(reconnect_base_, reconnect_settings_.sequence_1),
+            common::resolve_reconnect_path(reconnect_base_, reconnect_settings_.sequence_2)};
+}
+
+std::vector<std::string> DecisionEngine::reconnect_command() const {
+    // 실행 파일과 경로 인자 가운데 ./ ·../ 로 시작하는 것만 pi 디렉터리 기준으로 푼다(옵션 문자열은 그대로 둔다).
+    std::vector<std::string> command;
+    for (const auto& part : reconnect_settings_.command)
+        command.push_back(part.rfind("./", 0) == 0 || part.rfind("../", 0) == 0
+                              ? common::resolve_reconnect_path(reconnect_base_, part)
+                              : part);
+    return command;
+}
+
+void DecisionEngine::apply_reconnect_settings(common::ReconnectSettings settings) {
+    reconnect_settings_ = std::move(settings);
+    if (reconnect_phase_ == ReconnectPhase::Idle) reconnect_due_ = now_mono() + reconnect_settings_.interval_seconds;
+    bus_.publish(msg::ReconnectSettingsView{reconnect_settings_.to_json()});
+    publish_input_settings_view();
+}
+
+std::string DecisionEngine::reconnect_status() const {
+    if (!reconnect_settings_.enabled) return "재접속 꺼짐";
+    switch (reconnect_phase_) {
+        case ReconnectPhase::Idle: {
+            if (!login_started_) return "재접속 · 게임 접속 대기";
+            const double left = std::max(0.0, reconnect_due_ - now_mono());
+            return "다음 재접속까지 " + std::to_string(static_cast<int>(std::ceil(left / 60))) + "분";
+        }
+        case ReconnectPhase::Logout: return "재접속 중 · 시퀀스 1";
+        case ReconnectPhase::PhotoWait: return "재접속 중 · 사진 전 대기";
+        case ReconnectPhase::Photo: return "재접속 중 · 로그인 화면 사진";
+        case ReconnectPhase::Script: return "재접속 중 · 스크립트";
+        case ReconnectPhase::LoginReady: return "재접속 중 · 시퀀스 2 전 대기";
+        case ReconnectPhase::Login: return "재접속 중 · 시퀀스 2";
+    }
+    return "";
 }
 
 void DecisionEngine::stop_reconnect(const std::string& reason) {
     if (reconnect_phase_ == ReconnectPhase::Idle) return;
     reconnect_phase_ = ReconnectPhase::Idle;
     login_hunt_pending_ = false;
-    reconnect_due_ = now_mono() + reconnect_interval_;
+    reconnect_due_ = now_mono() + reconnect_settings_.interval_seconds;
     log("재접속 중단 · " + reason);
 }
 
 void DecisionEngine::advance_reconnect() {
-    if (closing_ || !reconnect_interval_) return;
+    if (closing_) return;
+    // 진행 중인 재접속은 설정을 끄더라도 끝까지 간다(로그아웃만 하고 멈추지 않게). 새로 시작만 막는다.
+    if (!reconnect_settings_.enabled && reconnect_phase_ == ReconnectPhase::Idle) return;
+    if (reconnect_phase_ == ReconnectPhase::PhotoWait && now_mono() >= photo_at_) {
+        reconnect_phase_ = ReconnectPhase::Photo;
+        photo_deadline_ = now_mono() + 15;
+        bus_.publish(msg::RequestReconnectFrame{reconnect_id_});
+        return;
+    }
     if (reconnect_phase_ == ReconnectPhase::Photo && now_mono() >= photo_deadline_)
         stop_reconnect("화면 수신 시간 초과");
     if (arbiter_.manual_running() || hunter_.has_future() || rejection_workflow_active_ || corner_.active()) return;
     try {
+        // 시퀀스 파일은 쓸 때마다 다시 읽어, 재접속 탭·입력 설정 탭에서 고친 내용이 다음 재접속부터 쓰인다.
+        auto read = [this](std::size_t index) {
+            if (!read_sequence_) throw DecisionError("재접속 시퀀스를 읽을 수 없습니다.");
+            return read_sequence_(reconnect_paths()[index]);
+        };
         if (reconnect_phase_ == ReconnectPhase::LoginReady) {
+            if (now_mono() < login_at_) return;
             reconnect_phase_ = ReconnectPhase::Idle;
-            run_sequence(load_login_steps_(), false);
+            reconnect_id_ = run_sequence(read(1), common::InputKind::Reconnect);
             reconnect_phase_ = ReconnectPhase::Login;
             log("재접속 시퀀스 2 시작");
         } else if (reconnect_phase_ == ReconnectPhase::Idle && login_started_ && hunter_.enabled &&
                    snapshot_->field_confirmed && !snapshot_->battle && !snapshot_->waiting_since &&
                    !snapshot_->dead && !snapshot_->checking_whisper && now_mono() >= reconnect_due_) {
             hunter_.stop();
-            run_sequence(load_logout_steps_(), false);
+            reconnect_id_ = run_sequence(read(0), common::InputKind::Reconnect);
             reconnect_phase_ = ReconnectPhase::Logout;
             log("재접속 시퀀스 1 시작");
         } else return;
-        reconnect_id_ = arbiter_.manual->id;
     } catch (const std::exception& error) {
-        reconnect_due_ = now_mono() + reconnect_interval_;
+        reconnect_due_ = now_mono() + reconnect_settings_.interval_seconds;
         login_hunt_pending_ = false;
         log(std::string("재접속 중단 · 시퀀스 준비 실패 · ") + error.what());
     }
@@ -1081,7 +1300,7 @@ void DecisionEngine::advance() {
         // 전투가 끝났거나 캡처가 멈춘 뒤 남은 전투 입력이 계속 실행되지 않게 계획을 버리고 입력을 취소한다.
         if (!(battle_camera_->key == active) || !snapshot_->capturing || snapshot_->connection_closed ||
             !snapshot_->battle) {
-            if (battle_camera_->input_running()) bus_.publish(msg::CancelSequence{});
+            if (battle_camera_->input_running()) cancel_input(*battle_camera_->input_id());
             battle_camera_.reset();
         }
     }
@@ -1092,7 +1311,8 @@ void DecisionEngine::advance() {
     std::optional<std::string> message;
     try {
         // 수동(또는 전투) 시퀀스 결과를 거둔 뒤에만 자동 우클릭을 진행한다(동시 실행 금지).
-        if (!arbiter_.manual) {
+        // 수동 칸이 비고 HID 를 쓰는 것이 사냥 자신뿐일 때만 진행한다(선점당한 수동 입력이 아직 끝나지 않았을 수 있다).
+        if (!arbiter_.manual && (!arbiter_.active || arbiter_.active->owner == msg::InputOwner::Hunter)) {
             HidReadiness status = ble_;
             message = hunter_.tick(*snapshot_, mapping_, status, now_wall(), now_mono());
         }
@@ -1135,14 +1355,14 @@ void DecisionEngine::advance_video() {
     input.shot = shot_;
     input.battle_key = key;
     input.battle_active = battle_active;
-    input.portraits = hunter_.enabled && hunter_.checking_portraits && !hunter_.has_future() &&
-        !hunter_.portraits && now >= hunter_.portraits_after && state.field_confirmed &&
+    input.portraits = hunter_.awaiting_portraits(now) && state.field_confirmed &&
         state.player && state.capturing && !state.connection_closed && !state.waiting_since &&
         !state.dead && !state.checking_whisper && now >= state.ended_until_mono;
     input.has_pattern = pattern.has_value() && !pattern->empty();
     input.retreat = battle_camera_ && battle_camera_->key == key && battle_camera_->finished &&
                     !(battle_handled_ && *battle_handled_ == key);
     input.recording = rejection_recording_;
+    input.hold_pattern = login_tab_id_.has_value() || now < login_tab_settle_until_;
     input.record_until = rejection_record_until_;
     if (auto policy = video_.update(input)) {  // (언어/문법 설명) if (auto policy = f()) — optional 을 받아 값이 있을 때만 블록 실행. 조건이 안 바뀌었으면 nullopt 가 와서 아무것도 안 보낸다.
         // 조건이 바뀌면 이전 조건의 판독 결과는 버린다(Python FrameInterpretation.configure).
@@ -1241,24 +1461,26 @@ void DecisionEngine::update_battle_camera(const BattleKey& key) {
         trace_.decision(*plan, "watchdog", latest, std::nullopt, battle_feed_status_, now, tick_.now_wall_ns);
         log(*trigger);
         // 실행 중인 어떤 입력이든 취소해야 다음 주기에 퇴각 시퀀스를 제출할 수 있다.
-        if (plan->input_running() || arbiter_.manual_running() || hunter_.running())
-            bus_.publish(msg::CancelSequence{});
+        cancel_all_inputs();
     }
     if (plan->input_running()) {
         // 본캐가 죽으면(UI 수동 전환) 공격 입력을 끊는다. 퇴각 단계의 입력은 끊지 않는다.
-        if (snapshot_->dead && !plan->finished && !plan->timeout_reason) bus_.publish(msg::CancelSequence{});
+        if (snapshot_->dead && !plan->finished && !plan->timeout_reason) cancel_input(*plan->input_id());
         return;
     }
-    if (arbiter_.manual_running() || hunter_.running() || corner_.active()) {
+    // 사냥처럼 낮은 입력이 실행 중이면 기다리지 않는다. 전투 입력을 요청하면 그것을 취소하고 이어서 실행한다.
+    const common::InputKind plan_kind = plan->finished ? common::InputKind::Retreat : common::InputKind::Battle;
+    if (arbiter_.admit(input_settings_.priority(plan_kind)) == Admission::Rejected || corner_.active()) {
         trace_.decision(*plan, "busy", latest, std::nullopt, battle_feed_status_, now, tick_.now_wall_ns);
         return;
     }
     const bool keys_ready = ble_.running && ble_.keyboard;
     const bool mouse_ready = ble_.running && ble_.absolute_mouse;
-    if (login_tab_pending_ && keys_ready && !snapshot_->dead && !plan->finished && !trigger &&
+    if (login_tab_pending_ && !login_tab_id_ && keys_ready && !snapshot_->dead && !plan->finished && !trigger &&
         !hunt_manually_stopped_) {
-        run_sequence(json::array({json{{"keyboard", "tab"}}}), true);
-        login_tab_pending_ = false;
+        // Tab 우선순위가 실행 중 입력보다 낮으면 그 입력이 끝나기를 기다린다(run_sequence 가 거절하며 예외를 던지기 전에 거른다).
+        if (arbiter_.admit(input_settings_.priority(common::InputKind::LoginTab)) == Admission::Rejected) return;
+        login_tab_id_ = run_sequence(input_settings_.steps(common::InputKind::LoginTab), common::InputKind::LoginTab);
         log("접속 후 첫 전투 · Tab");
         return;
     }
@@ -1328,15 +1550,16 @@ void DecisionEngine::update_battle_camera(const BattleKey& key) {
             log(plan->detail);
         }
         if (sequence && !sequence->empty()) {
-            run_sequence(*sequence, true);
-            plan->input_submitted(arbiter_.manual->id);
+            const std::int64_t id =
+                run_sequence(*sequence, plan->finished ? common::InputKind::Retreat : common::InputKind::Battle);
+            plan->input_submitted(id);
             if (plan->retreat_stage == RetreatStage::Confirm && (plan->completed_targets || plan->timeout_reason)) {
                 pending_retreat_ = key;
                 pending_retreat_normal_ = plan->completed_targets;
             }
             trace_.trace_input += 1;
             trace_.decision(*plan, "input", latest, sequence, battle_feed_status_, now, tick_.now_wall_ns);
-            battle_submissions_[arbiter_.manual->id] = BattleSubmission{trace_.trace_id(), trace_.trace_input};  // (언어/문법 설명) map[key] = 값: 키가 없으면 새로 만들고 값을 대입한다.
+            battle_submissions_[id] = BattleSubmission{trace_.trace_id(), trace_.trace_input};  // (언어/문법 설명) map[key] = 값: 키가 없으면 새로 만들고 값을 대입한다.
             log(plan->detail);
             battle_wait_.reset();
         } else if (!plan->finished || plan->retreat_stage != RetreatStage::Failed) {
@@ -1386,7 +1609,8 @@ void DecisionEngine::publish_view() {
     view.mobile_manual = mobile_manual_;
     view.hunting_reason = hunting_reason_;
     view.rejection_paused = rejection_paused_;
-    view.input_running = arbiter_.manual_running() || hunter_.running() ||
+    view.reconnect = reconnect_status();
+    view.input_running = arbiter_.manual_running() || hunter_.running() || arbiter_.active.has_value() ||
                          (battle_camera_ && battle_camera_->input_running());
     view.ble_running = ble_.running;
     view.ble_keyboard = ble_.keyboard;

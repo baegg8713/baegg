@@ -95,15 +95,15 @@ TEST_CASE("anchor stays fixed even with a bad legacy intercept") {
     CHECK(m.project(0, 0, 0, 0) == I(960, 540));
 }
 
-// (앱으로서 설명) 몬스터 클릭 허용 범위 X 250~1600, Y 75~890 은 경계값을 포함한다(경계값 테스트).
+// (앱으로서 설명) 몬스터 클릭 허용 범위 X 400~1600, Y 75~890 은 경계값을 포함한다(경계값 테스트).
 TEST_CASE("monster click bounds apply after the offset and include the endpoints") {
     const auto m = with_coeff({1, 0, 0}, {0, 1, 0}, -10);
-    CHECK(m.click_target(0, 0, -710, -455) == I(250, 75));
+    CHECK(m.click_target(0, 0, -560, -455) == I(400, 75));
     CHECK(m.click_target(0, 0, 640, 360) == I(1600, 890));
     // (언어/문법 설명) 구조적 바인딩 auto& [x, y] 로 pair 의 두 값을 이름 붙여 꺼낸다(C++17).
-    for (const auto& [x, y] : {std::pair{-711, -455}, std::pair{-710, -456}, std::pair{641, 360}, std::pair{640, 361}})
+    for (const auto& [x, y] : {std::pair{-561, -455}, std::pair{-560, -456}, std::pair{641, 360}, std::pair{640, 361}})
         CHECK(error_of([&] { m.click_target(0, 0, x, y); }) == "몬스터 클릭 범위 밖의 대상입니다.");
-    CHECK(m.project(0, 0, -711, -455) == I(249, 85));
+    CHECK(m.project(0, 0, -561, -455) == I(399, 85));
 }
 
 // (개발지식을 위한 설명) 저장 → 문자열 → 다시 읽기 왕복 테스트: 파일 형식이 바뀌어도 값이 보존되는지 확인한다(Python 판과 같은 형식).

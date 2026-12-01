@@ -151,6 +151,10 @@ public:
     // 위치 패킷에는 유형이 없으므로 상세 패킷에서 확인한 유형을 ID 별로 기억해 두어야 나중에 복원할 수 있습니다.
     void describe(const msg::EntityRef& detail, double stamp);
 
+    // learn_name 은 이름과 유형을 서로 맞춥니다: 유형을 아는 몬스터면 이름별 유형을 기억하고, 유형을 모르면 기억에서 채웁니다.
+    // 상세 패킷을 놓친 몬스터도 같은 이름의 몬스터 유형으로 분류하려는 것이다. 전투 중에는 하지 않는다(전투 맵 객체).
+    void learn_name(Entity& entity);
+
     // confirmed_battle_target 은 전투 진입 직전 본캐와 짝지어진 몬스터가 정확히 하나면 그것을 돌려줍니다.
     // 후보가 여럿이면 잘못 고를 수 있어 비워 둡니다. 짝 신호 유효 시간은 11초(PAIRED_HOLD_SECONDS)입니다.
     std::optional<ConfirmedTarget> confirmed_battle_target(double stamp) const;
@@ -169,6 +173,9 @@ public:
     std::string map_name;
     EntityTable entities;
     std::unordered_map<std::uint16_t, FieldTypeMemory> field_monster_types;
+    // 이름 → 유형(type_code, subtype). 같은 맵에서 이름으로 확인한 몬스터 유형이고 맵 이동·캐릭터 변경 때 비운다.
+    // 상세 패킷 없이 위치·이름만 받은 몬스터에 같은 이름 몬스터의 유형을 붙이려는 것이다.
+    std::unordered_map<std::string, std::pair<int, int>> field_monster_names;
     bool battle = false;
     std::optional<double> waiting_since;
     bool awaiting_result = false;

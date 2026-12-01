@@ -11,7 +11,7 @@
 6. 스레드와 동시성
 7. 데이터 흐름 (패킷 / 영상 / 입력 / 기동·종료)
 8. 상태 모델
-9. 기능별 설계 (필드 사냥, 좌표 보정, 전투, 전투 거절 14, 영상 요청 정책, 시퀀스)
+9. 기능별 설계 (필드 사냥, 좌표 보정, 전투, 전투 거절 14, 영상 요청 정책, 시퀀스, 주기적 재접속)
 10. HID
 11. 외부 프로토콜과 파일 형식
 12. 환경 변수
@@ -43,12 +43,12 @@ Raspberry Pi 5 가 노트북(Windows, 1920×1080, 배율 100%)에서 돌아가�
 ```
 
 - 입력 1 — 게임 패킷: 노트북 트래픽이 Pi 를 지나가므로 libpcap 으로 TCP 8000(게임 본 연결)과 4011(말하기·보조 연결)을 캡처해 해석한다. 캐릭터·몬스터 좌표, 전투 시작·종료, 포만감 같은 정확한 상태는 여기서 얻는다.
-- 입력 2 — 노트북 화면: 노트북 송신기가 Pi(10.42.1.1:9001)에 접속하고, Pi 가 요청할 때만 JPEG 를 보낸다. 패킷으로 알 수 없는 전투 중 미니맵, 체력바, 퇴각 창은 화면에서 읽는다.
+- 입력 2 — 노트북 화면: 노트북 송신기가 Pi(10.42.1.1:9001)에 접속하고, Pi 가 요청할 때만 JPEG 를 보낸다. 패킷으로 알 수 없는 전투 중 미니맵, 체력바, 퇴각 창과 일반 필드의 초상화 밝기는 화면에서 읽는다.
 - 출력 — HID 입력: Pi 가 BLE HID 장치 `Pi5-ABS-HID`(키보드 + 절대좌표 마우스)로 노트북에 키와 클릭을 보낸다.
 
 설계 원칙:
 - 판단은 한 곳에서 한다. 입력을 제출하는 곳은 판단 계층(`DecisionEngine` 과 그 부품 `Hunter`·`BattleCamera`)뿐이다.
-- 입력은 한 번에 하나만 실행한다. HID 실행기는 시퀀스 하나를 실행하는 동안 다른 제출에 `busy` 를 돌려준다. 줄을 세우지 않는다.
+- 입력은 한 번에 하나만 실행한다. HID 실행기는 시퀀스 하나를 실행하는 동안 다른 제출에 `busy` 를 돌려준다. 줄을 세우지 않는다. 겹침은 판단 계층이 미리 푼다: 입력 종류(`common::InputKind`)마다 우선순위(1~8, 퇴각 9 고정, UI 입력 설정 탭·`input_settings.json` 에서 바꾼다)가 있고, 높은 입력은 실행 중인 낮은 입력을 id 로 지정해 취소한 뒤 그 결과가 오자마자 실행된다(대기 칸 하나, 1초 넘게 기다리면 버린다). 같거나 낮은 입력은 거절된다(`InputArbiter::admit`, `DecisionEngine::request_input`).
 - 실행 전에 전부 검증한다. 시퀀스는 첫 입력을 보내기 전에 끝까지 검사한다(`common::validate_sequence`).
 - 어떻게 끝나든 키를 뗀다. 완료·취소·실패 어느 경로로 끝나도 눌린 키와 버튼을 해제한다.
 - 패킷은 해석 후보로 다룬다. 디코더가 붙이는 `*_candidate` 는 관찰로 추정한 해석이라는 뜻이다.
@@ -63,9 +63,9 @@ pi/
   src/
     bus/                 Bus(타입별 메시지 큐), Recorder(테스트용)
     messages/            계층 사이 계약(값 struct). clock, common, packet, state, frame, hid, storage, ui
-    common/              여러 계층이 쓰는 순수 함수·상수: sequence(시퀀스 검증·인코딩), screen_geometry, game_types, py_json
+    common/              여러 계층이 쓰는 순수 함수·상수: sequence(시퀀스 검증·인코딩), input_settings(입력 우선순위·편집 시퀀스), reconnect_settings(재접속 설정), screen_geometry, game_types, py_json
     interpret/packet/    TCP 재조립·메시지 해석(MonitorDecoder, decode, PacketEvidence), PacketInterpreter, pcapng 읽기
-    interpret/vision/    미니맵·체력바·퇴각 창 판독(OpenCV), FrameInterpreter(판독 스레드)
+    interpret/vision/    미니맵·체력바·퇴각 창·초상화 판독(OpenCV), FrameInterpreter(판독 스레드)
     state/               GameState(월드), CharacterState(내 캐릭터), StateModel(버스 연결)
     decide/              DecisionEngine(버스 연결), Hunter, BattleCamera, CornerCalibration, ScreenMapping,
                          BattleInputs, InputArbiter, VideoPolicy, BattleTraceRecorder, targeting, geometry, status_view
@@ -74,7 +74,7 @@ pi/
     adapters/hid/        HidAdapter, HidWorker(고정 CPU 실행), BlueZ GATT 전송, 모의 전송
     adapters/storage/    설정·로그·진단 기록·거절 14 후처리
     ui/                  Dear ImGui + SDL2 화면(Application, UiModel, Inbox, 시퀀스 편집기)
-    app/                 조립 지점(App), 설정(AppOptions), main
+    app/                 조립 지점(App), 설정(AppOptions), 휴대폰 원격 패널(MobilePanel, cpp-httplib·libcurl 이 있을 때만), main
   tools/                 check_layers.cmake(계층 규칙 테스트), decode_pcap.cpp(오프라인 pcapng 해석)
   tests/<계층>/          Catch2 테스트. tests/app 은 운영과 같은 조립의 통합 테스트
   tests/golden/          Python 원본으로 골든 데이터를 만드는 스크립트, tests/data/ 는 그 결과
@@ -158,7 +158,7 @@ include 규칙(`tools/check_layers.cmake`, ctest `architecture_layers`): 각 디
 | `CaptureStarted` | capture | interpret/packet(새 디코더), state(상태 새로 만들기) |
 | `CapturedPacket` | capture(캡처 스레드) | interpret/packet |
 | `CaptureEnded` | capture | interpret/packet(남은 버퍼 흘려보내기), state(두 번 미룬 뒤 OFFLINE) |
-| `PacketEvent` | interpret/packet | state |
+| `PacketEvent` | interpret/packet | state, capture(현재 패킷저장 목록) |
 | `ConnectionClosed` | interpret/packet(서버 포트 8000 FIN/RST) | state |
 | `PacketDecodeFailed` | interpret/packet | capture(캡처 중지) |
 | `PacketsInterpreted` | interpret/packet(현재 캡처 패킷 256개마다 누적 개수) | capture(역압 풀기) |
@@ -179,10 +179,11 @@ include 규칙(`tools/check_layers.cmake`, ctest `architecture_layers`): 각 디
 |---|---|---|
 | `FramePolicy` | decide(조건이 바뀔 때만) | screen(요청 속도), interpret/vision(판독 종류) |
 | `RequestReasonFrame` | decide(거절 14) | screen |
-| `FrameReceived` | screen | interpret/vision, storage(거절 사진·영상 기록) |
+| `RequestReconnectFrame` | decide(재접속 로그인 화면 사진) | screen |
+| `FrameReceived` | screen | interpret/vision, storage(거절 사진·영상 기록), decide(재접속 사진), app(휴대폰 패널) |
 | `FeedStatus` | screen(바뀔 때) | interpret/vision, decide, ui |
 | `FrameReading` | interpret/vision | decide |
-| `LatestPreview` | screen(최대 10Hz) | ui |
+| `LatestPreview` | screen(최대 10Hz) | (받는 곳 없음. UI 의 화면 보기 창을 없앴다) |
 | `CursorCheckRequest` | hid(실행 스레드) | screen |
 | `CursorCheckResult` | screen | hid |
 
@@ -191,7 +192,7 @@ include 규칙(`tools/check_layers.cmake`, ctest `architecture_layers`): 각 디
 | 메시지 | 보내는 곳 | 받는 곳 |
 |---|---|---|
 | `SubmitSequence` | decide(`Hunter`, 수동·전투 `run_sequence`) | hid |
-| `CancelSequence` | decide | hid |
+| `CancelSequence` | decide(`id` 가 있으면 그 제출만, 없으면 실행 중인 것) | hid(`HidWorker::cancel(id)`) |
 | `SequenceFinished` | hid(제출마다 정확히 한 번, busy 포함) | decide |
 | `HidControl` | ui | hid |
 | `HidStatus` | hid(0.5초마다·시작·중지 뒤) | decide, ui |
@@ -202,13 +203,17 @@ include 규칙(`tools/check_layers.cmake`, ctest `architecture_layers`): 각 디
 |---|---|---|
 | `LogLine` | 모든 계층 | storage(`application.log`), ui(로그 창), app(UI 없는 빌드면 stdout) |
 | `ReloadConfigs` | app(`start()`) | storage |
-| `ConfigLoaded` | storage(시작 때, 포만감.json 이 바뀔 때) | decide, ui(`SequenceButtons` 만) |
-| `SaveConfig` | decide(Mapping·CornerRecords·BattleInputs), ui(SequenceButtons) | storage |
+| `ConfigLoaded` | storage(시작 때, 포만감.json 이 바뀔 때) | decide(InputSettings·Reconnect 포함), ui(`SequenceButtons` 만) |
+| `SaveConfig` | decide(Mapping·CornerRecords·BattleInputs·InputSettings·SatietySequence·Reconnect), ui(SequenceButtons) | storage |
 | `ConfigSaved` | storage(`request_id` 가 0 이 아닐 때) | ui |
 | `ReadJsonFile`·`WriteJsonFile` | ui(시퀀스 편집기) | storage |
 | `JsonFileRead`·`JsonFileWritten` | storage | ui |
 | `TraceOpen`·`TraceEvent`·`TraceClose` | decide | storage |
 | `TraceOpened`, `TraceStats` | storage | decide |
+| `ReasonFrameProcessed` | storage(거절 14 사진·후처리 끝) | decide |
+| `ProcessReconnectFrame` | decide(재접속 사진 + 스크립트 명령) | storage |
+| `ReconnectScriptFinished` | storage | decide |
+| `HuntingSessionEnded` | decide(접속 종료) | storage(`전투집계_YY.MM.DD.log`) |
 
 ### 5.7 UI (`ui.hpp`)
 
@@ -217,12 +222,17 @@ include 규칙(`tools/check_layers.cmake`, ctest `architecture_layers`): 각 디
 | `ListInterfaces`, `StartCapture`, `SaveRecentPackets` | ui | capture |
 | `StopCapture` | ui | capture, decide(보정 기록·입력 중단) |
 | `InterfacesListed` | capture | ui |
-| `StartHunting`, `StopInputs`, `Corner*`, `SetClickOffset`, `ResetMapping`, `PreviewTarget`, `RunSequence`, `SetVideoMode`, `SaveBattleInputs` | ui | decide |
+| `StartHunting`, `StopInputs`, `TestRejection14`, `Corner*`, `SetClickOffset`, `ResetMapping`, `PreviewTarget`, `RunSequence`, `SaveBattleInputs`, `SaveInputSettings`, `SaveReconnectSettings` | ui | decide |
+| `SetVideoMode` | (보내는 곳 없음. UI 의 영상 모드 선택을 없앴다) | decide |
+| `MobileCommand`, `MobileViewing` | app(휴대폰 패널) | decide |
 | `CommandReply` | capture, decide | ui |
 | `UiView` | decide(10Hz) | ui |
 | `BattleInputsView` | decide(로드·저장 때) | ui |
+| `InputSettingsView` | decide(입력 설정·포만감.json 로드, 저장, 재접속 설정 때) | ui |
+| `ReconnectSettingsView` | decide(재접속 설정 로드·저장 때) | ui |
+| `RejectionAlarm` | decide(거절·전투 진입 지연 알림) | ui, app(휴대폰 패널) |
 
-정의만 있고 쓰지 않는 것: `InputOwner::Trigger`(공지 트리거용 예약, [NOTICE_TRIGGER_PLAN.md](NOTICE_TRIGGER_PLAN.md)). `FrameReading.analyzed=false`(판독 전에 밀린 프레임)는 보내지만 판단 계층이 버리고 아무도 기록하지 않는다.
+`InputOwner::Trigger` 는 거절 14 커서 이동·공지 입력(`RejectionMove`·`RejectionNotice`)의 주인이다. `FrameReading.analyzed=false`(판독 전에 밀린 프레임)는 보내지만 판단 계층이 버리고 아무도 기록하지 않는다.
 
 ## 6. 스레드와 동시성
 
@@ -231,7 +241,7 @@ include 규칙(`tools/check_layers.cmake`, ctest `architecture_layers`): 각 디
 | main | `main.cpp` | UI 빌드: SDL·ImGui 렌더 루프(`ui::Application::run`, 약 30Hz 로 `Inbox` 를 비운다). UI 없는 빌드: `App::wait_shutdown` |
 | 엔진 | `App::start` | 10ms 마다 `Tick` 을 보내고 그 사이에는 메시지가 오면 깨어 `bus.dispatch`. 모든 handler 가 여기서 돈다 |
 | 시그널 감시 | `main.cpp` `SignalWatcher` | SIGINT·SIGTERM 을 파이프로 받아 `Shutdown` 을 한 번 보낸다 |
-| 캡처 | `CaptureAdapter::run_capture` | `pcap_next_ex`(timeout 100ms) → `CapturedPacket`. 최근 원본 50개 보관. 해석 확인보다 4096 개 앞서면 보내기 전에 기다린다(역압) |
+| 캡처 | `CaptureAdapter::run_capture` | `pcap_next_ex`(timeout 100ms) → `CapturedPacket`. 해석된 `PacketEvent` 중 이동 메시지를 뺀 최근 100개 보관(현재 패킷저장). 해석 확인보다 4096 개 앞서면 보내기 전에 기다린다(역압) |
 | 캡처 작업 | `CaptureAdapter` | 인터페이스 목록, 최근 패킷 파일 저장 |
 | 화면 리슨 | `ScreenAdapter::listen_loop` | 연결 하나씩 받아 요청·수신·커서 질의를 순서대로 |
 | 커서 마감 | `ScreenAdapter::cursor_deadlines` | 송신기가 답하지 않아도 커서 확인 결과를 마감 시각에 낸다 |
@@ -241,7 +251,7 @@ include 규칙(`tools/check_layers.cmake`, ctest `architecture_layers`): 각 디
 | BlueZ GLib | BlueZ 전송 | D-Bus 메서드 호출(ReadValue·StartNotify 등) 처리 |
 | 저장 작업 | `StorageAdapter::work` | 설정·JSON 파일, `application.log`, 1초마다 포만감.json 감시 |
 | 진단 기록 ×2 | `TraceWriter` | `trace.jsonl`(큐 64), `frames.jsonl`(큐 128) + JPEG. 큐가 차면 버리고 센다 |
-| 거절 후처리 | `StorageAdapter::reason_work` | `14/reason.png` 저장과 외부 프로세스(60초 제한) |
+| 거절 후처리 | `StorageAdapter::reason_work` | `14/reason.png` 저장과 사진 후처리 프로세스(60초 제한)·공지글 스크립트, 재접속 사진(`logs/reconnect/`) 저장과 재접속 스크립트(시간 제한 없음) |
 | UI 우편함 | — | 스레드가 아니다. `Inbox` 가 엔진 스레드에서 메시지를 복사해 두고 렌더 루프가 꺼낸다(최대 5000개) |
 
 동시성 규칙:
@@ -270,7 +280,7 @@ include 규칙(`tools/check_layers.cmake`, ctest `architecture_layers`): 각 디
    └ [엔진] DecisionEngine::on_state_changed → flush_deferred, CornerCalibration::observe
 ```
 
-- 캡처 필터 `ip and tcp and (port 8000 or port 4011)`(+ `host <서버>`), snaplen 262144, promisc 끔, immediate mode. 인터페이스 이름이 `file:<경로>` 면 pcap 파일을 오프라인으로 읽는다(테스트·재생).
+- 캡처 필터 `ip and tcp and (port 8000 or port 4011)`(`StartCapture.server` 가 있으면 + `host <서버>`. 지금 UI 에는 서버 입력 칸이 없다), snaplen 262144, promisc 끔, immediate mode. 인터페이스 이름이 `file:<경로>` 면 pcap 파일을 오프라인으로 읽는다(테스트·재생).
 - 재조립(`MonitorDecoder::push`): 연결마다 `Stream` 이 있다. 실시간 모드에서는 SYN 을 못 본 연결을 해석하지 않고 `tcp_fragment` 로만 기록한다(이미 접속 중이면 재접속해야 하는 이유). seq 는 next_seq 기준으로 펼쳐 32비트 감김을 처리한다. 대기 세그먼트가 1024개를 넘으면 그 연결의 재조립을 포기한다.
 - 메시지 경계(`drain`): 앞 2바이트가 길이(LE)다. S2C 8000 은 7바이트 헤더(`raw[2]==0`, `raw[3:7]` opcode)이고 나머지는 2바이트 헤더다. 헤더가 맞지 않으면 경계를 잃은 것으로 보고 남은 바이트를 조각으로 흘려보낸다.
 - 해석(`decode`): C2S 8000 은 `raw[3:]` 에 17바이트 키 `SHORT_CLIENT_MASK` 가 반복 XOR 되어 있어 풀어서 읽는다. S2C 8000 은 opcode 로 분기하고, 모르는 opcode 는 `decode_message`(오프라인 해석기의 최소 구조 해석)로 넘긴다. 무시 opcode `0x2713`·`0x1F82`(`is_ignored_opcode`)는 레코드를 만들지 않는다. 구조가 맞지 않으면 `decode_error` 레코드가 된다.
@@ -328,6 +338,8 @@ include 규칙(`tools/check_layers.cmake`, ctest `architecture_layers`): 각 디
 ```
 판단 (Hunter::tick → EnginePort::submit / DecisionEngine::run_sequence)
   ├ common::validate_sequence(steps, 1920, 1080)   ← 실패하면 아무것도 보내지 않음(DecisionError)
+  ├ DecisionEngine::request_input(kind) → InputArbiter::admit(우선순위)
+  │    └ AfterCancel 이면 CancelSequence{실행 중 id} → 그 결과가 오면 대기 칸의 입력을 제출
   └ SubmitSequence{id, owner, steps, jitter}
 [엔진] HidAdapter::on_submit: 다시 검증 → 서비스가 없으면 failed → HidWorker::submit(실행 중이면 busy)
 [HID 실행, 고정 CPU] HidWorker::execute
@@ -339,7 +351,7 @@ include 규칙(`tools/check_layers.cmake`, ctest `architecture_layers`): 각 디
 
 ### 7.4 기동과 종료
 
-- 기동(`main`): HID CPU 예약 → `AppOptions`(환경 변수) → 시그널 감시 → `App` 생성(저장 → 캡처 → 패킷 해석 → 상태 → 프레임 해석 → 판단 → 화면 → HID, 구독 등록) → UI 생성 → `App::start`(시작 로그, `ReloadConfigs`, 엔진 스레드) → UI 루프. 각 계층은 기본값으로 시작했다가 `ConfigLoaded` 로 저장된 값을 받는다. HID 는 `HidControl Start` 를 받을 때 BlueZ 에 등록한다.
+- 기동(`main`): HID CPU 예약 → `AppOptions`(환경 변수) → 시그널 감시 → `App` 생성(저장 → 캡처 → 패킷 해석 → 상태 → 프레임 해석 → 판단 → 화면 → HID, 구독 등록) → UI 생성 → `App::start`(시작 로그, `ReloadConfigs`, 엔진 스레드) → UI 루프. 각 계층은 기본값으로 시작했다가 `ConfigLoaded` 로 저장된 값을 받는다. HID 는 `HidControl Start` 를 받을 때 BlueZ 에 등록한다. `App::start` 가 이것을 한 번 보내므로 앱이 뜨면 광고가 시작된다. 이후 `Stop` 전까지는 전송이 죽으면(bluetoothd 재시작 등) 서비스 스레드가 5초 간격으로 다시 등록한다(`HidAdapter::service_main`).
 - 종료: `Shutdown`(창 닫기·시그널·`App::stop`)을 받으면 판단은 보정 기록·입력을 멈추고 진단을 닫는다. HID 는 Quit 을 받는다. 엔진 루프가 남은 메시지를 마저 처리하고 끝나면 `App::stop` 이 캡처 → HID(실행 중 시퀀스 취소, 키 해제, BlueZ 해제를 기다림) → 화면 → 프레임 해석 → 저장(로그를 다 쓴 뒤) 순서로 스레드를 멈춘다. 30초 안에 끝나지 않으면 `_Exit(1)`.
 
 ## 8. 상태 모델
@@ -349,7 +361,8 @@ include 규칙(`tools/check_layers.cmake`, ctest `architecture_layers`): 각 디
 - 세션 단위: `session`, `server_ip`. 캐릭터 단위(`reset_character` 로 지움): `player`(본캐 ID), `map_name`, `battle`, `entities`(처음 본 순서를 지키는 `EntityTable`), 포만감, 경험치, 교전 신호.
 - `Entity`: `x, y, seen, moved_at, type_code, subtype, name`.
 - `position(id, x, y, stamp)`: `seen` 보다 이른 패킷은 무시한다. 좌표가 실제로 바뀔 때만 `moved_at` 을 갱신한다. 처음 보이거나 같은 좌표를 다시 받은 것은 이동이 아니다.
-- 필드 몬스터 유형 기억: 같은 맵에서 30초 안이면 위치 패킷만 받은 객체의 유형을 복원한다. 맵이 바뀌거나 `0x03FA` 가 오면 지운다(ID 가 재사용될 수 있다).
+- 필드 몬스터 유형 기억: 같은 맵에서 120초 안이면 위치 패킷만 받은 객체의 유형을 ID 로 복원한다. 또 이름(0x03FD)별 유형을 기억해, 상세 패킷 없이 이름만 받은 몬스터에 같은 이름 몬스터의 유형을 붙인다. 맵이 바뀌면 둘 다 지우고, `0x03FA` 가 오면 그 ID 의 유형·이름을 지운다(ID 가 재사용될 수 있다).
+- `0x03F8` 컨테이너의 22바이트 압축 레코드는 레코드마다 type 이 몬스터·유저인 것만 읽는다(예전에는 하나라도 몬스터가 아니면 전부 버렸다).
 - 교전 신호: `entity_id_candidate` 는 유저 ID 뒤 20ms 안에 오는 몬스터 ID 와 짝지어 11초 동안 교전으로 둔다. 직접 대기 신호(0x0622)는 2초 유지한다. 수치는 `state/constants.hpp`.
 - 다른 세션의 패킷은 로그인·캐릭터 전환 신호일 때만 받아들인다.
 
@@ -383,13 +396,15 @@ include 규칙(`tools/check_layers.cmake`, ctest `architecture_layers`): 각 디
 
 | 값 | 의미 |
 |---|---|
-| `arbiter_.manual` | 수동 시퀀스(시퀀스 탭·미리보기·마우스 테스트)와 전투 입력이 함께 쓰는 칸 |
+| `arbiter_.active` | HID 에 제출해 결과를 기다리는 입력(id·주인·`InputKind`·제출 때 우선순위). 사냥 입력 포함 |
+| `arbiter_.pending` | `active` 의 취소를 기다리는 선점 입력 한 칸(`kPendingInputMaxSeconds` 1초를 넘기면 버린다) |
+| `arbiter_.manual` | 사냥이 아닌 입력(수동 시퀀스·미리보기·마우스 테스트·재접속·거절 14·전투 입력)의 결과를 거두는 칸 |
 | `hunter_` 의 제출 | 필드 자동 입력 |
 | `battle_camera_` | 지금 전투 계획(입력 id 는 `manual` 칸과 같다) |
-| `rejection_paused_` | 거절 14 이후 모든 입력 차단. `start_hunting` 에서만 풀린다 |
+| `rejection_paused_` | 거절 14 이후 모든 입력 차단. 거절 처리(`rejection_workflow_active_`)가 끝나거나 실패하면 `finish_rejection_workflow` 가 푼다(처리 중이 아니면 `start_hunting` 도 푼다) |
 | `battle_handled_` | 사용자가 멈춘 전투의 키. 같은 전투에 자동 입력을 다시 붙이지 않는다 |
 
-한 순간에 실행 중인 시퀀스는 최대 하나다. `InputArbiter::check_run` 은 종료 중·거절 14·보정 중·자동 사냥 켜짐(전투 입력은 예외)·사냥 입력 실행 중·다른 수동 시퀀스 실행 중·BLE 미연결이면 거부하고, 시퀀스가 쓰는 장치(마우스·키보드)의 구독만 요구한다. `advance` 는 `manual` 칸이 비어 있을 때만 `Hunter::tick` 을 부른다.
+한 순간에 실행 중인 시퀀스는 최대 하나다. 모든 제출은 `DecisionEngine::request_input(kind, steps, jitter)` 을 거친다. `InputArbiter::admit` 이 우선순위를 비교해 바로 제출(`Now`), 실행 중인 낮은 입력을 `cancel_input(id)` 로 취소한 뒤 대기 칸에서 제출(`AfterCancel`), 거절(`Rejected`) 중 하나를 정한다. 수동 시퀀스는 그 전에 `InputArbiter::check_run` 이 종료 중·거절 14·보정 중·자동 사냥 켜짐(전투 입력은 예외)·BLE 미연결이면 거부하고, 시퀀스가 쓰는 장치(마우스·키보드)의 구독만 요구한다(다른 입력이 실행 중인지는 `admit` 이 본다). `advance` 는 `manual` 칸이 비어 있고 사냥 외 입력이 실행 중이 아닐 때만 `Hunter::tick` 을 부른다.
 
 ## 9. 기능별 설계
 
@@ -400,12 +415,13 @@ include 규칙(`tools/check_layers.cmake`, ctest `architecture_layers`): 각 디
 2. 지난 제출 결과 거두기: `cursor_unconfirmed`(클릭 전) → 그 건만 건너뛰고 1초 뒤 다시 고른다. `cancelled` → 사냥 유지. 그 밖의 실패(`busy` 포함) → 사냥을 끈다. 마우스 누름 보고서가 수락됐으면 유형 기준을 갱신한다.
 3. 수동 전투의 상대 유형(`battle_target`)을 전투마다 한 번 기준으로 삼는다.
 4. 진행 중 우클릭 대상이 사라지거나 유형이 바뀌거나 전투/대기 신호가 걸리면 취소한다.
-5. 필드 정체 복구: 전투 없이 5분이면 `Esc → 2s → Esc → 250ms → 포만감.json`.
-6. 포만감 회복: 2000 이하 50%, 1000 미만 80%, 500 미만 100%. 더 높은 확률 구간에 처음 들어설 때 한 번 추첨한다.
-7. 전투모드 준비: 미확인이면 A(3초 간격), 확인되면 전투모드 epoch 마다 F 한 번.
-8. 우클릭: 후보는 `targeting::exclusion_reason` 이 비어 있는 몬스터(내 캐릭터·유저·좌표 없음·교전/대기 신호·최근 0.5초 무이동 제외)이고 유형 기준과 같은 것. `nearest_index` 로 가장 가까운 것을 고르고 `ScreenMapping::click_target`(Y 보정 포함)이 X 250~1600, Y 75~890 안이어야 한다. 제출 간격 0.70~0.80초 균등 추첨(`Random` 주입).
+5. 초상화 확인(`checking_portraits`, 자동 사냥 시작·캐릭터 변경·전투 종료·귓속말 확인 완료·본캐 부활 표시 뒤. 기준은 시작·접속·캐릭터 변경 때 버린다): 기준(`portrait_baseline`)이 없으면 포만감 시퀀스를 한 번 실행하고 `kPortraitSettleSeconds`(1초) 뒤 12칸 회색조 밝기(`msg::PortraitReading`)를 기준으로 저장한다. 기준이 있으면 `darkened_portraits`(기준의 80% 미만, 기준 30 미만 칸 제외)로 사망을 본다. 본캐(0번 칸)면 `LeaderRevive`(기본 `4초 대기 → Enter`) + 포만감, 일반 캐릭터만이면 포만감. 초상화가 안 보이면 F 를 한 번 누르고, 그래도 안 보이면 사냥을 끈다.
+6. 필드 정체 복구: 전투 없이 5분이면 `IdleRecovery`(기본 `Esc → 2s → Esc → 250ms`) + `포만감.json`.
+7. 포만감 회복: 2000 이하 50%, 1000 미만 80%, 500 미만 100%. 더 높은 확률 구간에 처음 들어설 때 한 번 추첨한다.
+8. 전투모드 준비: 미확인이면 A(3초 간격), 확인되면 전투모드 epoch 마다 F 한 번.
+9. 우클릭: 후보는 `targeting::exclusion_reason` 이 비어 있는 몬스터(내 캐릭터·유저·좌표 없음·교전/대기 신호·최근 0.5초 무이동 제외)이고 유형 기준과 같은 것(`MonsterType::matches`: 이름이 같거나, 유형 코드가 같고 하위 유형이 같거나 한쪽이 모름). `nearest_index` 로 가장 가까운 것을 고르고 `ScreenMapping::click_target`(Y 보정 포함)이 `kMonsterClickBounds`(X 400~1600, Y 75~890) 안이어야 한다. 제출 간격 0.9~1.1초 균등 추첨(`kClickIntervalSeconds`·`kClickJitterSeconds`, `Random` 주입).
 
-사냥 입력은 지터 없이 보낸다. `reason` 이 지금 대기 사유이고, `entity_rows` 가 같은 제외 규칙으로 객체 목록의 판정 열을 만든다.
+A·F·정체 복구 앞부분·본캐 사망 회복 앞부분·우클릭 형태는 입력 설정(`common::InputSettings`)에서 읽는다. 사냥 입력은 지터 없이 보낸다. `reason` 이 지금 대기 사유이고, `entity_rows` 가 같은 제외 규칙으로 객체 목록의 판정 열을 만든다.
 
 ### 9.2 좌표 보정 (`decide/corner_calibration.cpp`, `decide/screen_mapping.cpp`)
 
@@ -433,12 +449,17 @@ include 규칙(`tools/check_layers.cmake`, ctest `architecture_layers`): 각 디
 - 공격이 중간에 실패하면 `remaining_attack_steps` 로 남은 단계만 다시 보낸다(공격 키가 두 번 나가지 않게, 2회까지).
 - 미니맵 부대 추적(`observe`): 점을 각 부대의 직전 점들에 거리로 다시 배정한다(반경 18px, 애매하면 방향 구역으로). 방향 구역을 넘는 부대도 따라간다.
 - 퇴각은 단계마다 화면(`RetreatOverlay`)으로 확인하고 한 번 재시도한다. 화면이 없으면 감시 퇴각일 때만 직전 HID 성공을 근거로 넘어간다. 실패하면 16초 시각에 한 번 더 퇴각한다.
-- 전투 입력은 `InputOwner::Battle`, 지터 없이 `manual` 칸으로 보낸다. 사망(UI 수동)이면 퇴각 외 입력을 끊는다.
+- 전투 입력은 `InputOwner::Battle`, 지터 없이 `manual` 칸으로 보낸다. 우선순위는 `Battle`(기본 5), 퇴각 단계는 `Retreat`(9 고정)다. 사망(UI 수동)이면 퇴각 외 입력을 끊는다.
+- 게임 접속 후 첫 전투에서는 전투 입력보다 먼저 `LoginTab`(기본 Tab)을 한 번 낸다(`login_tab_pending_`). 실패·취소면 다시 내고, 실행 중과 끝난 뒤 0.3초 동안은 패턴 판독을 미룬다(§9.5).
 - 진단(`BattleTraceRecorder`): `logs/battle_diagnostics/<전투>/trace.jsonl` 에 `start`·`frame_rate`·`frame`·`candidates_locked`, 판단(`input`·`wait`·`busy`·`ble_wait`·`watchdog`·`error`·`retreat_unconfirmed`, 같은 판단이 되풀이되면 한 번만), `input_result`·`camera_feedback`·`camera_after_return`·`battle_end_packet`·`stop_inputs`·`end` 를 남긴다. 판독 알고리즘은 [BATTLE_VISION.md](BATTLE_VISION.md).
 
 ### 9.4 전투 거절 14 와 전투 불가 영상 기록
 
-- S2C 거절 14(현재 세션, 8000, `BattleRejected.code == 14`): `rejection_paused_` 를 세우고 입력을 즉시 멈춘다. 패킷 수신 단조 시각에서 1초가 지난 첫 Tick에 `RequestReasonFrame`을 보낸다. 화면 adapter 는 다음 요청을 이 사진으로 쓰고, 저장 adapter 가 `logs/14/reason.png` 에 원자적으로 저장한 뒤 외부 후처리 프로세스를 자기 스레드에서 실행한다(60초 넘으면 프로세스 그룹을 SIGKILL). 사용자가 자동 우클릭을 다시 켜면 풀리고 `AcknowledgeRejection` 으로 상태 계층의 거부 표시도 푼다.
+- S2C 거절 14(현재 세션, 8000, `BattleRejected.code == 14`, `handle_rejected`): 휴대폰 수동 입력 중이 아니면 재접속을 멈추고 `rejection_paused_`·`rejection_workflow_active_` 를 세운 뒤 입력을 즉시 멈춘다(`stop_inputs`). 처리(`advance_rejection_workflow`)는 차례로:
+  1. 패킷 수신 단조 시각에서 1초가 지난 첫 Tick 에 `RejectionMove`(기본 (1400,200) 이동 → 100ms)를 낸다. 이 입력과 아래 공지 입력만 차단 중에 허용한다.
+  2. 이동이 끝나면 `RequestReasonFrame` 을 보낸다. 화면 adapter 는 다음 요청을 이 사진으로 쓰고, 저장 adapter 가 `logs/14/reason.png` 에 원자적으로 저장한 뒤 자기 스레드에서 사진 후처리(`reason_command`, 60초 넘으면 프로세스 그룹을 SIGKILL)와 공지글 스크립트(`notice_command`, 제한 없음)를 실행하고 `ReasonFrameProcessed` 로 알린다.
+  3. `RejectionNotice`(`notification_sequence`: `/home/pi/stprocess/결과.txt` 첫 줄을 `keyboard_string` `us` 로 입력)를 낸다.
+  - 끝나거나 어느 단계든 실패하면 `finish_rejection_workflow` 가 차단을 풀고 `AcknowledgeRejection` 으로 상태 계층의 거부 표시도 푼 뒤, 거절 전에 사냥 중이었으면 사냥을 다시 켠다. 처리 중에는 `start_hunting` 이 거부된다.
 - C2S 0x30DE(`RejectionNoticeSeen`): 기록 ID(그때의 `now_wall_ns`)를 정하고 20초 동안 `FramePolicy.recording` 을 실어 20 FPS 로 요청한다. 화면 adapter 는 송신기가 `R` 을 지원하면 `R`+ID 로 노트북도 같은 프레임을 저장하게 하고, 저장 adapter 는 기록 구간 프레임을 `logs/video_rx/rejection_<ID>/` 에 쓴다.
 
 ### 9.5 영상 요청 정책 (`decide/video_policy.cpp`)
@@ -449,10 +470,14 @@ include 규칙(`tools/check_layers.cmake`, ctest `architecture_layers`): 각 디
 | `자동`: 전투종료 | 1장 | None |
 | `자동`: 전투 가능 / 전투 불가 | 0(쉼) | None |
 | `20 FPS` / `사진 한 장` / `무시` | 20 / 1장(누를 때마다) / 0 | None |
-| 전투: 배치 확정 전 | 10(`kBattleFps`) | Pattern |
+| 전투: 배치 확정 전 | 10(`kBattleFps`) | Pattern(접속 후 Tab 실행 중과 끝난 뒤 0.3초 `kLoginTabSettleSeconds` 동안은 None, `VideoInput.hold_pattern`) |
 | 전투: 배치 확정 뒤 | 10 | Camera(미니맵 + 체력바) |
 | 전투: 퇴각 중 | 10 | Retreat(미니맵 + 퇴각 창) |
+| 전투 밖: 초상화 확인 중(`Hunter::awaiting_portraits`) | 2 | Portraits(12칸 밝기) |
 | 0x30DE 뒤 20초 | 20(우선) | 위와 같음 |
+| 휴대폰 패널이 보는 중 | 최소 20 | 위와 같음 |
+
+영상 모드는 `SetVideoMode` 로 바꾸게 되어 있지만 지금 UI 에는 모드 선택이 없어 항상 `자동` 이다.
 
 조건(키·FPS·판독·기록)이 바뀔 때만 `policy_id` 를 올려 `FramePolicy` 를 보낸다. 화면 adapter 는 늦어진 만큼 따라잡되 최대 반 간격만 당긴다. 거절 사진 요청이 걸려 있는 동안은 그 사진을 받을 때까지 일반 요청을 하지 않는다.
 
@@ -465,17 +490,24 @@ include 규칙(`tools/check_layers.cmake`, ctest `architecture_layers`): 각 디
 - 지터: `jitter=true` 면 각 대기를 +1~10% 늘린다(seed 는 결과에 남는다). 뗀 뒤 다음 동작까지 35ms(`kReleaseGapMs`). 키 100ms·클릭 120ms 누름.
 - 전투 입력 설정(`decide/battle_inputs.cpp`)은 시작·대상 3개(공격·복귀·`lead_px`·`pan_ms`)·퇴각(open/click/confirm)·`retreat_gap_ms` 를 가진다. `validate_battle_inputs` 는 실제 실행 형태(`at_aim`·`join_steps` 로 결합한 결과)로 검증한다.
 
+### 9.7 주기적 재접속 (`DecisionEngine::advance_reconnect`)
+
+- 설정은 `common::ReconnectSettings`(`pi/reconnect.json`, `ConfigName::Reconnect`)다. 판단 계층은 `ConfigLoaded`·`SaveReconnectSettings` 로 받고(`apply_reconnect_settings`, 다음 재접속 시각을 새 주기로 다시 잡는다), 시퀀스 파일은 `set_reconnect_reader` 로 받은 함수로 쓸 때마다 다시 읽는다. 상대 경로는 `resolve_reconnect_path` 로 pi 디렉터리 기준이 된다.
+- 단계(`ReconnectPhase`): `Idle` → `Logout`(시퀀스 1) → `PhotoWait`(`photo_delay_seconds`) → `Photo`(`RequestReconnectFrame`, 15초 안에 화면이 없으면 중단) → `Script`(`ProcessReconnectFrame` → 저장 adapter 가 `logs/reconnect/` 에 JPEG 저장 후 명령 실행 → `ReconnectScriptFinished`) → `LoginReady`(`login_delay_seconds`) → `Login`(시퀀스 2) → `Idle`.
+- 시작 조건: 켜져 있고, 접속 집계가 시작됐고, 자동 사냥 중 필드(전투·대기·사망·귓속말 확인 아님)이며, 주기가 지났고, 수동·사냥 입력·거절 14 처리·보정이 없을 때. 시작하면 사냥을 끄고 `InputKind::Reconnect` 로 제출한다. 진행 중에는 전투 입력을 내지 않는다.
+- 설정을 꺼도 진행 중인 재접속은 끝까지 간다. 단계 문구는 `reconnect_status` 가 만든다.
+
 ## 10. HID
 
 - `reserve_input_cpu`(`adapters/hid/hid_adapter.cpp`): `PI_HID_CPU`(없으면 허용 CPU 중 최대 번호)를 고르고 환경 변수에 다시 적은 뒤 프로세스 affinity 에서 뺀다. 허용 목록 밖이면 시작하지 않는다. CPU 가 하나면 빼지 않는다.
-- `HidWorker`: 실행 스레드를 그 CPU 에 고정하고 `sched_getcpu` 로 확인한다(실패하면 HID 시작 실패). `submit` 은 큐에 넣지 않고 실행 중이면 `busy`. `wait` 는 조건 변수로 자므로 `cancel` 이 바로 깨운다. 어떤 경로로 끝나도 해제 뒤 결과를 한 번 낸다. 결과: `completed` / `cancelled` / `cursor_unconfirmed` / `failed` (+ adapter 의 `busy`).
+- `HidWorker`: 실행 스레드를 그 CPU 에 고정하고 `sched_getcpu` 로 확인한다(실패하면 HID 시작 실패). `submit` 은 큐에 넣지 않고 실행 중이면 `busy`. `wait` 는 조건 변수로 자므로 `cancel` 이 바로 깨운다. `cancel(id)` 는 그 제출이 실행 중일 때만 취소한다(id 가 없으면 무엇이든). 어떤 경로로 끝나도 해제 뒤 결과를 한 번 낸다. 결과: `completed` / `cancelled` / `cursor_unconfirmed` / `failed` (+ adapter 의 `busy`).
   - 커서 확인: `goto` 뒤 첫 누름 전에 `CursorCheckRequest` 를 내고 `(id, step)` 이 맞는 답만 받는다. 상한 1200ms. 도착하면 40ms 뒤 다음 입력을 보낸다. 화면 adapter 는 15ms 간격으로 `X` 를 물어 ±3px 이내면 확인으로 본다.
   - 좌표 변환: `픽셀 × 32767 / (크기 - 1)` 반올림(`absolute_axis`).
   - 결과에는 `io_cpu`, `queue_ms`, `completed_mono` 와 보고서마다 `step`(끝난 뒤 해제는 null), `cpu`, `start_ms`, `end_ms`, `accepted`, `waits[].measured_ms` 가 있다. `accepted` 는 로컬 D-Bus 가 신호를 받았다는 뜻이고 Windows 수신 확인이 아니다.
 - BlueZ 전송(`adapters/hid/bluez_transport.cpp`): GIO 시스템 버스에 GATT 객체(HID 0x1812, Device Information 0x180A, Battery 0x180F), 광고(Appearance 0x03C0, LocalName·Alias `Pi5-ABS-HID`), DisplayOnly 에이전트를 등록한다. 보고서는 특성의 `PropertiesChanged(Value)` 로 보내고 BlueZ 가 notify 로 바꾼다. 현재 bluetoothd(`owner_`)가 부른 호출만 받는다. 정리 때 등록을 역순으로 풀고 어댑터 속성(Powered·Pairable·Discoverable·Alias)을 원래대로 돌린다(호출마다 800ms 제한).
 - Report Map: ID 1 키보드 8바이트(수정키, 예약, 키 6개), ID 3 절대 마우스 5바이트(버튼, X 16bit, Y 16bit, 0..32767). Protocol Mode 가 boot 면 boot 키보드 특성으로 보내고, 절대 마우스 버튼 보고서는 보내지 못한다.
 - 서비스·특성 경로, Report Map, Report ID, 장치 이름은 옛 판과 한 글자도 다르지 않다. 바꾸면 Windows 쪽 GATT 캐시 초기화·재페어링이 필요하다.
-- `PI_HID_SIMULATE=1` 이면 `SimulatedTransport`(모든 보고서 수락, `reports_sent` 를 센다)로 BlueZ 없이 같은 실행 흐름을 돈다. 이때도 `블루투스 연결 / 광고` 로 서비스를 켠다.
+- `PI_HID_SIMULATE=1` 이면 `SimulatedTransport`(모든 보고서 수락, `reports_sent` 를 센다)로 BlueZ 없이 같은 실행 흐름을 돈다. 서비스는 BlueZ 때와 같이 앱 시작 때 켜진다.
 
 ## 11. 외부 프로토콜과 파일 형식
 
@@ -502,12 +534,16 @@ include 규칙(`tools/check_layers.cmake`, ctest `architecture_layers`): 각 디
 | `~/.config/pi-packet/corner_records.json` | 보정 기록 배열 | decide → storage(원자적) |
 | `~/.config/pi-packet/battle_inputs.json` | 전투 입력 설정 | decide → storage(원자적, 끝에 줄바꿈) |
 | `~/.config/pi-packet/sequence_buttons.json` | `[{"name","steps"}]` | ui → storage(원자적) |
-| `pi/포만감.json` | 시퀀스 | storage 가 1초마다 mtime·크기 확인 → `ConfigLoaded` |
+| `~/.config/pi-packet/input_settings.json` | `{"priorities":{키:1~8}, "sequences":{키:시퀀스}}`(`common::InputSettings`) | decide → storage(원자적) |
+| `pi/포만감.json` | 시퀀스 | storage 가 1초마다 mtime·크기 확인 → `ConfigLoaded`. 입력 설정 탭에서 저장하면 decide → storage(원자적) |
+| `pi/reconnect.json` | `common::ReconnectSettings`(enabled·interval·sequence_1/2·command·photo/login_delay_seconds) | decide → storage(원자적) |
 | `pi/logs/application.log` | `HH:MM:SS 문구` 텍스트 | storage(`LogLine`) |
-| `pi/logs/packet_snapshots/packets_<시각>.jsonl` | `gersang.raw_tcp/1`(헤더, `payload_hex`) 최대 50줄 | capture(원자적) |
+| `pi/logs/packet_snapshots/packets_<시각>.jsonl` | `gersang.record/1`(메시지 하나에 한 줄: 방향·opcode·kind·`raw_hex`·`decoded`) 최대 100줄, 이동 메시지 제외 | capture(원자적) |
 | `pi/logs/battle_diagnostics/<전투>/` | `trace.jsonl` + JPEG(최대 240장) | storage(`TraceEvent`) |
 | `pi/logs/video_rx/rejection_<ID>/` | `frames.jsonl`(sha256) + `<sequence>_<sender_ns>.jpg` | storage(`FrameReceived.recording`) |
 | `pi/logs/14/reason.png` | PNG | storage(거절 사진) |
+| `pi/logs/reconnect/<시각>.jpg` | JPEG | storage(재접속 로그인 화면 사진) |
+| `pi/logs/전투집계_YY.MM.DD.log` | 접속 한 번에 한 줄 | storage(`HuntingSessionEnded`) |
 
 설정 파일은 Python 판과 같은 형식이라 서로의 파일을 읽는다. 저장할 때 키는 이름순이다(§15). 읽기에 실패해도 앱은 기본값으로 뜨고 로그를 남긴다.
 
@@ -518,7 +554,7 @@ include 규칙(`tools/check_layers.cmake`, ctest `architecture_layers`): 각 디
 | `PI_HID_CPU` | 허용된 CPU 중 최대 번호 | HID 실행 스레드 CPU. 다른 스레드에서는 이 CPU 를 뺀다 |
 | `PI_HID_ADAPTER` | `hci0` | BlueZ 어댑터 |
 | `PI_HID_SIMULATE` | (끔) | `1` 이면 BlueZ 대신 모의 전송 |
-| `PI_APP_ROOT` | 빌드한 소스 디렉터리(`PI_APP_ROOT_DEFAULT`) | `gersang_lookup.json`·`포만감.json`·`logs/` 의 기준. 시퀀스 편집기 상대 경로의 기준 |
+| `PI_APP_ROOT` | 빌드한 소스 디렉터리(`PI_APP_ROOT_DEFAULT`) | `gersang_lookup.json`·`포만감.json`·`reconnect.json`·`logs/` 의 기준. 시퀀스 편집기와 재접속 설정 상대 경로의 기준 |
 | `PI_UI_GL` | (자동: desktop GL 3.0 → GLES 3.0) | `desktop` 또는 `gles` 로 고정 |
 | `OPENBLAS_NUM_THREADS` | `start_pi.sh` 가 `1` | OpenBLAS 스레드가 HID CPU 를 쓰지 않게 |
 | `HOME` | — | 설정 디렉터리 `~/.config/pi-packet`(없으면 `./.config/pi-packet`) |
@@ -574,7 +610,7 @@ python3 tests/golden/packet_decode.py                                  # → tes
 | 새 메시지 | `messages/<영역>.hpp` 에 값 struct(주석: 무엇·왜, 단위)를 더한다. 보내는 계층은 `publish`, 받는 계층은 버스 연결 클래스 생성자에서 `subscribe`. UI 가 받으면 `ui/inbox.*` 의 `InboxItem` 과 구독에 더한다. §5 표를 고친다 |
 | 새 UI 명령 | `messages/ui.hpp`(request_id 포함) → `ui/model.*`·`ui/views.cpp` → 처리 계층에서 `reply` 로 `CommandReply` |
 | 새 필드 자동 정책 | `decide/hunter.cpp` 의 우선순위 사이에 넣거나 별도 부품을 두고 `DecisionEngine::advance` 에서 부른다. 한 틱에 한 건만 제출한다 |
-| 패킷으로 시퀀스 실행 | [NOTICE_TRIGGER_PLAN.md](NOTICE_TRIGGER_PLAN.md) |
+| 패킷으로 시퀀스 실행 | 상태 계층 사건으로 판단 계층이 조건을 보고, `common/input_settings` 에 `InputKind` 를 더해 `DecisionEngine::request_input` 으로 제출한다. 거절 14 처리(`advance_rejection_workflow`: 커서 이동·공지 입력)가 그 예다 |
 | 새 입력 명령 | `common/sequence.*`(`StepKind`, `validate_sequence`)와 `adapters/hid/hid_worker.cpp`(`execute`), UI 편집기(`ui/sequence_editor_model.*`, `kSequenceCommands`). 골든 `tests/golden/sequence.py` |
 | 새 화면 판독 | 순수 함수는 `interpret/vision/`, 결과 필드는 `msg::FrameReading`, 판독 종류는 `msg::ReadingMode` + `video_policy.cpp` |
 | 송신기에 새 요청 | `adapters/screen/screen_adapter.*` 의 요청 바이트와 응답 형식. 지원 플래그로 구버전 송신기를 보호하고 노트북 `send_gersang.py` 도 함께 고친다 |
@@ -582,9 +618,9 @@ python3 tests/golden/packet_decode.py                                  # → tes
 | 새 외부 경계 | `src/adapters/<이름>/` + `CMakeLists.txt` 의 `pi_layer`·`PI_ADAPTERS`, `App` 생성·`stop()` 순서, `check_layers.cmake` 규칙(adapter 는 자동) |
 
 입력을 추가할 때 지킬 것:
-1. 제출 전에 다른 입력이 실행 중이 아닌지 확인한다(§8.5). 새 칸이면 `check_run`·`advance`(사냥 호출 조건)·`update_battle_camera`(busy·감시 취소)·`UiView.input_running` 에도 넣는다.
+1. 새 입력 종류는 `common::InputKind`·`kInputKinds`(설정 키·이름·기본 우선순위·시퀀스 출처, `common/input_settings.hpp`)와 `decision_engine.cpp` 의 `owner_of` 에 더하고, `request_input` 으로 제출한다(우선순위 비교는 §8.5). 코드에 시퀀스를 박지 말고 출처가 `Settings` 면 `default_input_steps` 에 기본값을 둔다. 결과를 거두는 곳(`advance`·`on_sequence_finished`)과 `UiView.input_running` 도 확인한다.
 2. `rejection_paused_`, `corner_.active()`, 전투 중 여부, `closing_` 을 존중한다.
-3. `stop_inputs` 가 새 입력도 멈추게 한다(실행 중 시퀀스는 `CancelSequence` 가 주인과 상관없이 취소한다).
+3. `stop_inputs` 가 새 입력도 멈추게 한다(`CancelSequence` 는 취소할 제출 id 를 지정한다. `stop_inputs` 는 `cancel_all_inputs` 로 실행 중 입력과 대기 칸을 모두 취소한다).
 4. 결과(`SequenceStatus`)를 상태마다 처리한다: `Busy` / `Cancelled` / `CursorUnconfirmed` / `Failed`.
 
 ## 15. Python 판과 알려진 차이
@@ -605,7 +641,7 @@ python3 tests/golden/packet_decode.py                                  # → tes
 | 시퀀스 검증 | Python `validate_sequence` 와 C++ `parse_steps` 두 벌 → `common::validate_sequence` 한 벌 |
 | 오프라인 해석기 | 서버 IP 하드코딩·seq 감김 미처리 → `decode_pcap` 은 실시간과 같은 `MonitorDecoder` 를 쓰고 `--server` 를 받는다 |
 | 세대 | 객체 identity·generation → `capture_epoch`·`policy_id`·`connection`·제출 id(§6) |
-| UI | Tk → Dear ImGui + SDL2. 문구·탭 구성은 같게 옮겼다 |
+| UI | Tk → Dear ImGui + SDL2. 문구·탭 구성은 같게 옮긴 뒤, `노트북 화면` 탭·수신 화면 창·영상 모드 선택·`한 장 요청`·서버 IPv4 칸을 없애고 `입력 설정`·`재접속` 탭을 더했다 |
 
 ## 16. 남은 결정과 위험
 
@@ -623,7 +659,7 @@ python3 tests/golden/packet_decode.py                                  # → tes
 | `decide/geometry.cpp` `lead_cursor` | 대상이 이미 경계 밖이면 비율이 음수가 되어 커서가 반대쪽으로 밀릴 수 있다 |
 | `adapters/storage/trace_writer.cpp` | 디스크 오류가 한 번 나면 기록을 영구히 멈춘다 |
 | `adapters/screen` | 거절 사진 요청이 걸려 있는 동안 일반 프레임 요청이 멈춘다(노트북이 끊겨 있으면 계속) |
-| `adapters/hid/bluez_transport.cpp` | 모든 페어링 요청을 자동 수락한다. bluetoothd 가 재시작되면 다시 등록하지 않는다(연결 버튼을 다시 눌러야 한다). boot 모드에서는 마우스 버튼 보고서를 보낼 수 없다 |
+| `adapters/hid/bluez_transport.cpp` | 모든 페어링 요청을 자동 수락한다. bluetoothd 가 재시작되면 등록이 사라지고 5초 간격 재등록으로만 복구된다(그사이 입력은 거부된다). boot 모드에서는 마우스 버튼 보고서를 보낼 수 없다 |
 | `adapters/hid` `stop` | BlueZ 해제가 D-Bus 에서 멈추면 30초 감시의 `_Exit(1)` 로만 끝난다(정리 미완료) |
 | `app/main.cpp` | main 전에 생긴 라이브러리 스레드는 HID CPU 예약을 물려받지 않는다(`OPENBLAS_NUM_THREADS=1` 로 막는다) |
 | `capture` | 파일 권한(capability)은 다시 빌드할 때마다 사라진다(`start_pi.sh` 가 다시 준다) |

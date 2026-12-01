@@ -93,27 +93,18 @@ App::App(bus::Bus& bus, AppOptions options, AppMode mode) : bus_(bus), options_(
         // (언어/문법 설명) 삼항 연산자로 "주입된 난수가 있으면 그것, 없으면 메르센 트위스터 기본 난수" 를 고른다. 두 쪽 타입이 같아야 한다(shared_ptr<Random>).
     auto random = options_.random ? options_.random : std::make_shared<decide::MersenneRandom>();
     decide_ = std::make_unique<decide::DecisionEngine>(bus_, std::move(random));
-    const auto config_path = std::filesystem::path(options_.root) / "reconnect.json";
-    if (std::ifstream config{config_path}; config) {
-        try {
-            const auto settings = nlohmann::json::parse(config);
-            auto sequence_loader = [&](const char* key, const char* fallback) {
-                auto path = std::filesystem::absolute(config_path.parent_path() / settings.value(key, std::string(fallback))).lexically_normal();
-                return [path] {
-                    std::ifstream file(path);
-                    if (!file) throw std::runtime_error("시퀀스 열기 실패 · " + path.string());
-                    auto steps = nlohmann::json::parse(file);
-                    if (!steps.is_array() || steps.empty()) throw std::runtime_error("시퀀스가 비어 있거나 배열이 아닙니다 · " + path.string());
-                    return steps;
-                };
-            };
-            auto script = std::filesystem::absolute(config_path.parent_path() / "../게임실행_스크립트.py").lexically_normal();
-            decide_->configure_reconnect(settings.at("interval_seconds").get<double>(),
-                sequence_loader("sequence_1", "../게임실행_시퀀스_1.json"),
-                sequence_loader("sequence_2", "../게임실행_시퀀스_2.json"),
-                settings.value("command", std::vector<std::string>{"/usr/bin/python3", script.string()}));
-        } catch (const std::exception& e) { log(std::string("재접속 설정 오류 · ") + e.what()); }
-    }
+    // 재접속 설정(pi/reconnect.json)은 저장 adapter 가 ConfigLoaded 로 보내고 재접속 탭이 고친다.
+    // 시퀀스 파일은 판단 계층이 직접 열 수 없어(파일 I/O 금지) 여기서 읽는 방법을 넣는다. 재접속할 때마다 다시 읽는다.
+    decide_->set_reconnect_reader(
+        [](const std::string& path) {
+            std::ifstream file(path);
+            if (!file) throw std::runtime_error("시퀀스 열기 실패 · " + path);
+            auto steps = nlohmann::json::parse(file);
+            if (!steps.is_array() || steps.empty())
+                throw std::runtime_error("시퀀스가 비어 있거나 배열이 아닙니다 · " + path);
+            return steps;
+        },
+        options_.root);
     screen_ = std::make_unique<adapters::ScreenAdapter>(bus_, options_.screen);
     hid_ = std::make_unique<adapters::HidAdapter>(bus_, options_.hid);
     try {

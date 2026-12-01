@@ -46,7 +46,7 @@
 | 순서 | 파일 | 볼 것 |
 |---|---|---|
 | 1 | `src/adapters/capture/frame_parse.*` | 이더넷/SLL → IPv4 → TCP 헤더 벗기기, big-endian 읽기 |
-| 2 | `src/adapters/capture/capture_adapter.*` | 캡처 스레드, BPF 필터, 최근 50개 보관, **역압(4096, condition_variable)**, `file:` 재생 |
+| 2 | `src/adapters/capture/capture_adapter.*` | 캡처 스레드, BPF 필터, 해석된 `PacketEvent` 중 이동 메시지를 뺀 최근 100개 보관(`kRecentLimit`, 현재 패킷저장), **역압(4096, condition_variable)**, `file:` 재생 |
 | 3 | `src/interpret/packet/packet_interpreter.*` | 버스 입구. 캡처 세대, 256개마다 `PacketsInterpreted`, 해석 예외 시 캡처 정지 |
 | 4 | `src/interpret/packet/monitor_decoder.*` | `feed → push(재조립) → drain(길이 헤더로 자르기)`, seq 32비트 감김 펼치기, live 모드 SYN |
 | 5 | `src/interpret/packet/bytes.hpp` | 바이트 읽기 도구(`span`, 파이썬 슬라이스 흉내) |
@@ -89,14 +89,14 @@
 | 1 | `src/decide/errors.hpp` | `DecisionError`(문구가 그대로 사용자에게 보임) |
 | 2 | `src/decide/input_port.hpp` | `InputPort`/`EnginePort` — 부품이 버스를 모르고 입력을 내는 통로(의존성 역전) |
 | 3 | `src/decide/random.hpp` | 난수 인터페이스(테스트에서 고정값 주입) |
-| 4 | `src/decide/input_arbiter.*` | 입력 소유권: `manual` 칸, `check_run` 거부 조건 |
-| 5 | `src/decide/decision_engine.hpp` → `.cpp` | 생성자(구독 목록) → `on_tick` → `advance` → `advance_video` → `update_battle_camera`. `Deferred`/`flush_deferred`, `handle_rejected`(거절 14), `reply()` |
+| 4 | `src/decide/input_arbiter.*` | 입력 소유권: `active`(실행 중 입력)·`pending`(선점 대기 한 칸)·`manual` 칸, `admit`(우선순위 비교), `check_run` 거부 조건. 우선순위 표는 `src/common/input_settings.hpp` |
+| 5 | `src/decide/decision_engine.hpp` → `.cpp` | 생성자(구독 목록) → `on_tick` → `advance` → `advance_video` → `update_battle_camera`. `request_input`/`cancel_input`/`cancel_all_inputs`(우선순위 선점), `Deferred`/`flush_deferred`, `handle_rejected`(거절 14), `advance_reconnect`(주기적 재접속), `reply()` |
 
 ### 5-B. 필드 사냥과 보정
 | 순서 | 파일 | 볼 것 |
 |---|---|---|
 | 6 | `src/decide/targeting.*` | `exclusion_reason`(우클릭 후보 제외 규칙), `nearest_index` |
-| 7 | `src/decide/hunter.*` | 파일 머리의 `[A]~[M]` 우선순위 흐름. 결과 거두기 → 정체 복구 → 포만감 → A/F → 우클릭 |
+| 7 | `src/decide/hunter.*` | 파일 머리의 `[A]~[M]` 우선순위 흐름. 결과 거두기 → 초상화 확인(`[G']`, `darkened_portraits`) → 정체 복구 → 포만감 → A/F → 우클릭 |
 | 8 | `src/decide/screen_mapping.*` | `solve`(가우스-조르당), `fit`(정규방정식 최소제곱), `project`, `click_target` |
 | 9 | `src/decide/corner_calibration.*` | 보정 기록 절차, `apply` 의 `sx=-720/u`, `sy=-540/v`, 중앙값 25% 이상치 거부 |
 | 10 | `src/decide/pyfmt.*` | Python 과 같은 반올림(은행원 반올림, Neumaier 합) |
@@ -178,7 +178,7 @@
 | 2 | `src/ui/inbox.*` | 엔진 스레드 → 렌더 스레드 우편함(mutex + swap, 상한 5000) |
 | 3 | `src/ui/model.hpp` → `.cpp` | `UiModel`: `send`, `request_id` ↔ `CommandReply` 짝짓기, `ConfigSaved` 뒤 반영 |
 | 4 | `src/ui/views.cpp` | 탭별 위젯(`draw_main_window`, `draw_calibration_tab`, …) |
-| 5 | `src/ui/sequence_editor_model.*`, `battle_inputs_check.*`, `preview.*`, `text.*` | 편집기·검사·미리보기·문구 |
+| 5 | `src/ui/sequence_editor_model.*`, `battle_inputs_check.*`, `text.*` | 편집기·검사·문구 |
 
 - [ ] 버스 handler 가 `UiModel` 을 직접 바꾸면 안 되는 이유는? Inbox 는 그 문제를 어떻게 푸나?
 - [ ] "캡처 시작" 버튼 → 실패 오류 창까지 메시지가 어떤 경로로 움직이나?
@@ -190,6 +190,7 @@
 | 파일 | 볼 것 |
 |---|---|
 | `src/common/sequence.hpp` → `.cpp` | `validate_sequence`: JSON → `CompiledStep`, 버튼 번호 ↔ HID 비트 변환, `ko_2set` 두벌식 |
+| `src/common/input_settings.*`, `reconnect_settings.*` | UI 와 판단 계층이 함께 쓰는 설정의 목록·기본값·검사(`InputSettings::from_json`, `ReconnectSettings::validate`) |
 | `screen_geometry.hpp`, `game_types.hpp`, `py_json.hpp` | 두 계층이 함께 쓰는 상수 |
 
 - [ ] `validate_sequence` 가 첫 입력 전에 전체를 검사하는 이유는? 판단 계층과 HID 가 같은 함수를 쓰는 이유는?

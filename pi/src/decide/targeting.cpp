@@ -16,12 +16,18 @@ std::string MonsterType::text() const {
     return "(" + std::to_string(type_code) + ", " + (subtype ? std::to_string(*subtype) : std::string("None")) + ")";  // (언어/문법 설명) 삼항 연산자 cond ? a : b. std::to_string 은 정수를 문자열로, *subtype 은 optional 안의 값을 꺼낸다.
 }
 
+bool MonsterType::matches(const MonsterType& other) const {
+    if (!name.empty() && name == other.name) return true;
+    if (type_code != other.type_code) return false;
+    return !subtype || !other.subtype || *subtype == *other.subtype;
+}
+
 bool is_monster(const msg::EntitySnapshot& entity) { return !common::is_user_type(entity.type_code); }  // (언어/문법 설명) 한 줄짜리 함수 정의. ! 는 논리 부정. type_code 가 optional 이라 판정은 game_types 의 함수가 맡는다.
 
 bool is_typed_monster(const msg::EntitySnapshot& entity) { return common::is_monster_type(entity.type_code); }
 
 std::optional<MonsterType> monster_type(const msg::EntitySnapshot& entity) {
-    if (entity.type_code && is_monster(entity)) return MonsterType{*entity.type_code, entity.subtype};  // (언어/문법 설명) optional 은 bool 문맥에서 "값이 있음"이면 true. 중괄호 초기화 MonsterType{...} 로 집합체(aggregate)를 만든다.
+    if (entity.type_code && is_monster(entity)) return MonsterType{*entity.type_code, entity.subtype, entity.name};  // (언어/문법 설명) optional 은 bool 문맥에서 "값이 있음"이면 true. 중괄호 초기화 MonsterType{...} 로 집합체(aggregate)를 만든다.
     return std::nullopt;  // (언어/문법 설명) std::nullopt: 비어 있는 optional 을 뜻하는 상수.
 }
 

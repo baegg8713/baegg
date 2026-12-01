@@ -32,7 +32,7 @@ namespace pi::msg {
 
 /*
  * (앱으로서 설명) Manual=시퀀스 탭·미리보기 등 사용자 실행, Hunter=필드 자동 사냥, Battle=전투 자동 입력,
- *   Trigger=공지 트리거용 예약(아직 쓰지 않음, NOTICE_TRIGGER_PLAN.md). 결과를 받은 DecisionEngine 이 이 값으로 누구에게 줄지 정한다.
+ *   Trigger=거절 14 처리(사진 전 커서 이동·공지 입력). 결과를 받은 DecisionEngine 이 이 값으로 누구에게 줄지 정한다.
  */
 // InputOwner 는 시퀀스를 낸 판단 주체입니다.
 // 실행기는 한 번에 하나만 실행하므로, 판단 계층이 누구의 입력이 실행 중인지 결과로 구분하게 합니다.
@@ -56,8 +56,11 @@ struct SubmitSequence {
 };
 
 // CancelSequence 는 실행 중인 시퀀스를 취소합니다. 결과는 cancelled 로 따로 온다.
-// 실행 중인 것이 없으면 아무 일도 없다.
-struct CancelSequence {};
+// id 가 있으면 그 제출이 실행 중일 때만 취소한다. 다른 주인의 입력을 잘못 끊지 않게 하려는 것이다.
+// id 가 없으면(종료 등) 실행 중인 것을 무엇이든 취소한다. 실행 중인 것이 없으면 아무 일도 없다.
+struct CancelSequence {
+    std::optional<std::int64_t> id;
+};
 
 /*
  * (앱으로서 설명) BLE 로 보고서(report) 하나를 보낸 기록. 결과 로그·전투 진단에서 "언제 어떤 키를 눌렀고 BlueZ 가 받았는지" 를 본다.

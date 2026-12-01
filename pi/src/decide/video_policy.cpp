@@ -29,6 +29,9 @@ std::optional<msg::FramePolicy> VideoPolicy::update(const VideoInput& input) {
     if (input.battle_active) {
         rate = kBattleFps;
         reading = input.has_pattern ? msg::ReadingMode::Camera : msg::ReadingMode::Pattern;
+        // 접속 후 Tab(미니맵 고대비) 적용 전 프레임은 대비가 낮아 패턴을 못 읽거나 잘못 읽는다. 판독을 끄면 조건이 바뀌어
+        // 그 전 프레임과 두 프레임 확인 후보가 policy_id 로 버려지고, 적용 뒤 다시 켤 때 새 프레임부터 읽는다.
+        if (reading == msg::ReadingMode::Pattern && input.hold_pattern) reading = msg::ReadingMode::None;
         if (input.retreat) reading = msg::ReadingMode::Retreat;
     }
     if (!input.battle_active && input.portraits) { rate = 2; reading = msg::ReadingMode::Portraits; }

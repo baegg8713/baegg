@@ -1,7 +1,7 @@
 # 06. 실습 과제 — 읽은 것을 손으로 확인하기
 
 > 모든 실습은 개발 PC 에서 게임·Pi·블루투스 없이 할 수 있다. 명령은 `pi/` 디렉터리 기준이다.
-> 코드를 바꾸는 실습은 **끝나면 반드시 되돌린다**(바꾸기 전에 `cp 파일 /tmp/파일.bak` 으로 복사해 두고 끝나면 되돌려 놓는다. pi/ 는 아직 git 으로 추적되지 않는다). 되돌린 뒤 `ctest` 가 다시 모두 통과하는지 확인한다.
+> 코드를 바꾸는 실습은 **끝나면 반드시 되돌린다**(바꾸기 전에 `cp 파일 /tmp/파일.bak` 으로 복사해 두고 끝나면 되돌려 놓는다. pi/ 는 git 으로 추적되므로 커밋된 파일이면 `git checkout -- 파일` 로도 되돌릴 수 있다). 되돌린 뒤 `ctest` 가 다시 모두 통과하는지 확인한다.
 
 ---
 
@@ -68,7 +68,7 @@ cmake --build build -j6 --target test_state test_decide && build/test_state && b
 1. `tests/decide/engine_fixture.hpp` 의 `tick`·`finish` 를 읽는다.
 2. `tests/decide/test_hunter.cpp` 에서 우클릭이 제출되는 테스트 하나를 골라, 몇 번의 Tick 뒤에 `SubmitSequence` 가 나오는지 따라간다.
 3. Debug 빌드로 그 테스트를 gdb 에서 실행하고 `Hunter::tick` 에 중단점을 건다(02 문서 §5.5).
-- [ ] 실제로 기다리지 않고 Tick 만으로 0.70~0.80초 간격을 테스트하는 방법을 설명할 수 있다.
+- [ ] 실제로 기다리지 않고 Tick 만으로 0.9~1.1초 간격을 테스트하는 방법을 설명할 수 있다.
 
 ## 실습 8. 끝-끝 통합 테스트 읽기 — 단계 11 뒤
 ```bash
@@ -79,10 +79,10 @@ build/test_app "a live capture*"
 - [ ] 이 테스트가 운영 조립(`App`)을 그대로 쓴다는 것의 의미를 설명할 수 있다.
 
 ## 실습 9. 확장 설계 읽기 (졸업 과제)
-[NOTICE_TRIGGER_PLAN.md](../NOTICE_TRIGGER_PLAN.md) 는 아직 없는 기능(패킷 트리거 → 시퀀스 실행)의 설계안이다.
-1. 문서를 읽고 "어느 계층에 무엇을 더하는지" 를 [ARCHITECTURE.md §14](../ARCHITECTURE.md) 확장 가이드와 대조한다.
-2. 새 메시지가 어느 `messages/*.hpp` 에 들어가고, 누가 publish/subscribe 하는지 표로 적는다.
-3. ARCHITECTURE.md §14 "입력을 추가할 때 지킬 것" 4가지가 이 설계에서 어떻게 지켜지는지 확인한다.
+거절 14 처리(패킷 신호 → 사진 → 후처리 → 공지 시퀀스 입력)는 "패킷으로 시퀀스를 실행하는" 기능의 실제 예다.
+1. `DecisionEngine::handle_rejected`·`advance_rejection_workflow` 를 읽고 "어느 계층에 무엇이 있는지" 를 [ARCHITECTURE.md §14](../ARCHITECTURE.md) 확장 가이드와 대조한다.
+2. 이 흐름이 쓰는 메시지가 어느 `messages/*.hpp` 에 있고, 누가 publish/subscribe 하는지 표로 적는다.
+3. ARCHITECTURE.md §14 "입력을 추가할 때 지킬 것" 이 이 흐름에서 어떻게 지켜지는지(`InputKind`·`request_input`) 확인한다.
 - [ ] 코드를 쓰지 않고도 새 기능이 어느 파일들을 건드릴지 목록으로 만들 수 있다.
 
 ---

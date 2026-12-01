@@ -111,6 +111,12 @@ double python_float(const std::string& text) {
     return value;
 }
 
+std::string format_g(double value) {
+    char buffer[64];
+    std::snprintf(buffer, sizeof buffer, "%.10g", value);
+    return buffer;
+}
+
 // (언어/문법 설명) snprintf 의 '%+g': 부호를 항상 붙이고 유효숫자 6자리 일반 형식. char 배열을 std::string 으로 반환할 때 자동 변환된다.
 std::string format_plus_g(double value) {
     char buffer[64];

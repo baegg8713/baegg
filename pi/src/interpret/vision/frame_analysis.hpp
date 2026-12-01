@@ -56,7 +56,7 @@ struct FrameAnalysis {
     std::optional<int> direction;
     std::optional<msg::CameraReading> camera;
     std::optional<msg::BattleScene> scene;
-    std::optional<msg::PortraitStatus> portraits;
+    std::optional<msg::PortraitReading> portraits;
     msg::RetreatOverlay retreat = msg::RetreatOverlay::Unknown;
 };
 

@@ -53,14 +53,14 @@ struct CaptureOptions {
     std::string snapshot_dir = "pi/logs/packet_snapshots";  // SaveRecentPackets 가 쓰는 디렉터리
 };
 
-// CaptureAdapter 는 캡처 시작·중지, 인터페이스 목록, 최근 원본 패킷 저장을 맡는 외부 경계입니다.
+// CaptureAdapter 는 캡처 시작·중지, 인터페이스 목록, 최근 게임 메시지 저장(현재 패킷저장)을 맡는 외부 경계입니다.
 // 캡처는 자기 스레드에서 pcap_next_ex 로 받고, 결과는 모두 버스 메시지로만 내보내 해석 계층이 libpcap 을 모르게 합니다.
 // 인터페이스 이름이 "file:<경로>" 면 pcap 파일을 오프라인으로 읽는다(테스트·재생용). 실제 인터페이스는 cap_net_raw 가 필요하다.
 // 역압: 보낸 패킷이 해석 계층의 PacketsInterpreted 확인보다 msg::kCaptureBacklogLimit 개 앞서면 캡처 스레드가 다음 패킷을 보내기 전에 기다린다.
 // 그래서 해석 계층 없이 붙이면 4096 개 뒤에 멈춘다. 중지·종료(request_stop)는 기다림을 바로 푼다.
 /*
  * (앱으로서 설명) App 이 생성자에서 한 번 만들고 종료 때 stop() 한다. 사용자는 UI 의 캡처 탭으로 이 객체를 조작한다.
- *   "현재 패킷저장" 버튼은 해석 전 원본 50개를 JSONL 로 남겨 패킷 분석(새 opcode 찾기)에 쓴다.
+ *   "현재 패킷저장" 버튼은 이동 메시지를 뺀 최근 게임 메시지 100개를 JSONL 로 남겨 패킷 분석(새 opcode 찾기)에 쓴다.
  * (개발지식을 위한 설명)
  *   - 세대 번호(generation_): 캡처를 다시 시작하면 1 올린다. 이전 캡처의 늦은 메시지(CapturedPacket 등)에
  *     옛 번호가 붙어 있어 받는 쪽이 버릴 수 있다. 비동기 시스템에서 "늦게 도착한 결과" 를 거르는 흔한 기법이다.
@@ -85,20 +85,14 @@ public:
     void stop();
 
 private:
-    // RecentPacket 은 최근 원본 패킷 보관 항목입니다(Python Packet 의 저장 필드).
-    // "현재 패킷저장" 이 해석 전 원본을 남기려고 캡처 스레드가 채운다.
-    // (언어/문법 설명) 클래스 안에 선언한 중첩 struct. 바깥에서는 CaptureAdapter::RecentPacket 이고 private 이라 밖에서 못 쓴다.
-    struct RecentPacket {
-        std::int64_t frame = 0;   // (앱으로서 설명) 이 캡처에서 몇 번째 프레임인지(1부터)
-        double time_s = 0;        // (앱으로서 설명) 캡처 시각(epoch 초, 소수점 아래 마이크로초)
-        capture_detail::TcpSegment segment;
-    };
-
     // (개발지식을 위한 설명) on_* 함수는 버스 handler 다. 모두 엔진 스레드에서 불리므로 오래 막으면 안 된다.
     void on_list(const msg::ListInterfaces& request);
     void on_start(const msg::StartCapture& request);
     void on_stop(const msg::StopCapture& request);
     void on_save(const msg::SaveRecentPackets& request);
+    // on_record 는 해석 계층이 낸 게임 메시지 하나를 최근 목록에 넣습니다(이동처럼 잦은 메시지는 세기만 한다).
+    // TCP 세그먼트 하나에 여러 메시지가 섞여 오므로, 메시지 단위로 받아야 이동 메시지만 골라 뺄 수 있다.
+    void on_record(const msg::PacketEvent& event);
     void on_decode_failed(const msg::PacketDecodeFailed& failed);
     void on_interpreted(const msg::PacketsInterpreted& interpreted);
 
@@ -127,10 +121,13 @@ private:
     std::uint64_t interpreted_ = 0;   // 해석 계층이 처리했다고 알린 누적 수(엔진 스레드가 올린다)
     std::condition_variable backlog_wake_;  // 확인이 오거나 중지되면 기다리는 캡처 스레드를 깨운다
 
-    // 최근 원본 패킷 50개(Python deque(maxlen=50)). 새 캡처가 시작되면 비운다.
+    // 최근 게임 메시지 100개(이동 메시지 제외)와 그 사이 뺀 이동 메시지 수. 새 캡처가 시작되면 비운다.
+    // recent_capture_ 는 지금 캡처 번호로, 이전 캡처의 늦은 메시지가 새 목록에 섞이지 않게 한다.
     // (개발지식을 위한 설명) 캡처 상태와 다른 mutex 를 써서, 저장(작업 스레드)이 캡처 상태 락을 오래 잡지 않게 한다(락 분리).
     std::mutex recent_mutex_;
-    std::deque<RecentPacket> recent_;
+    std::deque<msg::PacketEvent> recent_;
+    std::uint64_t recent_skipped_ = 0;
+    std::uint64_t recent_capture_ = 0;
 
     // 명령 작업 스레드(목록 조회·파일 저장).
     // (개발지식을 위한 설명) mutex + condition_variable + deque 조합은 가장 기본적인 "작업 큐(work queue)" 구현이다.
@@ -143,10 +140,14 @@ private:
 
 namespace capture_detail {
 
-// kRecentLimit 은 보관하는 최근 원본 패킷 수입니다.
-// README 의 "현재 패킷저장" 계약(최근 TCP 패킷 최대 50개)과 같다.
+// kRecentLimit 은 "현재 패킷저장" 이 보관·저장하는 최근 게임 메시지 수입니다.
+// 이동 메시지를 빼고 세므로 100개면 보통 수십 초 분량의 의미 있는 메시지가 남는다.
 // (언어/문법 설명) inline constexpr 변수(C++17): 헤더에 정의해도 여러 .cpp 에서 include 할 때 중복 정의 링크 오류가 나지 않는다.
-inline constexpr std::size_t kRecentLimit = 50;
+inline constexpr std::size_t kRecentLimit = 100;
+
+// is_frequent_record 는 최근 목록에서 빼는 잦은 메시지(객체 위치 갱신·이동 격자·클라이언트 이동)인지 돌려줍니다.
+// 이 메시지들은 초당 수십 개씩 와서 넣으면 100개가 1~2초 만에 이동으로만 채워져, 분석할 메시지가 밀려난다.
+bool is_frequent_record(const std::string& kind);
 
 // capture_filter 는 libpcap BPF 필터 문자열입니다(Python capture_packets 의 -f 값).
 // 게임 포트만 커널에서 걸러 Pi CPU 를 아끼려는 것이다. server 가 있으면 그 호스트로 더 좁힌다.

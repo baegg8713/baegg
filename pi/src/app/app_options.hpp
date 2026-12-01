@@ -42,7 +42,7 @@ inline constexpr std::chrono::milliseconds kDefaultTickPeriod{10};
 // AppOptions 는 App 하나를 조립하는 데 필요한 모든 설정입니다.
 // main 은 환경 변수에서, 통합 테스트는 임시 디렉터리·모의 HID·임의 포트로 채워, 같은 조립 코드를 운영과 테스트가 함께 쓰게 한다.
 // (앱으로서 설명) capture/screen/hid/storage 는 각 adapter 의 옵션 struct 다(예: ScreenOptions.port=9001). App 이 그대로 넘겨 준다.
-// (개발지식을 위한 설명) random 을 주입받는 이유: 테스트가 고정 난수를 넣어 사냥 간격 추첨(0.70~0.80초) 같은 결과를 재현할 수 있게 하려는 것이다.
+// (개발지식을 위한 설명) random 을 주입받는 이유: 테스트가 고정 난수를 넣어 사냥 간격 추첨(0.9~1.1초) 같은 결과를 재현할 수 있게 하려는 것이다.
 struct AppOptions {
     // root 는 pi 디렉터리입니다(gersang_lookup.json·포만감.json·logs/ 의 기준). Python 은 소스 파일 위치로 정했다.
     std::string root;

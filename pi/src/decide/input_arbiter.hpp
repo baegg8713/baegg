@@ -16,6 +16,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "common/input_settings.hpp"
 #include "decide/input_port.hpp"
 #include "messages/hid.hpp"
 
@@ -33,7 +34,6 @@ struct RunConditions {
     bool rejection_paused = false;
     bool corner_active = false;
     bool hunter_enabled = false;
-    bool hunter_running = false;
     HidReadiness ble;
     bool world_battle = false;   // 전투 중이면 지터를 끈다(지연이 고정이어야 판독과 맞는다)
 };
@@ -50,6 +50,32 @@ struct ManualSlot {
     msg::InputOwner owner = msg::InputOwner::Manual;
     std::optional<msg::SequenceResult> result;
 };
+
+// ActiveInput 은 HID 에 제출해 결과를 기다리는 입력입니다.
+// 누가 HID 를 쓰고 있는지 알아야 높은 우선순위 요청이 그 입력만 골라 취소할 수 있다.
+// priority 는 제출할 때의 입력 설정 값이다(common::InputSettings, 클수록 높다). 실행 중에 설정이 바뀌어도 그대로 둔다.
+struct ActiveInput {
+    std::int64_t id = 0;
+    msg::InputOwner owner = msg::InputOwner::Manual;
+    common::InputKind kind = common::InputKind::Manual;
+    int priority = 0;
+};
+
+// PendingInput 은 낮은 우선순위 입력의 취소를 기다리는 높은 우선순위 입력입니다.
+// 큐가 아니라 한 칸이다. 오래된 입력이 늦게 실행되지 않게 한 건만 두고, 더 높은 요청이 오면 바꾼다.
+struct PendingInput {
+    std::int64_t id = 0;
+    msg::InputOwner owner = msg::InputOwner::Manual;
+    common::InputKind kind = common::InputKind::Manual;
+    int priority = 0;
+    nlohmann::json steps;
+    bool jitter = false;
+    double queued_at = 0;   // monotonic
+};
+
+// Admission 은 새 입력 요청을 받을 수 있는지입니다.
+// Now 는 바로 제출, AfterCancel 은 실행 중인 낮은 입력을 취소한 뒤 제출, Rejected 는 받지 않음(호출자가 다음 주기에 다시 판단)이다.
+enum class Admission { Now, AfterCancel, Rejected };
 
 // InputArbiter 는 수동 시퀀스 칸과 id 발급기를 들고 있습니다.
 // 전투 입력도 Python 처럼 이 칸을 함께 차지해, 수동 입력·자동 사냥과 겹치지 않게 한다.
@@ -72,10 +98,16 @@ public:
     // 다른 입력(사냥·전투·보정 시작)을 막을지 판단하는 기준이다.
     bool manual_running() const { return manual && !manual->result; }  // (언어/문법 설명) manual 은 optional 이라 bool 로 변환되고, manual->result 는 optional 안 객체의 멤버 접근이다.
 
+    // admit 은 priority 의 새 입력을 지금 받을 수 있는지 돌려줍니다.
+    // 실행 중인 입력보다 높고 대기 칸보다도 높아야 선점한다. 같거나 낮으면 거절해 줄을 세우지 않는다.
+    Admission admit(int priority) const;
+
     // deliver 는 결과를 수동 칸에 넣습니다(id 가 맞을 때만 true).
     // 결과는 다음 주기의 advance 가 로그로 남기고 칸을 비운다(Python manual_future 처리 순서).
     bool deliver(std::int64_t id, const msg::SequenceResult& result);
 
+    std::optional<ActiveInput> active;    // HID 에 제출해 결과를 기다리는 입력(사냥 포함)
+    std::optional<PendingInput> pending;  // active 의 취소를 기다리는 선점 입력
     std::optional<ManualSlot> manual;  // (개발지식을 위한 설명) public 멤버로 둔 것은 DecisionEngine 이 칸을 직접 채우고 비우기 때문이다(작은 내부 부품이라 캡슐화보다 단순함을 택함).
 
 private:

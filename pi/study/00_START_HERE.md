@@ -22,7 +22,6 @@
 - [../PI_APP_README.md](../PI_APP_README.md) — 사용자 관점 사용법(탭·사용 순서·문제 해결)
 - [../ARCHITECTURE.md](../ARCHITECTURE.md) — 개발자용 설계 정답지(메시지 계약표 §5, 스레드표 §6, 기능 설계 §9)
 - [../BATTLE_VISION.md](../BATTLE_VISION.md) — 전투 화면 판독 알고리즘
-- [../NOTICE_TRIGGER_PLAN.md](../NOTICE_TRIGGER_PLAN.md) — 확장 설계 예제
 
 ## 2. 소스 코드 주석 읽는 법
 
@@ -88,7 +87,7 @@ grep -rln "(언어/문법 설명).*std::variant" src            # 특정 문법 
 - [ ] "전투 진입 → 퇴각" 을 화면 요청·판독·입력의 순서로 말할 수 있다.
 - [ ] 거절 14 가 오면 어떤 코드들이 어떤 순서로 무엇을 멈추는지 말할 수 있다.
 - [ ] 앱을 종료할 때 키가 눌린 채 남지 않는 이유를 코드로 보여 줄 수 있다.
-- [ ] 새 기능 하나(예: NOTICE_TRIGGER_PLAN)를 어느 파일에 어떻게 넣을지 목록으로 만들 수 있다.
+- [ ] 새 기능 하나(예: 특정 패킷이 오면 시퀀스 실행)를 어느 파일에 어떻게 넣을지 목록으로 만들 수 있다.
 
 ### 개발 지식
 - [ ] 04 문서 A~G 를 읽고 체크리스트를 채웠다.
@@ -112,3 +111,4 @@ grep -rln "(언어/문법 설명).*std::variant" src            # 특정 문법 
 - `src/`, `tests/`, `tools/` 의 모든 `.cpp`·`.hpp`(150개), `CMakeLists.txt`, `tools/check_layers.cmake`, `start_pi.sh` 에 학습 주석을 더했다. **코드는 한 글자도 바꾸지 않았다**: 주석을 지운 토큰열이 원본과 같은지 파일마다 검사했고, 다시 빌드해 경고 0개, 테스트 363개 전부 통과를 확인했다.
 - `legacy/`(옛 Python 판)와 `tests/golden/*.py` 에는 주석을 달지 않았다.
 - 주석을 달기 전 원본은 `/home/ai-baegyounggeun/pi_backup_before_study_comments.tar.gz` 에 있다(`build/` 제외).
+- 위 숫자는 주석을 달던 때의 것이다. 이후 코드가 바뀌어 파일 수·테스트 수가 다르다(예: `ui/preview.*` 삭제, `common/input_settings.*`·`common/reconnect_settings.*` 와 그 테스트 추가).

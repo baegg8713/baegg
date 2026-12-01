@@ -101,7 +101,8 @@ public:
     void cursor_result(std::int64_t id, int step, bool confirmed, std::string detail);
     // cancel 은 실행 중인 시퀀스에 취소를 표시하고 대기 중인 실행 스레드를 깨웁니다.
     // 다음 대기 지점에서 멈추게 해 해제를 execute 한 곳에서만 하려는 것이다. 실행 중인 것이 없으면 다음 submit 이 지운다.
-    void cancel();
+    // id 가 있으면 지금 작업의 id 와 같을 때만 취소한다. 늦게 온 취소가 다음 주인의 작업을 끊지 않게 하려는 것이다.
+    void cancel(std::optional<std::int64_t> id = std::nullopt);
     // cpu 는 실행 스레드가 고정된 논리 CPU 번호입니다(생성 뒤 바뀌지 않는다).
     // 연결 탭과 판단 계층이 입력 CPU 를 HidStatus.io_cpu 로 보게 하려고 공개한다.
     // (언어/문법 설명) 클래스 안에서 정의한 멤버 함수는 암묵적으로 inline. const 멤버 함수는 객체 상태를 바꾸지 않는다고 약속한다.
@@ -145,6 +146,7 @@ private:
     std::optional<CursorCheck> cursor_check_;
     // 실행 중이거나 넘겨받기를 기다리는 작업이 있으면 true 다. execute 끝에서 결과를 내기 직전에 false 가 된다.
     bool active_ = false;
+    std::int64_t active_id_ = 0;   // active_ 일 때 그 작업의 제출 id(대상 지정 취소용)
     bool cancelled_ = false;
     bool stopping_ = false;
     std::thread thread_;  // (앱으로서 설명) 실행 스레드(고정 CPU). 생성자에서 시작, 소멸자에서 join.

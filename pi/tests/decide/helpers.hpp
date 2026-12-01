@@ -94,7 +94,7 @@ private:
 class FakePort : public InputPort {
 public:
     struct Call {
-        msg::InputOwner owner;
+        common::InputKind kind;
         json steps;
         bool jitter;
     };
@@ -102,8 +102,8 @@ public:
     int cancelled = 0;
     std::int64_t last_id = 0;
 
-    std::int64_t submit(msg::InputOwner owner, const json& steps, bool jitter) override {
-        calls.push_back({owner, steps, jitter});
+    std::int64_t submit(common::InputKind kind, const json& steps, bool jitter) override {
+        calls.push_back({kind, steps, jitter});
         return ++last_id;
     }
     void cancel() override { ++cancelled; }

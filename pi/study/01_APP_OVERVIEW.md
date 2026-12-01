@@ -36,24 +36,26 @@ Raspberry Pi 5 가 **노트북에서 돌아가는 게임 "거상" 을 (1) 네트
 
 | 탭 | 하는 일 | 관련 코드 |
 |---|---|---|
-| 상단 | 상태 줄(단계·사유·캐릭터·위치·포만감·맵), 자동 우클릭 켜기/끄기, 전체 입력 중단 | `ui/views.cpp`, `decide/status_view.*` |
-| 연결 | 네트워크 어댑터 고르기·캡처 시작/중지·패킷 저장, 블루투스 연결·마우스 테스트, 화면 요청 모드 | `adapters/capture`, `adapters/hid`, `decide/video_policy.*` |
+| 상단 | 상태 줄(단계·사유·캐릭터·위치·포만감·맵), 자동 우클릭 켜기/끄기, 전체 입력 중단, 14번 거절 테스트 | `ui/views.cpp`, `decide/status_view.*` |
+| 연결 | 네트워크 어댑터 고르기·캡처 시작/중지·패킷 저장, 블루투스 연결·마우스 테스트, 노트북 연결 상태 | `adapters/capture`, `adapters/hid`, `adapters/screen` |
 | 보정 | 게임 좌표 ↔ 화면 픽셀 보정(좌상단 이동 기록), 객체 목록과 "자동 클릭 판정" | `decide/corner_calibration.*`, `decide/screen_mapping.*`, `decide/targeting.*` |
 | 시퀀스 | 저장한 입력 시퀀스(JSON) 버튼 실행·편집 | `common/sequence.*`, `ui/sequence_editor_model.*` |
 | 전투 | 전투 진행 문구, 전투 입력 설정, 최소 포만감, 귓속말 확인·사망 수동 표시 | `decide/battle_camera.*`, `decide/battle_inputs.*` |
-| 노트북 화면 | 마지막으로 받은 화면 | `ui/preview.*` |
+| 입력 설정 | 입력 종류별 우선순위(1~8, 퇴각 9 고정)와 짧은 시퀀스(A·F·Tab·사냥 우클릭 등) 편집 | `common/input_settings.*`, `decide/input_arbiter.*` |
+| 재접속 | 주기적 재접속 사용·주기·시퀀스 1·2 파일·스크립트·단계 사이 대기 | `common/reconnect_settings.*`, `decide/decision_engine.cpp`(`advance_reconnect`) |
 
-사용 순서(README §5): 연결 탭에서 어댑터 선택 → `캡처 시작` → 게임 접속(이미 접속 중이면 재접속: SYN 을 봐야 해석 가능) → `블루투스 연결 / 광고` → 노트북에서 페어링 → 보정 탭에서 좌표 보정 → 전투 탭에서 최소 포만감 → `자동 우클릭 켜기`.
+사용 순서(README §5): 연결 탭에서 어댑터 선택 → `캡처 시작` → 게임 접속(이미 접속 중이면 재접속: SYN 을 봐야 해석 가능) → 노트북에서 `Pi5-ABS-HID` 페어링(앱이 뜨면 BLE 광고가 자동으로 시작된다, 최초 1회) → 보정 탭에서 좌표 보정 → 전투 탭에서 최소 포만감 → `자동 우클릭 켜기`.
 
 ## 4. 앱이 자동으로 하는 일 4가지
 
 ### 4.1 필드 자동 사냥 (`decide/hunter.cpp`)
 한 Tick(10ms)에 최대 한 건만 입력을 낸다. 우선순위:
 1. 지난 입력의 결과를 거둔다(실패면 사냥 끄기, 커서 미확인이면 1초 뒤 재시도).
-2. 5분 동안 전투가 없으면 정체 복구(Esc → Esc → 포만감.json).
-3. 포만감이 낮으면 확률적으로 `포만감.json` 시퀀스 실행.
-4. 전투모드가 아니면 A, 확인되면 F.
-5. 가장 가까운 "최근 0.5초 안에 실제로 움직인, 같은 유형의 몬스터" 를 우클릭(0.70~0.80초 간격).
+2. 초상화 확인: 처음에는 `포만감.json` 으로 모두 살린 뒤 12칸 초상화 밝기를 기준으로 저장하고, 이후(전투 종료 등) 기준의 80% 아래로 어두워진 칸을 사망으로 본다. 본캐면 4초 대기 → Enter → 포만감, 일반 캐릭터면 포만감.
+3. 5분 동안 전투가 없으면 정체 복구(Esc → Esc → 포만감.json).
+4. 포만감이 낮으면 확률적으로 `포만감.json` 시퀀스 실행.
+5. 전투모드가 아니면 A, 확인되면 F.
+6. 가장 가까운 "최근 0.5초 안에 실제로 움직인, 같은 유형의 몬스터" 를 우클릭(0.9~1.1초 간격).
 
 ### 4.2 좌표 보정 (`decide/corner_calibration.cpp`, `decide/screen_mapping.cpp`)
 게임은 등각(isometric) 타일 좌표를 쓰고 마우스는 화면 픽셀을 쓴다. 사용자가 "화면 좌상단 (240,0)을 우클릭해 캐릭터가 이동한 거리" 를 3~4번 기록하면, 그 이동량으로 게임 좌표 → 화면 픽셀 변환식(배율)을 최소제곱으로 구한다. 캐릭터는 항상 화면 중앙 (960,540)에 있다.
@@ -62,8 +64,8 @@ Raspberry Pi 5 가 **노트북에서 돌아가는 게임 "거상" 을 (1) 네트
 전투에 들어가면 화면을 10 FPS 로 요청해 미니맵에서 부대 배치(내 방향 + 상대 두 방향)를 읽고 → 시작 시퀀스 → 대상 부대마다 화살표로 시점을 옮겨 체력바가 보이면 → 발밑을 겨냥해 공격 → 모든 대상을 처리하거나 16초·6초 감시에 걸리면 Esc 메뉴로 퇴각한다. 판독 알고리즘은 [BATTLE_VISION.md](../BATTLE_VISION.md).
 
 ### 4.4 안전장치
-- **거절 14**: 서버가 전투 거절 코드 14 를 보내면 모든 자동 입력을 멈추고 화면 사진을 `logs/14/reason.png` 에 저장한다. 사용자가 다시 켤 때까지 아무 입력도 내지 않는다.
-- **한 번에 하나**: HID 는 시퀀스 하나를 실행하는 동안 다른 요청을 `busy` 로 거절한다(줄 세우지 않음).
+- **거절 14**: 서버가 전투 거절 코드 14 를 보내면 모든 자동 입력을 멈추고, 커서를 옮겨 화면 사진을 `logs/14/reason.png` 에 저장한 뒤 외부 후처리·공지글 스크립트를 돌리고 그 결과(`결과.txt`)를 게임 공지로 입력한다. 이 처리가 끝나거나 실패할 때까지 다른 입력을 내지 않고, 끝나면 거절 전에 켜져 있던 자동 사냥을 다시 켠다.
+- **한 번에 하나**: HID 는 시퀀스 하나를 실행하는 동안 다른 요청을 `busy` 로 거절한다(줄 세우지 않음). 겹침은 판단 계층이 입력 종류별 우선순위로 미리 푼다: 높은 입력은 실행 중인 낮은 입력을 취소하고 이어서 실행되고, 같거나 낮은 입력은 거절된다.
 - **항상 키를 뗀다**: 완료·취소·실패 어떤 경로든 눌린 키·버튼을 해제한다.
 - **실행 전 전부 검증**: 시퀀스는 첫 입력 전에 끝까지 검사한다.
 
@@ -90,8 +92,8 @@ Unknown(확인 중) → FieldUnconfirmed(전투모드 미수신) → FieldReady(
 5. **엔진 스레드** `decide/decision_engine.cpp`: 다음 Tick 에 `Hunter::tick` 이 이 스냅숏으로 "가장 가까운 움직인 몬스터" 를 고른다.
 
 ### 6.2 "그 몬스터를 우클릭한다" 입력의 여정
-1. `Hunter` 가 게임 좌표를 `ScreenMapping::click_target` 으로 화면 픽셀(1920×1080)로 바꾸고 `[goto(x,y), wait, click 1]` 시퀀스를 만든다.
-2. `common::validate_sequence` 로 전부 검증 → `SubmitSequence` publish.
+1. `Hunter` 가 게임 좌표를 `ScreenMapping::click_target` 으로 화면 픽셀(1920×1080)로 바꾸고, 입력 설정의 사냥 우클릭 시퀀스(기본 `[goto target, wait 80, click 1]`)의 `target` 을 그 좌표로 바꾼다(`common::resolve_target`).
+2. `common::validate_sequence` 로 전부 검증 → `DecisionEngine::request_input` 이 우선순위를 확인 → `SubmitSequence` publish.
 3. `adapters/hid/hid_adapter.cpp` 가 받아 `HidWorker` 에 넘긴다(실행 중이면 `busy`).
 4. **HID 실행 스레드**(전용 CPU 고정) `hid_worker.cpp`: 마우스 이동 보고서 → `CursorCheckRequest` 로 노트북에 "커서 도착했니?" 질의(`adapters/screen` 이 'X' 요청) → 확인되면 버튼 누름/뗌 보고서 → `bluez_transport.cpp` 가 BLE notify 로 전송.
 5. 끝나면 `SequenceFinished` publish → 판단 계층이 결과를 주인(Hunter)에게 돌려준다.

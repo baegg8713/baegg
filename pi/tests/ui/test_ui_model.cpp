@@ -17,6 +17,7 @@
 #include <nlohmann/json.hpp>
 
 #include "bus/bus.hpp"
+#include "common/input_settings.hpp"
 #include "messages/clock.hpp"
 #include "messages/frame.hpp"
 #include "messages/hid.hpp"
@@ -84,8 +85,8 @@ TEST_CASE("Inbox copies UI messages in order and skips unrelated configs") {
     CHECK(inbox.drain().empty());
 }
 
-// (앱으로서 설명) UI 시작 때 인터페이스 목록을 묻고 처음 영상 모드를 알린다.
-TEST_CASE("start asks for interfaces and announces the initial video mode") {
+// (앱으로서 설명) UI 시작 때 인터페이스 목록을 묻는다. 영상 모드는 판단 계층의 기본값('자동')을 그대로 쓴다.
+TEST_CASE("start asks for interfaces and leaves the video mode at the engine default") {
     bus::Bus bus;
     Recorder<msg::ListInterfaces> lists(bus);
     Recorder<msg::SetVideoMode> modes(bus);
@@ -93,9 +94,7 @@ TEST_CASE("start asks for interfaces and announces the initial video mode") {
     model.start();
     bus.dispatch();
     CHECK(lists.size() == 1);
-    REQUIRE(modes.size() == 1);
-    CHECK(modes.last().mode == "자동");
-    CHECK(modes.last().shot == 0);
+    CHECK(modes.empty());
 }
 
 // (앱으로서 설명) 사냥 버튼은 최소 포만감을 담아 StartHunting 을 보내고 성공하면 로그를 남긴다.
@@ -191,7 +190,7 @@ TEST_CASE("InterfacesListed selects the eth0 interface first") {
 }
 
 // (앱으로서 설명) 캡처 시작은 인터페이스가 있어야 하고 서버 주소의 공백을 지워 보낸다.
-TEST_CASE("start_capture requires an adapter and sends the trimmed server address") {
+TEST_CASE("start_capture requires an adapter and sends no server filter") {
     bus::Bus bus;
     Recorder<msg::StartCapture> starts(bus);
     UiModel model = make_model(bus);
@@ -201,12 +200,11 @@ TEST_CASE("start_capture requires an adapter and sends the trimmed server addres
     REQUIRE(model.popups.size() == 1);
     CHECK(model.popups.front().text == "어댑터를 선택하세요.");
     model.selected_interface = "eth0";
-    model.server_text = " 10.0.0.1 ";
     model.start_capture();
     bus.dispatch();
     REQUIRE(starts.size() == 1);
     CHECK(starts.last().interface_name == "eth0");
-    CHECK(starts.last().server == "10.0.0.1");
+    CHECK(starts.last().server.empty());
 }
 
 // (앱으로서 설명) 캡처 중지는 보정 기록 취소 → 입력 중지 → 캡처 중지 순서로 명령을 보낸다.
@@ -246,38 +244,6 @@ TEST_CASE("test_mouse runs a single goto to the screen center") {
     bus.dispatch();
     REQUIRE(runs.size() == 1);
     CHECK(runs.last().steps == json::parse(R"([{"goto": {"x": 960, "y": 540}}])"));
-}
-
-// (앱으로서 설명) 영상 모드는 바뀔 때만 보내고, 사진 한 장 요청은 번호를 올린다.
-TEST_CASE("video mode is published only when it changes and a shot request bumps the counter") {
-    bus::Bus bus;
-    Recorder<msg::SetVideoMode> modes(bus);
-    UiModel model = make_model(bus);
-    model.set_video_mode("자동");
-    model.set_video_mode("20 FPS");
-    model.request_shot();
-    model.request_shot();
-    bus.dispatch();
-    REQUIRE(modes.size() == 3);
-    CHECK(modes.messages[0].mode == "20 FPS");
-    CHECK(modes.messages[1].mode == "사진 한 장");
-    CHECK(modes.messages[1].shot == 1);
-    CHECK(modes.messages[2].shot == 2);
-}
-
-// (앱으로서 설명) 미리보기가 아직 없으면 기다리라고 안내한다.
-TEST_CASE("show_frame asks to wait until a preview arrives") {
-    bus::Bus bus;
-    UiModel model = make_model(bus);
-    model.show_frame();
-    REQUIRE(model.popups.size() == 1);
-    CHECK(model.popups.front().text == "수신 화면을 기다려 주세요.");
-    CHECK_FALSE(model.show_frame_window);
-    model.apply(msg::LatestPreview{msg::make_bytes({0xFF, 0xD8}), 7});
-    model.show_frame();
-    CHECK(model.show_frame_window);
-    CHECK(model.preview_frame_id == 7);
-    CHECK(model.preview_serial == 1);
 }
 
 // (앱으로서 설명) 상태 줄은 단계·거절 표시·사유·머리글을 Python 판과 같이 잇는다.
@@ -349,21 +315,12 @@ TEST_CASE("BLE line uses HidStatus with Python bool words and waits for the CPU"
     CHECK(model.ble_text() == "광고 True · 마우스 False · 키보드 True · 입력 CPU 3");
 }
 
-// (앱으로서 설명) 화면 수신 줄은 연결 문구와 요청 FPS 를 보인다.
-TEST_CASE("screen detail shows the feed text and the requested rate") {
+// (앱으로서 설명) 노트북 연결 줄은 연결 상태 문구만 보인다.
+TEST_CASE("laptop line shows only the connection state") {
     bus::Bus bus;
     UiModel model = make_model(bus);
-    msg::UiView view = basic_view();
-    view.frame_rate = 20;
-    model.apply(view);
     model.apply(msg::FeedStatus{true, "연결됨"});
-    CHECK(model.screen_detail_text() == "영상 · 연결됨 | 요청 · 20");
-    view.frame_rate = 1;
-    model.apply(view);
-    CHECK(model.screen_detail_text() == "영상 · 연결됨 | 요청 · 한 장");
-    view.frame_rate = 0;
-    model.apply(view);
-    CHECK(model.screen_detail_text() == "영상 · 연결됨 | 요청 · 무시");
+    CHECK(model.screen_detail_text() == "노트북 · 연결됨");
 }
 
 // (앱으로서 설명) 보정·좌상단 기록 줄은 UiView 를 따른다.
@@ -768,4 +725,178 @@ TEST_CASE("editor validate reports success as an information popup") {
     CHECK(model.popups.back().title == "검사");
     CHECK(model.popups.back().text == "시퀀스 형식이 올바릅니다.");
     CHECK_FALSE(model.popups.back().error);
+}
+
+namespace {
+
+msg::InputSettingsView input_view() {
+    msg::InputSettingsView view;
+    view.settings = common::InputSettings::defaults().to_json();
+    view.satiety = json::parse(R"([{"keyboard": "i"}, {"wait": 300}, {"keyboard": "i"}])");
+    view.reconnect_paths = {"/cfg/게임실행_시퀀스_1.json", "/cfg/게임실행_시퀀스_2.json"};
+    return view;
+}
+
+}  // namespace
+
+// (앱으로서 설명) 화면에서 고친 우선순위는 '우선순위 저장' 때 설정 전체와 함께 보낸다.
+TEST_CASE("saving input priorities sends the edited priorities with the whole settings") {
+    bus::Bus bus;
+    Recorder<msg::SaveInputSettings> saves(bus);
+    UiModel model = make_model(bus);
+    model.apply(input_view());
+    model.input_priority_edits[common::InputKind::Satiety] = 6;
+
+    model.save_input_priorities();
+    bus.dispatch();
+
+    REQUIRE(saves.size() == 1);
+    CHECK(saves.last().data["priorities"]["satiety"] == 6);
+    CHECK(saves.last().data["sequences"]["combat_setup"] == json::parse(R"([{"keyboard": "f"}])"));
+    CHECK(saves.last().satiety.is_null());
+}
+
+// (앱으로서 설명) 포만감 파일이 바뀌어 설정이 다시 와도, 화면에서 고치던 우선순위는 지우지 않는다.
+TEST_CASE("a new input settings view keeps unsaved priority edits") {
+    bus::Bus bus;
+    UiModel model = make_model(bus);
+    model.apply(input_view());
+    model.input_priority_edits[common::InputKind::Manual] = 7;
+
+    model.apply(input_view());
+
+    CHECK(model.input_priority_edits[common::InputKind::Manual] == 7);
+}
+
+// (앱으로서 설명) 사냥 우클릭 편집기는 goto target 을 받아들이고, 저장이 성공하면 창을 닫는다.
+TEST_CASE("the hunter click editor accepts target and closes after a successful save") {
+    bus::Bus bus;
+    ui::Inbox inbox(bus);
+    Recorder<msg::SaveInputSettings> saves(bus);
+    UiModel model = make_model(bus);
+    model.apply(input_view());
+    model.open_input_edit(common::InputKind::HunterClick);
+    REQUIRE(model.input_session.has_value());
+    auto& editor = model.input_session->editor;
+    editor.select(1);
+    editor.command = "wait";
+    editor.argument = "120";
+    editor.add(true);
+
+    model.save_input_edit();
+    pump(bus, inbox, model);
+    REQUIRE(saves.size() == 1);
+    bus.publish(msg::CommandReply{saves.last().request_id, true, "", ""});
+    pump(bus, inbox, model);
+
+    CHECK(saves.last().data["sequences"]["hunter_click"] ==
+          json::parse(R"([{"goto": "target"}, {"wait": 120}, {"click": 1}])"));
+    CHECK_FALSE(model.input_session.has_value());
+    CHECK(model.log_lines.back() == "12:00:00 입력 시퀀스 저장 · 사냥 우클릭");
+}
+
+// (앱으로서 설명) 사냥 우클릭에서 goto target 을 지우면 저장하지 않고 이유를 보여 준다.
+TEST_CASE("the hunter click editor refuses a sequence without the target goto") {
+    bus::Bus bus;
+    Recorder<msg::SaveInputSettings> saves(bus);
+    UiModel model = make_model(bus);
+    model.apply(input_view());
+    model.open_input_edit(common::InputKind::HunterClick);
+    model.input_session->editor.set_steps(json::parse(R"([{"click": 1}])"));
+
+    model.save_input_edit();
+    bus.dispatch();
+
+    CHECK(saves.empty());
+    REQUIRE_FALSE(model.popups.empty());
+    CHECK(model.popups.back().text == "사냥 우클릭: goto \"target\" 이 하나 이상 있어야 합니다.");
+    CHECK(model.input_session.has_value());
+}
+
+// (앱으로서 설명) 포만감 편집은 포만감 시퀀스를 따로 실어 보낸다(판단 계층이 포만감.json 에 저장).
+TEST_CASE("the satiety editor sends the edited satiety sequence") {
+    bus::Bus bus;
+    Recorder<msg::SaveInputSettings> saves(bus);
+    UiModel model = make_model(bus);
+    model.apply(input_view());
+    model.open_input_edit(common::InputKind::Satiety);
+    REQUIRE(model.input_session.has_value());
+    CHECK(model.input_session->editor.steps() == input_view().satiety);
+    model.input_session->editor.set_steps(json::parse(R"([{"keyboard": "i"}, {"wait": 500}, {"keyboard": "i"}])"));
+
+    model.save_input_edit();
+    bus.dispatch();
+
+    REQUIRE(saves.size() == 1);
+    CHECK(saves.last().satiety == json::parse(R"([{"keyboard": "i"}, {"wait": 500}, {"keyboard": "i"}])"));
+}
+
+// (앱으로서 설명) 재접속 시퀀스 편집은 그 파일을 읽어 열고, 파일 저장이 확인되면 창을 닫는다.
+TEST_CASE("the reconnect editor reads its file and closes after the file is written") {
+    bus::Bus bus;
+    ui::Inbox inbox(bus);
+    Recorder<msg::ReadJsonFile> reads(bus);
+    Recorder<msg::WriteJsonFile> writes(bus);
+    UiModel model = make_model(bus);
+    model.apply(input_view());
+
+    model.open_input_edit(common::InputKind::Reconnect, 1);
+    bus.dispatch();
+    REQUIRE(reads.size() == 1);
+    CHECK(reads.last().path == "/cfg/게임실행_시퀀스_2.json");
+    bus.publish(msg::JsonFileRead{reads.last().request_id, reads.last().path, true,
+                                  json::parse(R"([{"keyboard": "g"}])"), ""});
+    pump(bus, inbox, model);
+    REQUIRE(model.input_session.has_value());
+    CHECK(model.input_session->editor.steps() == json::parse(R"([{"keyboard": "g"}])"));
+    model.save_input_edit();
+    pump(bus, inbox, model);
+    REQUIRE(writes.size() == 1);
+    bus.publish(msg::JsonFileWritten{writes.last().request_id, writes.last().path, true, ""});
+    pump(bus, inbox, model);
+
+    CHECK(writes.last().path == "/cfg/게임실행_시퀀스_2.json");
+    CHECK_FALSE(model.input_session.has_value());
+}
+
+// (앱으로서 설명) 재접속 탭은 받은 설정으로 입력칸을 채우고, 고친 값을 숫자·목록으로 바꿔 저장 명령을 보낸다.
+TEST_CASE("the reconnect tab fills its fields and saves the edited settings") {
+    bus::Bus bus;
+    Recorder<msg::SaveReconnectSettings> saves(bus);
+    UiModel model = make_model(bus);
+    common::ReconnectSettings received;
+    received.enabled = true;
+    received.interval_seconds = 3600;
+    model.apply(msg::ReconnectSettingsView{received.to_json()});
+    REQUIRE(model.reconnect_settings.has_value());
+    CHECK(model.reconnect_interval_text == "3600");
+    CHECK(model.reconnect_command_text == "/usr/bin/python3\n../게임실행_스크립트.py\n");
+    model.reconnect_photo_delay_text = "2.5";
+    model.reconnect_login_delay_text = " 3 ";
+    model.reconnect_command_text = "python3\n  run.py \n\n";
+
+    model.save_reconnect_settings();
+    bus.dispatch();
+
+    REQUIRE(saves.size() == 1);
+    CHECK(saves.last().data["photo_delay_seconds"] == 2.5);
+    CHECK(saves.last().data["login_delay_seconds"] == 3);
+    CHECK(saves.last().data["command"] == json::array({"python3", "run.py"}));
+    CHECK(saves.last().data["enabled"] == true);
+}
+
+// (앱으로서 설명) 숫자 칸이 숫자가 아니면 보내지 않고 이유를 보인다.
+TEST_CASE("the reconnect tab refuses a non numeric delay") {
+    bus::Bus bus;
+    Recorder<msg::SaveReconnectSettings> saves(bus);
+    UiModel model = make_model(bus);
+    model.apply(msg::ReconnectSettingsView{common::ReconnectSettings{}.to_json()});
+    model.reconnect_photo_delay_text = "2초";
+
+    model.save_reconnect_settings();
+    bus.dispatch();
+
+    CHECK(saves.empty());
+    REQUIRE_FALSE(model.popups.empty());
+    CHECK(model.popups.back().text == "사진 전 대기는 숫자여야 합니다.");
 }

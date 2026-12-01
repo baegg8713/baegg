@@ -17,7 +17,6 @@
 #include <vector>
 
 #include <nlohmann/json.hpp>
-#include <opencv2/imgcodecs.hpp>
 
 #include "bus/bus.hpp"
 #include "messages/clock.hpp"
@@ -76,10 +75,6 @@ void publish_sample_state(bus::Bus& bus) {
                                            {"retreat", {{"open", json::array()}, {"click", json::array()}, {"confirm", json::array()}}}}});
     bus.publish(msg::ConfigLoaded{msg::ConfigName::SequenceButtons, true,
                                   json::parse(R"([{"name": "거상실행", "steps": [{"keyboard": "a"}]}])"), ""});
-    cv::Mat image(72, 128, CV_8UC3, cv::Scalar(10, 200, 30));
-    std::vector<std::uint8_t> jpeg;
-    cv::imencode(".jpg", image, jpeg);
-    bus.publish(msg::LatestPreview{msg::make_bytes(jpeg), 1});
     bus.publish(msg::CommandReply{1, false, "남의 답", ""});
 }
 
@@ -90,7 +85,6 @@ TEST_CASE("Application runs headless frames with sample messages and publishes S
     bus::Bus bus;
     bus::Recorder<msg::Shutdown> shutdowns(bus);
     bus::Recorder<msg::ListInterfaces> lists(bus);
-    bus::Recorder<msg::SetVideoMode> modes(bus);
     ui::UiOptions options{PI_SOURCE_DIR "/no-such-font.ttc", PI_SOURCE_DIR};
     options.headless = true;
     options.max_frames = 30;
@@ -103,7 +97,6 @@ TEST_CASE("Application runs headless frames with sample messages and publishes S
     }
     CHECK(shutdowns.size() == 1);
     CHECK(lists.size() == 1);
-    CHECK(modes.size() == 1);
 }
 
 // (앱으로서 설명) 한글 글꼴(Noto CJK)이 설치되어 있으면 창 없이도 읽어 들인다.

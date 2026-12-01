@@ -24,7 +24,7 @@
 #include <imgui.h>
 #include <imgui_stdlib.h>  // (개발지식을 위한 설명) ImGui::InputText 가 std::string* 을 직접 받게 해 주는 확장(크기 자동 조절).
 
-#include "ui/preview.hpp"
+#include "common/input_settings.hpp"
 #include "ui/sequence_editor_model.hpp"
 
 namespace pi::ui {
@@ -37,9 +37,6 @@ constexpr float kLogLines = 8.0f;
 // kButtonsPerRow 는 시퀀스 탭 버튼 격자의 한 줄 버튼 수입니다(Python 과 같은 4개).
 constexpr int kButtonsPerRow = 4;
 
-// kFrameMaxWidth·Height 는 '수신 화면 보기' 창 이미지의 최대 크기입니다(Python thumbnail((960,540))).
-constexpr int kFrameMaxWidth = 960;
-constexpr int kFrameMaxHeight = 540;
 
 // text 는 std::string 을 서식 해석 없이 그립니다(사용자 문구의 '%' 가 서식으로 읽히지 않게).
 // (개발지식을 위한 설명) ImGui::Text 는 printf 서식을 해석하므로 사용자 문자열에 % 가 있으면 깨지거나 위험하다. 그래서 TextUnformatted 로 감싼다.
@@ -69,14 +66,6 @@ bool combo(const char* id, std::string& value, const std::vector<std::string>& i
         ImGui::EndCombo();
     }
     return changed;
-}
-
-// image 는 GL 텍스처를 주어진 크기로 그립니다.
-// (개발지식을 위한 설명) ImTextureID 는 렌더러가 정의하는 텍스처 핸들. OpenGL 백엔드에선 GL 텍스처 이름(정수)을 그대로 쓴다.
-void image(const PreviewTexture& preview, int width, int height) {
-    // 패키지에 따라 ImTextureID가 포인터 또는 정수다. GL 이름은 포인터 크기를 거쳐 전달한다.
-    ImGui::Image((ImTextureID)(std::uintptr_t)preview.id,
-                 ImVec2(static_cast<float>(width), static_cast<float>(height)));
 }
 
 // draw_sequence_editor 는 시퀀스 편집기 하나를 그립니다(Python SequenceEditor 의 위젯 배치).
@@ -162,9 +151,6 @@ void draw_connection_tab(UiModel& model) {
     ImGui::SameLine();
     if (ImGui::Button("어댑터 목록")) model.list_interfaces();
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(150);
-    ImGui::InputText("##server", &model.server_text);
-    ImGui::SameLine();
     if (ImGui::Button("캡처 시작")) model.start_capture();
     ImGui::SameLine();
     if (ImGui::Button("캡처 중지")) model.stop_capture();
@@ -172,7 +158,7 @@ void draw_connection_tab(UiModel& model) {
     if (ImGui::Button("현재 패킷저장")) model.save_recent_packets();
     ImGui::SameLine();
     text(model.capture_text());
-    ImGui::TextUnformatted("서버 IPv4는 선택 사항 · Pi의 노트북 연결 Ethernet(eth0)을 선택 · 캡처 시작 후 게임 접속");
+    ImGui::TextUnformatted("Pi의 노트북 연결 Ethernet(eth0)을 선택 · 캡처 시작 후 게임 접속");
 
     ImGui::SeparatorText("블루투스");
     if (ImGui::Button("블루투스 연결 / 광고")) model.ble_start();
@@ -183,13 +169,7 @@ void draw_connection_tab(UiModel& model) {
     ImGui::SameLine();
     text(model.ble_text());
 
-    ImGui::SeparatorText("노트북 모니터 연결");
-    std::string mode = model.video_mode;
-    if (combo("##video_mode", mode, kVideoModes, 130)) model.set_video_mode(mode);
-    ImGui::SameLine();
-    if (ImGui::Button("한 장 요청")) model.request_shot();
-    ImGui::SameLine();
-    if (ImGui::Button("수신 화면 보기")) model.show_frame();
+    ImGui::SeparatorText("노트북 연결");
     text(model.screen_detail_text());
 }
 
@@ -389,26 +369,6 @@ void draw_battle_tab(UiModel& model) {
     if (ImGui::Button("본캐 사망/부활")) model.toggle_flag(msg::SetManualFlag::Flag::Dead);
 }
 
-// draw_screen_tab 은 노트북 화면 탭(받은 미리보기를 영역에 맞춰 보여 줌)입니다. 반환: 이미지를 그렸는지.
-/*
- * (개발지식을 위한 설명) 탭이 보이는 동안만 이 함수가 불린다 → true 를 돌려 application.cpp 가 JPEG 디코딩·업로드를 하게 한다.
- *   텍스처가 아직 없으면(id 0) 이번 프레임은 건너뛰고 다음 프레임에 그린다.
- * (언어/문법 설명) auto [width, height] = ... : 구조적 바인딩(C++17). pair 의 first/second 를 이름 있는 변수로 바로 푼다.
- */
-bool draw_screen_tab(UiModel& model, const PreviewTexture& preview) {
-    text(model.screen_detail_text());
-    if (!model.preview_jpeg) {
-        ImGui::TextUnformatted("수신 화면을 기다려 주세요.");
-        return true;
-    }
-    if (preview.id == 0) return true;   // 다음 프레임에 텍스처가 준비된다
-    ImVec2 available = ImGui::GetContentRegionAvail();
-    auto [width, height] = fit_within(preview.width, preview.height, static_cast<int>(available.x),
-                                      static_cast<int>(std::max(1.0f, available.y)));
-    if (width > 0 && height > 0) image(preview, width, height);
-    return true;
-}
-
 // draw_log 는 로그 창입니다. 새 줄이 오면 맨 아래로 내린다.
 // (개발지식을 위한 설명) BeginChild 는 스크롤 가능한 하위 영역. 새 줄이 생겼을 때만(serial 비교) SetScrollHereY(1.0) 로 맨 아래로 내려, 사용자가 위로 스크롤해 읽는 중에는 방해하지 않는다.
 void draw_log(UiModel& model) {
@@ -464,22 +424,131 @@ void draw_battle_edit(UiModel& model) {
     if (!open) model.close_battle_edit();
 }
 
-// draw_frame_window 는 '수신 화면 보기' 창입니다. 반환: 이미지를 그렸는지.
-// (앱으로서 설명) 연결 탭 '수신 화면 보기'로 여는 떠 있는 창. 960×540 안으로 줄여 노트북 화면을 보여 준다.
-bool draw_frame_window(UiModel& model, const PreviewTexture& preview) {
-    if (!model.show_frame_window) return false;
-    bool drawn = false;
-    if (ImGui::Begin("수신 화면###frame_window", &model.show_frame_window, ImGuiWindowFlags_AlwaysAutoResize)) {
-        drawn = true;
-        if (preview.id != 0) {
-            auto [width, height] = fit_within(preview.width, preview.height, kFrameMaxWidth, kFrameMaxHeight);
-            image(preview, width, height);
-        } else {
-            ImGui::TextUnformatted("수신 화면을 기다려 주세요.");
+// draw_input_tab 은 입력 설정 탭(입력 종류별 우선순위와 시퀀스 편집)입니다.
+/*
+ * (앱으로서 설명) 블루투스로 나가는 입력은 한 번에 하나만 실행된다. 겹치면 우선순위가 큰 입력이 실행 중인 작은 입력을 취소하고
+ *   바로 이어서 실행되고, 같거나 작으면 기다린다. 퇴각은 9 로 고정이다. 시퀀스는 출처에 따라 여기·전투 탭에서 고친다.
+ */
+void draw_input_tab(UiModel& model) {
+    if (!model.input_settings) {
+        ImGui::TextUnformatted("입력 설정을 기다리는 중입니다.");
+        return;
+    }
+    ImGui::TextUnformatted("우선순위가 큰 입력이 실행 중인 작은 입력을 취소하고 먼저 실행됩니다. 같으면 먼저 온 입력이 끝날 때까지 기다립니다.");
+    if (ImGui::Button("우선순위 저장")) model.save_input_priorities();
+    ImGui::SameLine();
+    if (ImGui::Button("우선순위 기본값")) model.reset_input_priorities();
+    if (ImGui::BeginTable("input_settings", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
+        ImGui::TableSetupColumn("입력", ImGuiTableColumnFlags_WidthFixed, 200);
+        ImGui::TableSetupColumn("우선순위", ImGuiTableColumnFlags_WidthFixed, 180);
+        ImGui::TableSetupColumn("시퀀스");
+        ImGui::TableHeadersRow();
+        for (const auto& info : common::kInputKinds) {
+            ImGui::PushID(info.key);
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(info.label);
+            ImGui::TableNextColumn();
+            if (info.kind == common::InputKind::Retreat) {
+                ImGui::TextUnformatted("9 (고정)");
+            } else {
+                int& value = model.input_priority_edits[info.kind];
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                ImGui::SliderInt("##priority", &value, common::kMinInputPriority, common::kMaxInputPriority);
+            }
+            ImGui::TableNextColumn();
+            switch (info.source) {
+                case common::SequenceSource::Settings:
+                    if (ImGui::SmallButton("편집")) model.open_input_edit(info.kind);
+                    if (*info.note) {
+                        ImGui::SameLine();
+                        ImGui::TextUnformatted(info.note);
+                    }
+                    break;
+                case common::SequenceSource::SatietyFile:
+                    if (ImGui::SmallButton("편집")) model.open_input_edit(info.kind);
+                    ImGui::SameLine();
+                    ImGui::TextUnformatted(info.note);
+                    break;
+                case common::SequenceSource::ReconnectFiles:
+                    if (model.input_reconnect_paths.empty()) {
+                        ImGui::TextUnformatted("재접속 설정(reconnect.json) 없음");
+                        break;
+                    }
+                    for (int i = 0; i < static_cast<int>(model.input_reconnect_paths.size()); i++) {
+                        if (i) ImGui::SameLine();
+                        std::string label = "편집 " + std::to_string(i + 1);
+                        if (ImGui::SmallButton(label.c_str())) model.open_input_edit(info.kind, i);
+                    }
+                    break;
+                case common::SequenceSource::BattleTab:
+                case common::SequenceSource::Generated: ImGui::TextUnformatted(info.note); break;
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+}
+
+// draw_reconnect_tab 은 재접속 탭(주기적 재접속 사용·주기·시퀀스 파일·스크립트·단계 사이 대기)입니다.
+/*
+ * (앱으로서 설명) 재접속 흐름: 시퀀스 1(로그아웃) → 사진 전 대기 → 로그인 화면 사진 → 스크립트 → 시퀀스 2 전 대기 → 시퀀스 2(로그인).
+ *   상대 경로는 pi 디렉터리 기준이다. 시퀀스 파일의 내용은 '편집'으로 고치고(저장된 경로의 파일), 설정은 '재접속 설정 저장'으로 적용한다.
+ */
+void draw_reconnect_tab(UiModel& model) {
+    text(model.has_view ? model.view.reconnect : std::string("재접속 상태를 기다리는 중입니다."));
+    if (!model.reconnect_settings) {
+        ImGui::TextUnformatted("재접속 설정을 기다리는 중입니다.");
+        return;
+    }
+    ImGui::Checkbox("주기적 재접속 사용", &model.reconnect_enabled);
+    auto field = [](const char* label, const char* id, std::string& value, float width) {
+        ImGui::TextUnformatted(label);
+        ImGui::SameLine(220);
+        ImGui::SetNextItemWidth(width);
+        ImGui::InputText(id, &value);
+    };
+    field("재접속 주기 (초)", "##reconnect_interval", model.reconnect_interval_text, 120);
+    ImGui::SeparatorText("1. 시퀀스 1 (로그아웃)");
+    field("시퀀스 1 파일", "##reconnect_sequence_1", model.reconnect_sequence_1, 520);
+    ImGui::SameLine();
+    if (ImGui::Button("편집##reconnect_edit_1")) model.open_input_edit(common::InputKind::Reconnect, 0);
+    field("사진 전 대기 (초)", "##reconnect_photo_delay", model.reconnect_photo_delay_text, 120);
+    ImGui::SeparatorText("2. 로그인 화면 사진 → 스크립트");
+    ImGui::TextUnformatted("스크립트 명령 (한 줄에 인자 하나, ./ ·../ 로 시작하면 pi 디렉터리 기준, 사진은 logs/reconnect/ 에 저장된 뒤 실행)");
+    ImGui::InputTextMultiline("##reconnect_command", &model.reconnect_command_text,
+                              ImVec2(-FLT_MIN, ImGui::GetTextLineHeightWithSpacing() * 4));
+    ImGui::SeparatorText("3. 시퀀스 2 (로그인)");
+    field("시퀀스 2 전 대기 (초)", "##reconnect_login_delay", model.reconnect_login_delay_text, 120);
+    field("시퀀스 2 파일", "##reconnect_sequence_2", model.reconnect_sequence_2, 520);
+    ImGui::SameLine();
+    if (ImGui::Button("편집##reconnect_edit_2")) model.open_input_edit(common::InputKind::Reconnect, 1);
+    ImGui::Spacing();
+    if (ImGui::Button("재접속 설정 저장")) model.save_reconnect_settings();
+    ImGui::SameLine();
+    ImGui::TextUnformatted("파일 경로를 바꿨으면 저장한 뒤 '편집'을 누르세요(편집은 저장된 경로의 파일을 엽니다).");
+}
+
+// draw_input_edit 는 입력 설정 탭의 시퀀스 편집 창입니다.
+// (개발지식을 위한 설명) 전투 편집 창처럼 '###input_edit' 로 같은 창 id 를 유지해 대상이 바뀌어도 위치·크기가 이어진다.
+void draw_input_edit(UiModel& model) {
+    if (!model.input_session) return;
+    bool open = true;
+    ImGui::SetNextWindowSize(ImVec2(780, 560), ImGuiCond_Appearing);
+    std::string title = model.input_session->title + "###input_edit";
+    if (ImGui::Begin(title.c_str(), &open)) {
+        auto& session = *model.input_session;
+        if (session.kind == common::InputKind::HunterClick)
+            ImGui::TextUnformatted("goto 에 target 을 적으면 실행 때 고른 몬스터 좌표로 바뀝니다.");
+        draw_sequence_editor(model, session.editor, false);
+        if (ImGui::Button("적용 및 저장")) model.save_input_edit();
+        if (common::input_kind_info(session.kind).source == common::SequenceSource::Settings) {
+            ImGui::SameLine();
+            if (ImGui::Button("기본값으로")) model.reset_input_edit();
         }
     }
     ImGui::End();
-    return drawn;
+    if (!open) model.close_input_edit();
 }
 
 // draw_popups 는 쌓인 알림 중 맨 앞 하나를 모달 창으로 보입니다(Python messagebox 대신).
@@ -528,11 +597,9 @@ bool begin_fullscreen(const char* id) {
  *   BeginDisabled 로 비활성화해, 편집 중에 다른 버튼을 누르는 일을 막는다(Python 의 grab_set 과 같은 효과).
  * (개발지식을 위한 설명) 탭은 BeginTabBar/BeginTabItem 으로 만든다. 선택된 탭의 함수만 실행되므로, 안 보이는 탭은 그리기 비용이 없다.
  *   로그 창 높이(8줄)를 남기기 위해 탭 영역을 BeginChild("tabs", (0, -log_height)) 로 만든다(음수 높이 = 끝에서 그만큼 남김).
- *   떠 있는 창(편집·수신 화면·팝업)은 메인 창 End 이후에 별도로 그린다.
- * (언어/문법 설명) 'preview_visible = f() || preview_visible;' 처럼 f() 를 먼저 써서 단락 평가로 f 호출이 생략되지 않게 한다.
+ *   떠 있는 창(편집·팝업)은 메인 창 End 이후에 별도로 그린다.
  */
-bool draw_main_window(UiModel& model, const PreviewTexture& preview) {
-    bool preview_visible = false;
+void draw_main_window(UiModel& model) {
     if (begin_fullscreen("##main")) {
         ImGui::BeginDisabled(model.session_open());
         text(model.status_text());
@@ -565,8 +632,12 @@ bool draw_main_window(UiModel& model, const PreviewTexture& preview) {
                     draw_battle_tab(model);
                     ImGui::EndTabItem();
                 }
-                if (ImGui::BeginTabItem("노트북 화면")) {
-                    preview_visible = draw_screen_tab(model, preview) || preview_visible;
+                if (ImGui::BeginTabItem("입력 설정")) {
+                    draw_input_tab(model);
+                    ImGui::EndTabItem();
+                }
+                if (ImGui::BeginTabItem("재접속")) {
+                    draw_reconnect_tab(model);
                     ImGui::EndTabItem();
                 }
                 ImGui::EndTabBar();
@@ -579,9 +650,8 @@ bool draw_main_window(UiModel& model, const PreviewTexture& preview) {
     ImGui::End();
     draw_button_edit(model);
     draw_battle_edit(model);
-    preview_visible = draw_frame_window(model, preview) || preview_visible;
+    draw_input_edit(model);
     draw_popups(model);
-    return preview_visible;
 }
 
 // (앱으로서 설명) sh start_pi.sh --sequence-builder 로 띄우는 단독 창. 실행 버튼 없이 시퀀스 JSON 을 만들고 저장만 한다.

@@ -14,7 +14,6 @@ pi/
 ├── ARCHITECTURE.md         개발자용 설계 지도(계층·메시지·스레드·기능별 설계). 공부의 "정답지"
 ├── PI_APP_README.md        사용자용 설치·사용법·문제 해결
 ├── BATTLE_VISION.md        전투 화면 판독 알고리즘(OpenCV)
-├── NOTICE_TRIGGER_PLAN.md  아직 구현 안 된 기능(패킷 트리거 → 공지)의 설계안. "확장 예제" 로 읽기 좋다
 ├── study/                  ← 지금 읽는 학습 가이드
 ├── src/                    C++ 소스(아래 §2)
 ├── tests/                  Catch2 테스트 + 골든 데이터(아래 §3)
@@ -33,7 +32,7 @@ pi/
 |---|---|---|---|
 | `bus/` | 기반 | `bus.hpp/.cpp` | 타입별 메시지 큐. 계층 사이의 유일한 통로 |
 | `messages/` | 기반(계약) | `clock` `common` `packet` `state` `frame` `hid` `storage` `ui` `.hpp` | 계층끼리 주고받는 값 struct. 헤더만 있다 |
-| `common/` | 기반 | `sequence.*` `screen_geometry.hpp` `game_types.hpp` `py_json.hpp` | 두 계층 이상이 쓰는 순수 함수·상수(시퀀스 검증 등) |
+| `common/` | 기반 | `sequence.*` `input_settings.*` `reconnect_settings.*` `screen_geometry.hpp` `game_types.hpp` `py_json.hpp` | 두 계층 이상이 쓰는 순수 함수·상수(시퀀스 검증, 입력 우선순위·재접속 설정의 기본값과 검사 등) |
 | `interpret/packet/` | 해석 | `monitor_decoder.*` `decode.*` `evidence.*` `packet_interpreter.*` `pcapng.*` `cp949.*` `bytes.hpp` | TCP 재조립 → 게임 메시지 해석 → `PacketEvent` |
 | `interpret/vision/` | 해석 | `frame_interpreter.*` `frame_analysis.*` `minimap.*` `battle_scene.*` | OpenCV 로 JPEG 판독 → `FrameReading` |
 | `state/` | 상태 | `state_model.*` `character_state.*` `world.*` `constants.hpp` | 사건으로 월드·내 캐릭터 갱신 → `StateSnapshot` |
@@ -43,7 +42,7 @@ pi/
 | `adapters/hid/` | 외부 경계 | `hid_adapter.*` `hid_worker.*` `bluez_transport.cpp` `transport.hpp` | BLE HID 장치 등록·보고서 전송 |
 | `adapters/storage/` | 외부 경계 | `storage_adapter.*` `trace_writer.*` `file_util.*` | 설정·로그·진단 파일, 거절 14 후처리 |
 | `ui/` | 화면 | `application.*` `model.*` `views.*` `inbox.*` `sequence_editor_model.*` | Dear ImGui + SDL2 화면 |
-| `app/` | 조립 | `main.cpp` `app.*` `app_options.*` | 모든 부품 생성·버스 연결·엔진 루프·종료 순서 |
+| `app/` | 조립 | `main.cpp` `app.*` `app_options.*` `mobile_panel.*` | 모든 부품 생성·버스 연결·엔진 루프·종료 순서 |
 
 파일 쌍 규칙: `x.hpp` 에 선언(무엇을 하는지 주석), `x.cpp` 에 구현(어떻게 하는지 주석). **헤더부터 읽는다.**
 
@@ -91,7 +90,7 @@ sudo apt install catch2      # 테스트까지 빌드할 때(Catch2 v3)
 | 패키지 | 어디에 쓰나 |
 |---|---|
 | `nlohmann-json3-dev` | JSON(시퀀스·설정·패킷 레코드) — 거의 모든 계층 |
-| `libopencv-dev` | `interpret/vision`(판독), `adapters/storage`(PNG 저장), `ui`(미리보기) |
+| `libopencv-dev` | `interpret/vision`(판독), `adapters/storage`(PNG 저장) |
 | `libpcap-dev` | `adapters/capture` |
 | `libglib2.0-dev`(GIO) | `adapters/hid/bluez_transport.cpp`(D-Bus) |
 | `libsdl2-dev` `libimgui-dev` `libgl-dev` | `ui/` |
@@ -108,7 +107,7 @@ sh start_pi.sh --sequence-builder  # 시퀀스 편집기만
 cd pi
 cmake -S . -B build -G Ninja -DPI_BUILD_TESTS=ON   # 1) 설정 (처음 한 번. 이미 build/ 가 있으면 -G 는 빼고)
 cmake --build build -j6                             # 2) 빌드 (RAM 7GB 면 -j6 이하, Pi 는 2)
-ctest --test-dir build -j4 --output-on-failure      # 3) 전체 테스트(약 360개 + 계층 규칙)
+ctest --test-dir build -j4 --output-on-failure      # 3) 전체 테스트(400개 남짓 + 계층 규칙)
 ```
 - 설정(configure)과 빌드(build)는 다른 단계다. 설정은 `build.ninja` 를 만들고, 빌드는 바뀐 파일만 다시 컴파일한다.
 - `.cpp` 를 새로 만들어도 CMakeLists 를 고칠 필요 없다(`GLOB ... CONFIGURE_DEPENDS`).
@@ -152,7 +151,7 @@ Release(-O3)는 변수가 최적화로 사라져 디버거에서 보기 어렵�
 | `PI_HID_CPU` | 허용 CPU 중 최대 번호 | HID 실행 스레드 전용 CPU |
 | `PI_HID_ADAPTER` | `hci0` | BlueZ 어댑터 |
 | `PI_HID_SIMULATE` | 끔 | `1` 이면 모의 HID |
-| `PI_APP_ROOT` | 빌드한 소스 디렉터리 | `logs/`·`포만감.json`·`gersang_lookup.json` 기준 |
+| `PI_APP_ROOT` | 빌드한 소스 디렉터리 | `logs/`·`포만감.json`·`reconnect.json`·`gersang_lookup.json` 기준 |
 | `PI_UI_GL` | 자동 | `desktop` / `gles` |
 | `OPENBLAS_NUM_THREADS` | start_pi.sh 가 1 | OpenBLAS 스레드가 HID CPU 를 쓰지 않게 |
 

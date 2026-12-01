@@ -81,6 +81,12 @@ std::string local_time(double epoch) {
     return out;  // (언어/문법 설명) char 배열이 std::string 으로 암시적 변환되어 반환된다.
 }
 
+// is_frequent_record 는 최근 목록에서 빼는 잦은 메시지 종류인지 돌려줍니다(capture_adapter.hpp 설명).
+// 종류 이름은 해석 계층(interpret/packet/decode.cpp)이 붙이는 kind 와 같다.
+bool is_frequent_record(const std::string& kind) {
+    return kind == "entity_position_updates" || kind == "movement_grid_candidate" || kind == "client_movement_candidate";
+}
+
 }  // namespace capture_detail
 
 namespace {
@@ -162,6 +168,7 @@ CaptureAdapter::CaptureAdapter(bus::Bus& bus, CaptureOptions options) : bus_(bus
     bus_.subscribe<msg::StartCapture>([this](const msg::StartCapture& m) { on_start(m); });
     bus_.subscribe<msg::StopCapture>([this](const msg::StopCapture& m) { on_stop(m); });
     bus_.subscribe<msg::SaveRecentPackets>([this](const msg::SaveRecentPackets& m) { on_save(m); });
+    bus_.subscribe<msg::PacketEvent>([this](const msg::PacketEvent& m) { on_record(m); });
     bus_.subscribe<msg::PacketDecodeFailed>([this](const msg::PacketDecodeFailed& m) { on_decode_failed(m); });
     bus_.subscribe<msg::PacketsInterpreted>([this](const msg::PacketsInterpreted& m) { on_interpreted(m); });
     worker_ = std::thread([this] { work(); });  // (언어/문법 설명) 새 스레드를 만들어 람다(work 호출)를 실행. 이동 대입으로 멤버에 담는다.
@@ -299,6 +306,8 @@ void CaptureAdapter::on_start(const msg::StartCapture& request) {
     {
         std::lock_guard lock(recent_mutex_);
         recent_.clear();
+        recent_skipped_ = 0;
+        recent_capture_ = capture;
     }
     bus_.publish(msg::CaptureStarted{capture, request.interface_name, server});
     bus_.publish(msg::CommandReply{request.request_id, true, "",
@@ -356,10 +365,10 @@ void CaptureAdapter::request_stop(const std::string& reason) {
     backlog_wake_.notify_all();
 }
 
-// on_save 는 최근 원본 패킷을 JSONL 로 저장합니다(Python PacketInterpretation.save_recent_packets).
+// on_save 는 최근 게임 메시지(이동 메시지 제외)를 JSONL 로 저장합니다(Python PacketInterpretation.save_recent_packets 를 메시지 단위로 바꿈).
 // 보관 목록은 요청 순간에 복사하고 파일 쓰기만 작업 스레드에서 한다. 임시 파일 → rename 이라 반쯤 쓴 .jsonl 이 남지 않는다.
 /*
- * (앱으로서 설명) UI "현재 패킷저장" 버튼. logs/packet_snapshots/packets_<시각>.jsonl 에 최근 50개 패킷을
+ * (앱으로서 설명) UI "현재 패킷저장" 버튼. logs/packet_snapshots/packets_<시각>.jsonl 에 최근 메시지 100개를
  *   한 줄에 하나씩(JSON Lines) 쓴다. 새 opcode 를 분석하거나 버그를 재현할 때 쓰는 원본 자료다.
  * (개발지식을 위한 설명)
  *   - JSONL(JSON Lines): 줄마다 독립 JSON 객체. 한 줄씩 스트리밍으로 읽고 grep 하기 쉽다.
@@ -373,14 +382,27 @@ void CaptureAdapter::request_stop(const std::string& reason) {
  *   - nlohmann::ordered_json 은 키를 넣은 순서대로 유지하는 JSON 객체(Python dict 순서와 맞추려고).
  *   - throw std::runtime_error(...) 로 오류를 던지고 catch (const std::exception& error) 에서 받아 CommandReply 로 바꾼다.
  */
+void CaptureAdapter::on_record(const msg::PacketEvent& event) {
+    std::lock_guard lock(recent_mutex_);
+    if (event.meta.capture != recent_capture_) return;
+    if (capture_detail::is_frequent_record(event.kind)) {
+        ++recent_skipped_;
+        return;
+    }
+    recent_.push_back(event);
+    while (recent_.size() > capture_detail::kRecentLimit) recent_.pop_front();  // (개발지식을 위한 설명) 고정 크기 링 버퍼처럼 오래된 것부터 버린다
+}
+
 void CaptureAdapter::on_save(const msg::SaveRecentPackets& request) {
-    std::vector<RecentPacket> packets;
+    std::vector<msg::PacketEvent> records;
+    std::uint64_t skipped = 0;
     {
         std::lock_guard lock(recent_mutex_);
-        packets.assign(recent_.begin(), recent_.end());  // (언어/문법 설명) 반복자 구간 [begin, end) 를 복사
+        records.assign(recent_.begin(), recent_.end());  // (언어/문법 설명) 반복자 구간 [begin, end) 를 복사
+        skipped = recent_skipped_;
     }
-    post([this, id = request.request_id, packets = std::move(packets)] {
-        if (packets.empty()) {
+    post([this, id = request.request_id, records = std::move(records), skipped] {
+        if (records.empty()) {
             bus_.publish(msg::CommandReply{id, false, "저장할 패킷이 없습니다. 패킷 캡처를 먼저 시작하세요.", ""});
             return;
         }
@@ -393,22 +415,31 @@ void CaptureAdapter::on_save(const msg::SaveRecentPackets& request) {
             path = (directory / ("packets_" + file_stamp() + ".jsonl")).string();
             temporary = path.substr(0, path.size() - 6) + ".tmp";  // (앱으로서 설명) ".jsonl"(6글자)을 ".tmp" 로 바꾼 임시 이름
             std::string text;
-            for (const auto& packet : packets) {  // (언어/문법 설명) const auto& : 복사 없이 읽기 전용 참조로 순회
+            for (const auto& record : records) {  // (언어/문법 설명) const auto& : 복사 없이 읽기 전용 참조로 순회
+                const auto& meta = record.meta;
                 nlohmann::ordered_json row;
-                row["schema"] = "gersang.raw_tcp/1";
-                row["frame"] = packet.frame;
-                row["time"] = capture_detail::local_time(packet.time_s);
-                row["unix_s"] = packet.time_s;
-                row["src"] = packet.segment.src;
-                row["sport"] = packet.segment.sport;
-                row["dst"] = packet.segment.dst;
-                row["dport"] = packet.segment.dport;
-                row["protocol"] = "TCP";
-                row["tcp_seq"] = packet.segment.seq;
-                row["tcp_ack"] = packet.segment.ack;
-                row["tcp_flags"] = packet.segment.flags;
-                row["payload_len"] = packet.segment.payload.size();
-                row["payload_hex"] = hex(packet.segment.payload);
+                row["schema"] = "gersang.record/1";
+                row["time"] = capture_detail::local_time(meta.unix_s);
+                row["unix_s"] = meta.unix_s;
+                row["direction"] = meta.direction == msg::Direction::S2C ? "S2C" : "C2S";
+                row["server_port"] = meta.server_port;
+                row["src"] = meta.src;
+                row["sport"] = meta.sport;
+                row["dst"] = meta.dst;
+                row["dport"] = meta.dport;
+                row["session"] = meta.session;
+                if (meta.opcode) {
+                    char opcode[8];
+                    std::snprintf(opcode, sizeof opcode, "0x%04X", *meta.opcode);
+                    row["opcode"] = opcode;
+                } else {
+                    row["opcode"] = nullptr;
+                }
+                row["kind"] = record.kind;
+                row["status"] = meta.status;
+                row["length"] = meta.raw ? meta.raw->size() : 0;
+                row["raw_hex"] = meta.raw ? hex(*meta.raw) : std::string();
+                row["decoded"] = nlohmann::ordered_json::parse(record.fields.dump());
                 text += common::py_dumps(row) + "\n";  // (앱으로서 설명) Python json.dumps 와 같은 공백·이스케이프로 직렬화
             }
             // O_EXCL: 같은 이름의 임시 파일이 이미 있으면 덮어쓰지 않고 실패한다(Python 'x' 모드).
@@ -438,7 +469,8 @@ void CaptureAdapter::on_save(const msg::SaveRecentPackets& request) {
             return;
         }
         bus_.publish(msg::CommandReply{id, true, "",
-                                       "최근 패킷 " + std::to_string(packets.size()) + "개 저장 · " + path});
+                                       "최근 패킷 " + std::to_string(records.size()) + "개 저장 · 이동 메시지 " +
+                                           std::to_string(skipped) + "개 제외 · " + path});
     });
 }
 
@@ -446,7 +478,7 @@ void CaptureAdapter::on_save(const msg::SaveRecentPackets& request) {
 // 어떤 경로로 끝나든 마지막에 CaptureEnded 를 정확히 한 번 보내 상태 계층이 OFFLINE 으로 바뀌게 한다.
 /*
  * (앱으로서 설명) 게임 패킷이 앱으로 들어오는 실제 입구. 흐름:
- *   열기(실시간 인터페이스 또는 "file:" pcap 파일) → BPF 필터 → [루프: 패킷 받기 → TCP 파싱 → 최근 50개 보관
+ *   열기(실시간 인터페이스 또는 "file:" pcap 파일) → BPF 필터 → [루프: 패킷 받기 → TCP 파싱
  *   → 역압 대기 → CapturedPacket 발행] → 닫기 → CaptureEnded.
  *   CapturedPacket 에는 capture(세대), frame 번호, 벽시계 시각(time_wall), steady 시각(captured_mono), TCP 필드, payload 가 있다.
  * (개발지식을 위한 설명)
@@ -541,11 +573,6 @@ void CaptureAdapter::run_capture(std::uint64_t capture, std::string interface_na
             packet.ack = segment->ack;
             packet.flags = segment->flags;
             packet.payload = msg::make_bytes(segment->payload);
-            {
-                std::lock_guard lock(recent_mutex_);
-                recent_.push_back(RecentPacket{frame, time_wall, std::move(*segment)});
-                while (recent_.size() > capture_detail::kRecentLimit) recent_.pop_front();  // (개발지식을 위한 설명) 고정 크기 링 버퍼처럼 오래된 것부터 버린다
-            }
             {
                 // 역압: 해석 계층이 확인하지 않은 패킷이 상한만큼이면 확인이나 중지를 기다린다(Python inbox.put 이 막히던 것).
                 // 기다리는 동안 커널 버퍼가 차면 커널이 패킷을 버린다. Python tshark 도 같은 상황에서 같았다.

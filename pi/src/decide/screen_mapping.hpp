@@ -28,7 +28,8 @@ namespace pi::decide {
 
 // kMonsterClickBounds 는 자동 우클릭 최종 좌표가 들어가야 하는 범위(left, top, right, bottom, 양끝 포함)입니다.
 // 게임 영역 가장자리에 UI 가 겹쳐 있어 그 위를 누르면 몬스터 대신 UI 를 누르게 되므로 안쪽으로 좁혔다.
-inline constexpr int kMonsterClickBounds[4] = {250, 75, 1600, 890};  // (언어/문법 설명) inline constexpr 고정 C 배열. {left, top, right, bottom} 순서이고 양끝 포함 범위다.
+// 왼쪽은 초상화 열(x 246~366)을 누르지 않도록 오른쪽 끝에서 여유 34px 를 더 둔 400 이다.
+inline constexpr int kMonsterClickBounds[4] = {400, 75, 1600, 890};  // (언어/문법 설명) inline constexpr 고정 C 배열. {left, top, right, bottom} 순서이고 양끝 포함 범위다.
 
 // kGameViewport 는 레터박스를 뺀 게임 표시 영역입니다(left, top, right, bottom; right·bottom 제외).
 // 이 기준이 아닌 옛 보정은 좌표가 어긋나므로 불러올 때 버린다(decision.__init__).

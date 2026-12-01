@@ -33,15 +33,12 @@
 #include "messages/state.hpp"
 #include "messages/storage.hpp"
 #include "messages/ui.hpp"
+#include "common/input_settings.hpp"
+#include "common/reconnect_settings.hpp"
 #include "ui/inbox.hpp"
 #include "ui/sequence_editor_model.hpp"
 
 namespace pi::ui {
-
-// kVideoModes 는 영상 요청 모드 선택 목록입니다(Python Combobox values 와 같은 순서·문구).
-// 판단 계층이 이 문구 그대로 FPS 정책을 정하므로 문구를 바꾸면 안 된다.
-// (언어/문법 설명) vector 는 constexpr 로 만들 수 없어(동적 할당) inline const 로 둔다. inline 이라 헤더에 정의해도 링크 충돌이 없다.
-inline const std::vector<std::string> kVideoModes = {"자동", "20 FPS", "사진 한 장", "무시"};
 
 // kLogLimit·kLogTrim 은 로그 창 줄 수 한계와 넘었을 때 앞에서 지우는 줄 수입니다.
 // Python 이 Text 위젯이 끝없이 커져 느려지지 않게 600줄을 넘으면 앞 99줄을 지우던 것과 같다.
@@ -94,6 +91,16 @@ struct BattleEditSession {
 };
 
 // BattleTargetFields 는 전투 대상 한 줄의 입력칸(앞쪽 거리·화살표 1회)입니다.
+// InputEditSession 은 입력 설정 탭의 시퀀스 편집 창 하나입니다.
+// 어느 입력(재접속이면 몇 번째 파일)을 고치는지에 따라 저장 경로(입력 설정·포만감.json·재접속 파일)가 달라 함께 기억한다.
+struct InputEditSession {
+    common::InputKind kind;
+    int file_index = 0;
+    std::string title;
+    SequenceEditorModel editor;
+    std::uint64_t save_request = 0;
+};
+
 struct BattleTargetFields {
     std::string lead_px;
     std::string pan_ms;
@@ -130,10 +137,11 @@ public:
     void apply(const msg::LogLine& line);
     void apply(const msg::InterfacesListed& listed);
     void apply(const msg::CommandReply& reply);
-    void apply(const msg::LatestPreview& preview);
     void apply(const msg::FeedStatus& feed);
     void apply(const msg::HidStatus& status);
     void apply(const msg::BattleInputsView& view);
+    void apply(const msg::InputSettingsView& view);
+    void apply(const msg::ReconnectSettingsView& view);
     void apply(const msg::ConfigLoaded& loaded);
     void apply(const msg::JsonFileRead& read);
     void apply(const msg::JsonFileWritten& written);
@@ -177,13 +185,6 @@ public:
     void ble_start();
     void ble_disconnect();
     void test_mouse();
-    // set_video_mode·request_shot 은 영상 요청 모드 선택과 '한 장 요청' 입니다(SetVideoMode).
-    // 한 장 요청은 shot 을 올려 같은 '사진 한 장' 모드에서도 새 요청으로 구분되게 한다. 모드가 같으면 보내지 않는다.
-    void set_video_mode(const std::string& mode);
-    void request_shot();
-    // show_frame 은 '수신 화면 보기' 입니다. 받은 화면이 없으면 오류 창을 띄우고, 있으면 미리보기 창을 연다.
-    // 미리보기는 LatestPreview 로 이미 받고 있으므로 새 요청을 보내지 않는다.
-    void show_frame();
 
     // ---------------------------------------------------------------- 보정 탭
 
@@ -222,6 +223,28 @@ public:
     // close_battle_edit 는 저장하지 않고 편집 창을 닫습니다(창의 X).
     // 편집기는 사본을 고치므로 닫아도 설정이 바뀌지 않는다.
     void close_battle_edit();
+
+    // save_input_priorities 는 입력 설정 탭의 '우선순위 저장' 입니다(SaveInputSettings, 시퀀스는 받은 값 그대로).
+    // 우선순위만 고쳐도 판단 계층이 전체 설정을 다시 검사하게 하려고 설정 전체를 보낸다.
+    void save_input_priorities();
+    // reset_input_priorities 는 화면의 우선순위를 기본값으로 되돌립니다(저장은 '우선순위 저장' 을 눌러야 한다).
+    // 실수로 누른 기본값이 바로 사냥에 적용되지 않게 저장을 따로 둔다.
+    void reset_input_priorities();
+    // open_input_edit 는 입력의 시퀀스 편집 창을 엽니다. 재접속이면 file_index 번째 파일을 읽어 채운다.
+    // 출처마다 처음 값을 가져오는 곳이 달라(받은 설정·포만감·파일) 여기서 나눈다.
+    void open_input_edit(common::InputKind kind, int file_index = 0);
+    // save_input_edit 는 편집 창의 '적용 및 저장' 입니다. 입력 설정·포만감은 판단 계층에, 재접속 파일은 저장 adapter 에 보낸다.
+    // 성공 답이 오면 창을 닫고, 실패하면 열어 둔 채 오류를 보여 편집 내용을 잃지 않게 한다.
+    void save_input_edit();
+    // reset_input_edit 는 편집 중인 시퀀스를 기본값으로 바꿉니다(입력 설정 출처만, 저장은 따로).
+    // 고치다 엉킨 시퀀스를 처음 값으로 되돌리는 길을 둔다.
+    void reset_input_edit();
+    // close_input_edit 는 저장하지 않고 편집 창을 닫습니다.
+    void close_input_edit();
+
+    // save_reconnect_settings 는 재접속 탭의 '재접속 설정 저장' 입니다(SaveReconnectSettings).
+    // 입력칸 문자열을 숫자·목록으로 바꾸고 공용 검사를 먼저 거쳐, 틀린 값은 보내기 전에 이유를 보인다.
+    void save_reconnect_settings();
     // toggle_flag 는 '귓속말 확인 시작/완료'·'본캐 사망/부활' 입니다(SetManualFlag, 값 없이 뒤집기).
     // 패킷으로 확정할 수 없는 상태라 사람이 바꾸지만, 상태의 주인은 상태 계층이므로 명령으로 보낸다.
     void toggle_flag(msg::SetManualFlag::Flag flag);
@@ -278,7 +301,9 @@ public:
     // session_open 은 편집 창(버튼·전투)이 열려 있는지입니다.
     // 열려 있는 동안 메인 창을 비활성으로 그려, 편집 중 같은 버튼을 다시 여는 일을 막는다(Python grab_set).
     // (언어/문법 설명) optional::has_value(): 값이 들어 있으면 true.
-    bool session_open() const { return button_session.has_value() || battle_session.has_value(); }
+    bool session_open() const {
+        return button_session.has_value() || battle_session.has_value() || input_session.has_value();
+    }
 
     // resolve_path 는 편집기 경로 입력을 실제 경로로 바꿉니다(상대 경로는 sequence_dir 기준, 확장자가 없으면 .json).
     // Python 저장 대화상자의 defaultextension='.json' 과 같은 효과를 낸다. 빈 입력이면 빈 문자열.
@@ -304,13 +329,6 @@ public:
 
     std::vector<InterfaceChoice> interfaces;
     std::string selected_interface;   // InterfaceChoice::name
-    std::string server_text;
-    std::string video_mode = "자동";
-    int shot = 0;
-    bool show_frame_window = false;
-    msg::Bytes preview_jpeg;
-    std::int64_t preview_frame_id = 0;
-    std::uint64_t preview_serial = 0;   // 새 미리보기마다 오른다(텍스처 다시 올리기 판단용)
 
     std::string satiety_text = "0";
     std::string offset_text;
@@ -329,6 +347,21 @@ public:
     std::string retreat_gap_text;
     std::string hp_offset_text = "100";
     std::optional<BattleEditSession> battle_session;
+    // 입력 설정 탭: 받은 설정, 화면에서 고치는 우선순위, 포만감.json 시퀀스(없으면 null), 재접속 파일 경로, 편집 창.
+    std::optional<common::InputSettings> input_settings;
+    std::map<common::InputKind, int> input_priority_edits;
+    nlohmann::json input_satiety;
+    std::vector<std::string> input_reconnect_paths;
+    std::optional<InputEditSession> input_session;
+    // 재접속 탭: 받은 설정과 입력칸(스크립트 명령은 한 줄에 인자 하나).
+    std::optional<common::ReconnectSettings> reconnect_settings;
+    bool reconnect_enabled = false;
+    std::string reconnect_interval_text;
+    std::string reconnect_sequence_1;
+    std::string reconnect_sequence_2;
+    std::string reconnect_command_text;
+    std::string reconnect_photo_delay_text;
+    std::string reconnect_login_delay_text;
 
     SequenceEditorModel free_editor;   // 시퀀스 탭의 자유 편집기(실행 가능), 시퀀스 만들기 창
     std::string sequence_dir;
@@ -364,9 +397,6 @@ private:
     // popup 은 알림 창 하나를 줄 세웁니다(한 번에 하나씩 보인다).
     // 여러 오류가 한꺼번에 나도 사용자가 차례로 확인하게 한다.
     void popup(std::string title, std::string text, bool error = true);
-    // publish_video_mode 는 지금 영상 모드·shot 을 SetVideoMode 로 보냅니다.
-    // 판단 계층이 영상 요청 정책을 UI 의 선택으로 정하기 때문이다.
-    void publish_video_mode();
     // refresh_battle_fields 는 받은 전투 입력 설정으로 입력칸을 다시 채웁니다(저장·다시 읽기 때마다).
     // 저장이 끝난 값이 화면에 그대로 보이게 하려는 것이다.
     void refresh_battle_fields();

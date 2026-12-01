@@ -861,7 +861,8 @@ def decode(raw, direction, port, player_id=None):
         result = dict(kind="shop_sale_candidate", amount_candidate=amount, slot_raw=slot,
                       first_raw=first, token_raw=token, complete=False)
     # 0x03F8: 엔티티 컨테이너. 헤더 u16 4개(엔티티 수, id 수, 꼬리 수, 헤더) + id 목록 + 엔티티 구간 + 12바이트 꼬리.
-    # 엔티티 구간이 정확히 22바이트 × 수이고 모두 몬스터 type 이면 압축 엔티티 레코드로 읽는다.
+    # 엔티티 구간이 정확히 22바이트 × 수이면 압축 엔티티 레코드로 읽는다. type 이 몬스터·유저인 레코드만 넣는다.
+    # 예전에는 하나라도 몬스터가 아니면 전부 버려, 유저·NPC 가 섞인 컨테이너의 몬스터가 모두 유형 미분류로 남았다.
     elif opcode == 0x03F8 and len(body) >= 8:
         entities, id_count, tail_count, header = struct.unpack_from("<4H", body)
         end = 8 + 2 * id_count
@@ -872,8 +873,9 @@ def decode(raw, direction, port, player_id=None):
                       ids_raw=[v for (v,) in struct.iter_unpack("<H", body[8:end])],
                       tail_count_candidate=tail_count, header_raw=header, complete=False)
         if entities and tail_start - end == entities * 22:
-            offsets = range(end, tail_start, 22)
-            if all(body[offset + 8] in MONSTER_TYPE_CANDIDATES for offset in offsets):
+            offsets = [offset for offset in range(end, tail_start, 22)
+                       if body[offset + 8] in MONSTER_TYPE_CANDIDATES or body[offset + 8] in (0x42, 0x43)]
+            if offsets:
                 result["compact_entities"] = []
                 for offset in offsets:
                     ident, x, y, code = struct.unpack_from("<IHHB", body, offset)

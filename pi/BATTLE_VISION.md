@@ -26,6 +26,7 @@
 | Pattern(배치 확정 전) | `analyze_roi` → 맞으면 `observe_camera`(내 방향+상대 방향의 어두운 점 보충) | `pattern`(배치 문구·me·others·아군 점), `camera`, 또는 `예외 패턴 · <사유>` |
 | Camera(전투 중) | `observe_camera`(네 방향 모두 어두운 점 보충) + `observe_battle_scene` | `camera`, `scene`, `미니맵 추적 중`/`흰 사각형 미검출` |
 | Retreat(퇴각 중) | `observe_camera`(보충 없음) + `detect_retreat_overlay` | `camera`, `retreat` |
+| Portraits(전투 밖 초상화 확인) | `read_portraits`: 12칸마다 아래 테두리 대비(≥ 18)로 보임을 보고, 보이는 칸의 가운데 사각형(가로·세로 절반) 회색조 평균 밝기를 잰다. 16:9 이면 1280×720 으로 줄여 읽는다 | `portraits`(`msg::PortraitReading.brightness`). 생사 판정은 판단 계층(`Hunter`, `darkened_portraits`)이 기준값과 비교해 한다 |
 
 같은 ROI 에서 흰 사각형 후보와 마름모 내부를 한 번만 계산해 나눠 쓴다(`MinimapCache`).
 

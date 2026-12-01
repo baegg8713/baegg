@@ -416,3 +416,47 @@ TEST_CASE("ui view carries the status header and input state at ten hertz") {
     f.tick(1.1);
     CHECK(f.views.size() == count + 1);
 }
+
+// (앱으로서 설명) 입력 설정 저장은 검사를 통과하면 파일로 저장하고 바로 적용하며, 포만감 시퀀스도 함께 저장한다.
+TEST_CASE("saving input settings validates, stores and applies them") {
+    EngineFixture f;
+    bus::Recorder<msg::InputSettingsView> views{f.bus};
+    const json data = json::parse(R"({"priorities": {"satiety": 6}, "sequences": {"login_tab": [{"keyboard": "t"}]}})");
+    const json satiety = json::parse(R"([{"keyboard": "i"}, {"wait": 300}, {"keyboard": "i"}])");
+
+    const auto reply = f.command(msg::SaveInputSettings{0, data, satiety});
+
+    REQUIRE(reply.ok);
+    CHECK(f.engine.input_settings().priority(common::InputKind::Satiety) == 6);
+    CHECK(f.engine.input_settings().steps(common::InputKind::LoginTab) == json::parse(R"([{"keyboard": "t"}])"));
+    REQUIRE(f.saves.size() == 2);
+    CHECK(f.saves.messages[0].name == msg::ConfigName::SatietySequence);
+    CHECK(f.saves.messages[0].data == satiety);
+    CHECK(f.saves.messages[1].name == msg::ConfigName::InputSettings);
+    CHECK(f.saves.messages[1].data["priorities"]["satiety"] == 6);
+    REQUIRE_FALSE(views.empty());
+    CHECK(views.last().settings["priorities"]["satiety"] == 6);
+}
+
+// (앱으로서 설명) 틀린 입력 설정은 거절하고 지금 설정·파일을 바꾸지 않는다.
+TEST_CASE("invalid input settings are refused without changing anything") {
+    EngineFixture f;
+
+    const auto reply = f.command(msg::SaveInputSettings{0, json::parse(R"({"priorities": {"satiety": 12}})"), json()});
+
+    CHECK_FALSE(reply.ok);
+    CHECK(f.engine.input_settings().priority(common::InputKind::Satiety) == 1);
+    CHECK(f.saves.empty());
+}
+
+// (앱으로서 설명) 읽은 입력 설정 파일이 틀리면 기본값으로 돌아가고 이유를 로그에 남긴다.
+TEST_CASE("broken input settings file falls back to the defaults with a log line") {
+    EngineFixture f;
+    f.engine.input_settings().priorities[common::InputKind::Satiety] = 5;
+
+    f.bus.publish(msg::ConfigLoaded{msg::ConfigName::InputSettings, true, json::parse(R"({"priorities": 3})"), ""});
+    f.bus.dispatch();
+
+    CHECK(f.engine.input_settings().priority(common::InputKind::Satiety) == 1);
+    CHECK(f.logged("입력 설정 읽기 실패 · 기본값 사용 · priorities 는 객체여야 합니다."));
+}

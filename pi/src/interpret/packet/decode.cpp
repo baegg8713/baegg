@@ -687,18 +687,16 @@ DecodeOutput decode_s2c_8000(ByteView raw, std::optional<std::uint32_t> player_i
         result["ids_raw"] = std::move(ids);
         result["tail_count_candidate"] = tail_count;
         result["header_raw"] = header;
+        // 엔티티 구간이 정확히 22바이트 × 수이면 압축 엔티티 레코드로 읽고, type 이 몬스터·유저인 레코드만 넣는다.
+        // 예전에는 하나라도 몬스터가 아니면 전부 버려, 유저·NPC 가 섞인 컨테이너의 몬스터가 모두 유형 미분류로 남았다.
         if (entities && tail_start - end == static_cast<std::int64_t>(entities) * 22) {
-            bool all_monsters = true;
+            Json compact = Json::array();
             for (std::int64_t offset = end; offset < tail_start; offset += 22) {
-                all_monsters = all_monsters && is_monster_type(body[static_cast<std::size_t>(offset) + 8]);
-            }
-            if (all_monsters) {
-                Json compact = Json::array();
-                for (std::int64_t offset = end; offset < tail_start; offset += 22) {
+                const std::uint8_t type = body[static_cast<std::size_t>(offset) + 8];
+                if (is_monster_type(type) || type == 0x42 || type == 0x43)
                     compact.push_back(entity_record(static_cast<std::size_t>(offset), 22, body));
-                }
-                result["compact_entities"] = std::move(compact);
             }
+            if (!compact.empty()) result["compact_entities"] = std::move(compact);
         }
     } else if (opcode == 0x7535 && n == 700 && equals(sub(body, 0, 4), {0xB0, 0, 0, 0})) {
         result = obj("secondary_login_screen_candidate");

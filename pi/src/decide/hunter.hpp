@@ -5,7 +5,7 @@
  *   (1) 5분간 전투가 없으면 정체 복구(Esc → 2초 → Esc → 250ms → 포만감 시퀀스)
  *   (2) 포만감이 낮으면 확률 추첨 후 포만감 회복 시퀀스(포만감.json)
  *   (3) 전투모드 준비: 전투모드 패킷이 안 오면 A(3초 간격), 확인되면 F 한 번
- *   (4) 가장 가까운 같은 유형 몬스터를 우클릭(0.70~0.80초 간격) → 서버가 전투로 전환 → 전투는 BattleCamera 담당.
+ *   (4) 가장 가까운 같은 유형 몬스터를 우클릭(0.9~1.1초 간격) → 서버가 전투로 전환 → 전투는 BattleCamera 담당.
  * (개발지식을 위한 설명) (1) 의존성 주입: InputPort(입력 통로)와 Random(난수)을 생성자로 받아 버스·HID·실제 난수 없이
  *   테스트합니다. (2) 비동기 결과 처리: 제출 → id 를 받아 둠(future_id_) → HID 가 끝나면 deliver 로 결과 도착
  *   → 다음 tick 에서 결과를 "거두어" 후속 상태를 바꿉니다(Python Future 를 흉내 낸 단순 상태 머신).
@@ -21,9 +21,11 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
+#include "common/input_settings.hpp"
 #include "decide/input_port.hpp"  // (개발지식을 위한 설명) input_port.hpp: Hunter 가 아는 유일한 "밖" - 제출/취소 함수만 있는 추상 통로.
 #include "decide/random.hpp"
 #include "messages/frame.hpp"
@@ -41,22 +43,30 @@ inline constexpr double kFieldIdleSeconds = 300;
 // A 는 전투모드를 켜고 끄는 키로 보여, 패킷 확인 전에 연타하면 켰다 껐다를 반복할 수 있다.
 inline constexpr double kModeRetrySeconds = 3;
 // kClickIntervalSeconds·kClickJitterSeconds 는 자동 우클릭 제출 간격의 평균과 ± 폭(초)입니다.
-// 0.70~0.80초에서 매번 균등 추첨해 고정 주기를 피한다.
-inline constexpr double kClickIntervalSeconds = .75;  // (언어/문법 설명) .75 = 0.75. inline constexpr 로 헤더에 상수를 정의.
-inline constexpr double kClickJitterSeconds = .05;
+// 0.9~1.1초에서 매번 균등 추첨한다(사용자 요청). 고정 주기를 피하면서 전투 진입이 서버에 반영될 시간을 넉넉히 준다.
+inline constexpr double kClickIntervalSeconds = 1.0;
+inline constexpr double kClickJitterSeconds = .1;
 
-/*
- * (앱으로서 설명) 아래 두 함수는 시퀀스(HID 입력 단계 목록)를 JSON 으로 만듭니다. 시퀀스 형식은 사용자가 편집기로 만드는
- *   포만감.json 과 같아서(예: [{"keyboard":"f"}], [{"wait":2000}]) 하나의 검증·실행 경로(common::validate_sequence → HID)를 탑니다.
- */
-// combat_setup_sequence 는 전투모드 확인 뒤 한 번 누르는 키(F) 시퀀스입니다.
-// 전투모드 확인 후 F 를 눌러야 몬스터 선택을 시작한다(README). 전투모드 epoch 마다 한 번만 보낸다.
-nlohmann::json combat_setup_sequence();
+// kPortraitDarkRatio 는 초상화 밝기가 기준값의 이 비율 아래로 떨어지면 사망으로 보는 값입니다.
+// 죽은 캐릭터의 초상화는 기준의 0.52~0.66배로 어두워지고(F_image 12칸), 산 초상화는 1배 근처라 그 사이로 정했다.
+inline constexpr double kPortraitDarkRatio = .8;
+// kPortraitMinBaseline 은 기준으로 쓸 수 있는 최소 밝기(0~255)입니다. 기준이 이보다 낮은 칸은 판정하지 않습니다.
+// 원래 아주 어두운 초상화는 잡음만으로 비율이 크게 흔들려 오진하기 쉽다(F_image 에서 가장 어두운 칸 118).
+inline constexpr double kPortraitMinBaseline = 30;
+// kPortraitSettleSeconds 는 포만감 시퀀스가 끝난 뒤 초상화를 읽기 전까지 기다리는 시간(초)입니다.
+// 포만감 시퀀스가 죽은 캐릭터를 살려도 초상화가 밝아지기까지 짧은 시간이 걸려, 바로 읽으면 어두운 초상화를 기준으로 삼을 수 있다.
+inline constexpr double kPortraitSettleSeconds = 1.0;
+// A·F·5분 복구 앞부분·본캐 사망 회복 앞부분·우클릭 형태는 입력 설정(common::InputSettings)에서 읽는다.
+// 기본값과 그 이유는 common/input_settings.cpp 의 default_input_steps 에 있다.
+
+// notification_sequence 는 거절 14 공지 입력 시퀀스입니다(결과.txt 의 첫 줄을 채팅창에 입력).
+// 공지 문구는 외부 후처리(stprocess.py)가 매번 새로 만들어, 실행할 때마다 파일을 다시 읽는다.
 nlohmann::json notification_sequence();
 
-// field_recovery_prefix 는 필드 정체 복구 때 포만감 시퀀스 앞에 붙이는 입력(Esc → 2초 → Esc → 250ms)입니다.
-// 열린 창·메뉴가 클릭을 가로막아 사냥이 멈춘 상태를 풀려는 것으로 보인다.
-nlohmann::json field_recovery_prefix();
+// darkened_portraits 는 기준값(모두 살아 있을 때)보다 밝기가 크게 떨어진 칸 번호를 돌려줍니다(0 이 본캐).
+// 초상화마다 원래 밝기가 달라 고정 문턱으로는 어두운 그림을 죽음으로 오진하므로, 칸마다 자기 기준과 비교한다.
+// 기준이 없거나 낮은 칸, 지금 보이지 않는 칸은 판정하지 않는다.
+std::vector<int> darkened_portraits(const msg::PortraitReading& baseline, const msg::PortraitReading& current);
 
 /*
  * (앱으로서 설명) "같은 캐릭터인가"를 판단하는 키. 캡처를 다시 시작하거나(재연결), 다른 세션·다른 캐릭터로 바뀌면
@@ -80,7 +90,7 @@ struct CharacterKey {
 // FieldAction 은 진행 중 제출의 종류입니다(Python field_action, 우클릭이면 None).
 // 결과를 거둘 때 종류에 따라 전투모드 준비 완료·포만감 처리 같은 후속 상태를 바꾼다.
 struct FieldAction {
-    enum class Kind { Mode, Prepare, Feed, Recovery, PortraitRecovery } kind = Kind::Mode;
+    enum class Kind { Mode, Prepare, Feed, Recovery, PortraitRecovery, BaselineFeed } kind = Kind::Mode;
     int epoch = 0;   // Prepare 일 때 F 를 보낸 전투모드 epoch
 };
 
@@ -100,7 +110,8 @@ class Hunter {
 public:
     // Hunter 는 입력 통로와 난수 원천을 받아 꺼진 상태로 시작합니다.
     // 버스·HID 를 모르고 통로로만 입력을 내야 엔진 없이 테스트할 수 있어 둘 다 주입받는다.
-    Hunter(InputPort& port, Random& random);  // (언어/문법 설명) 참조 인자: 호출자가 가진 객체를 빌려 쓴다. Hunter 보다 그 객체들이 오래 살아야 한다(엔진이 보장).
+    // inputs 는 입력 설정(엔진이 소유)이고, 시퀀스를 낼 때마다 읽어 UI 에서 바꾼 값이 다음 입력부터 반영된다.
+    Hunter(InputPort& port, Random& random, const common::InputSettings& inputs);  // (언어/문법 설명) 참조 인자: 호출자가 가진 객체를 빌려 쓴다. Hunter 보다 그 객체들이 오래 살아야 한다(엔진이 보장).
 
     // tick 은 지난 제출 결과를 거두고 필드 조건을 확인한 뒤 필요한 입력 하나를 제출합니다.
     // 한 틱에 최대 한 건만 제출하고, 우선순위는 5분 복구 → 포만감 → 전투모드 준비 → 우클릭이다.
@@ -131,12 +142,21 @@ public:
     // 사용자가 편집기로 바꾼 파일을 다음 사용부터 반영하려고 ConfigLoaded 로 받은 최신 내용을 쓴다.
     nlohmann::json satiety_sequence() const;
 
+    // request_portraits 는 다음 틱부터 초상화를 다시 확인하게 합니다(now 이후에 요청한 프레임만 쓴다).
+    // 전투 종료·캐릭터 변경처럼 누가 죽었을 수 있는 시점마다 엔진이 부른다.
     void request_portraits(double now);
-    bool portraits_confirmed = false;
+    // reset_portrait_baseline 은 초상화 기준값을 버려, 다음 확인이 포만감 시퀀스 → 기준 저장부터 다시 하게 합니다.
+    // 접속·캐릭터 변경·자동 사냥 시작처럼 부대 구성이나 생사를 모르는 시점에는 이전 기준과 비교할 수 없다.
+    void reset_portrait_baseline();
+    // awaiting_portraits 는 지금 초상화 프레임이 필요한지 돌려줍니다.
+    // 엔진이 이 값으로 초상화 판독 모드를 켜고, 받은 판독을 hunter 에 넘길지 정한다.
+    bool awaiting_portraits(double now) const;
     bool checking_portraits = false;
     bool toggled_portraits = false;
     double portraits_after = 0;
-    std::optional<msg::PortraitStatus> portraits;
+    std::optional<msg::PortraitReading> portraits;
+    std::optional<msg::PortraitReading> portrait_baseline;   // 모두 살아 있을 때 읽은 칸별 밝기
+    bool baseline_fed = false;                                // 기준을 읽기 전 포만감 시퀀스를 마쳤는지
     bool enabled = false;
     double next_click = 0;              // 다음 우클릭을 제출할 수 있는 monotonic
     double next_candidate_log = 0;      // 후보 없음 사유를 다시 로그로 남길 monotonic(2초 간격)
@@ -164,13 +184,15 @@ public:
 private:
     // submit_field·prepare_field·recover_satiety 는 Python 같은 이름의 메서드입니다(우클릭이 아닌 준비·회복 입력).
     // 결과를 거둘 때 종류(FieldAction)에 따라 후속 상태를 바꾸므로 제출과 종류 기록을 한 곳에서 한다.
-    std::string submit_field(const nlohmann::json& sequence, FieldAction action, const std::string& text);
+    std::string submit_field(common::InputKind kind, const nlohmann::json& sequence, FieldAction action,
+                             const std::string& text);
     std::optional<std::string> prepare_field(const msg::StateSnapshot& state, const HidReadiness& status,
                                              double monotonic);
     std::optional<std::string> recover_satiety(const std::optional<int>& satiety, const HidReadiness& status);
 
     InputPort& port_;  // (언어/문법 설명) 참조 멤버(T&): 생성 때 한 번 묶이면 다른 객체로 바꿀 수 없고 null 이 될 수 없다. 반드시 초기화 리스트에서 초기화.
     Random& random_;
+    const common::InputSettings& inputs_;
     std::optional<std::int64_t> future_id_;
     std::optional<msg::SequenceResult> future_result_;
 };

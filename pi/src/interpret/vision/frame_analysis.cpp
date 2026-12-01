@@ -112,6 +112,59 @@ std::string join_directions(const std::vector<int>& directions) {
     return text;
 }
 
+// kPortraitLeft 는 초상화 칸의 왼쪽 끝 x, kPortraitFirstBottom·kPortraitPitch 는 첫 칸 아래 테두리 y 와 칸 간격입니다(frame 픽셀).
+// 초상화는 일반 필드 왼쪽 위에 항상 같은 자리에 그려져 고정 좌표로 읽는다(1920 기준 x 246~366, y 8~690).
+constexpr int kPortraitLeft = 164;
+constexpr double kPortraitFirstBottom = 36;
+constexpr double kPortraitPitch = 38.55;
+
+// kPortraitEdgeMin 은 칸 아래 테두리에서 위아래 줄 밝기 차가 이보다 커야 그 칸이 보인다고 보는 값입니다.
+// 초상화 패널을 끄면 그 자리에 지형이 보여 테두리 대비가 18 아래로 떨어진다(F_image 비활성화 화면 최대 13.7).
+constexpr double kPortraitEdgeMin = 18;
+
+// portrait_bottom 은 slot 번째 칸의 아래 테두리 y 입니다.
+// 칸 간격이 소수라 반올림 위치를 한 곳에서만 계산해 테두리 검사와 색 사각형이 같은 칸을 보게 한다.
+int portrait_bottom(int slot) { return cvRound(kPortraitFirstBottom + slot * kPortraitPitch); }
+
+// portrait_center 는 slot 번째 초상화의 가운데 사각형(가로·세로 절반, 넓이 1/4)입니다.
+// 가장자리의 테두리·배경·HP바가 섞이지 않고 얼굴 그림만 보도록 가운데만 쓴다. 본캐(0번) 칸은 80×30, 나머지는 68×25 다.
+cv::Rect portrait_center(int slot) {
+    const int width = slot == 0 ? 80 : 68;
+    const int height = slot == 0 ? 30 : 25;
+    const int top = portrait_bottom(slot) - height;
+    return {kPortraitLeft + width / 4, top + height / 4, width / 2, height / 2};
+}
+
+// portrait_visible 은 slot 번째 칸의 아래 테두리가 보이는지 돌려줍니다.
+// 어두워진(사망) 초상화도 테두리는 남아, 칸이 있는지는 밝기가 아니라 테두리 대비로 정한다.
+bool portrait_visible(const cv::Mat& view, int slot) {
+    const int bottom = portrait_bottom(slot);
+    double edge = 0;
+    for (int y = bottom - 3; y <= bottom + 1; ++y) {
+        const auto diff = cv::mean(view(cv::Rect(168, y, 60, 1))) - cv::mean(view(cv::Rect(168, y + 1, 60, 1)));
+        edge = std::max(edge, (diff[0] + diff[1] + diff[2]) / 3);
+    }
+    return edge >= kPortraitEdgeMin;
+}
+
+// brightness 는 사각형의 회색조(BGR → Y) 평균 밝기입니다.
+// 죽은 캐릭터의 초상화는 대화상자와 별개로 초상화만 어두워진다(F_image 활성화 → 활성화_사망 칸별 0.52~0.66배,
+// 같은 화면의 상단 메뉴는 0.98배). 그래서 생사를 밝기로 가린다.
+double brightness(const cv::Mat& view, const cv::Rect& rect) {
+    cv::Mat gray;
+    cv::cvtColor(view(rect), gray, cv::COLOR_BGR2GRAY);
+    return cv::mean(gray)[0];
+}
+
+// read_portraits 는 12칸 각각의 보임 여부와 가운데 사각형 밝기를 읽습니다.
+// 산·죽음 판정은 칸별 기준값이 있어야 하므로 여기서는 재기만 하고 판단 계층(Hunter)이 비교한다.
+msg::PortraitReading read_portraits(const cv::Mat& view) {
+    msg::PortraitReading reading;
+    for (int slot = 0; slot < msg::kPortraitSlots; ++slot)
+        if (portrait_visible(view, slot)) reading.brightness[slot] = brightness(view, portrait_center(slot));
+    return reading;
+}
+
 }  // namespace
 
 // (언어/문법 설명) enum class 에 대한 switch. 모든 값을 case 로 나열하면 값이 추가될 때 컴파일러(-Wall)가 누락을 경고해 준다
@@ -188,50 +241,7 @@ FrameAnalysis classify_decoded(const cv::Mat& frame, msg::ReadingMode mode) {
         else if (std::abs(double(frame.cols)/frame.rows - 16.0/9.0) < 0.01)
             cv::resize(frame, view, cv::Size(1280,720), 0, 0, cv::INTER_AREA);
         else { result.detail = kResolutionReason; return result; }
-        auto status = msg::PortraitStatus::Hidden;
-        bool missing_slot = false;
-        for (int slot = 0; slot < 12; ++slot) {
-            const int boundary = cvRound(36 + slot * 38.55);
-            double edge = 0;
-            for (int y = boundary-3; y <= boundary+1; ++y) {
-                const auto diff = cv::mean(view(cv::Rect(168,y,60,1))) -
-                                  cv::mean(view(cv::Rect(168,y+1,60,1)));
-                edge = std::max(edge, (diff[0]+diff[1]+diff[2])/3);
-            }
-            if (edge < 18) {
-                missing_slot = true;
-                continue;
-            }
-            if (slot > 0 && status == msg::PortraitStatus::Hidden) {
-                status = msg::PortraitStatus::LeaderDead;
-                break;
-            }
-            if (missing_slot) status = msg::PortraitStatus::MemberDead;
-            bool hp = false;
-            for (int y = boundary+1; y <= boundary+4; ++y) {
-                int red = 0;
-                for (int x = 165; x < 185; ++x) {
-                    const auto pixel = view.at<cv::Vec3b>(y,x);
-                    red += pixel[2] > 145 && pixel[2] > pixel[1]+75 && pixel[2] > pixel[0]+75;
-                }
-                hp |= red >= 2;
-            }
-            // Dead portraits are dimmed as well as missing their HP strip.
-            // A bright face with very little red HP still represents a living character.
-            int highlights = 0;
-            const cv::Rect face(167,boundary-28,60,24);
-            for (int y = face.y; y < face.br().y; ++y) {
-                for (int x = face.x; x < face.br().x; ++x) {
-                    const auto pixel = view.at<cv::Vec3b>(y,x);
-                    highlights += std::max({pixel[0],pixel[1],pixel[2]}) >= 215;
-                }
-            }
-            const bool dead = !hp && highlights < face.area()/25;
-            if (dead && slot == 0) { status = msg::PortraitStatus::LeaderDead; break; }
-            if (dead) status = msg::PortraitStatus::MemberDead;
-            else if (slot == 0) status = msg::PortraitStatus::Alive;
-        }
-        result.portraits = status;
+        result.portraits = read_portraits(view);
         result.detail = "일반 필드 초상화 확인";
         return result;
     }

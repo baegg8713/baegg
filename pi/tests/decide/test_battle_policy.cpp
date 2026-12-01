@@ -152,7 +152,8 @@ TEST_CASE("rejection 14 pauses automation and restores it after processing") {
     f.state.rejected = true;
     f.publish_state();
     CHECK(f.engine.rejection_paused());
-    CHECK(f.cancels.size() == 1);
+    // 실행 중인 입력이 없으므로 취소 신호를 보내지 않는다(취소는 실행 중인 입력의 id 를 지정한다).
+    CHECK(f.cancels.empty());
     CHECK_FALSE(f.engine.hunter().enabled);
     CHECK(f.reason_requests.empty());
     f.tick(100.999);
@@ -248,6 +249,10 @@ TEST_CASE("one login sends Tab once and counts only its confirmed retreats") {
     packet.unix_s = 100;
     f.publish_state(packet);
     f.tick(100);
+    // 접속하면 자동 사냥이 켜지며 초상화 기준을 잡기 전 포만감 시퀀스를 한 번 보낸다.
+    REQUIRE(f.submits.size() == 1);
+    CHECK(f.submits.last().steps == f.engine.hunter().satiety_sequence());
+    f.finish(ok_result());
     for (int number = 1; number <= 2; ++number) {
         const double start = 100 + 10 * number;
         f.state.battle_number = number;
@@ -286,6 +291,75 @@ TEST_CASE("one login sends Tab once and counts only its confirmed retreats") {
     CHECK(summaries.last().abnormal == 1);
 }
 
+namespace {
+
+void login_and_enter_battle(EngineFixture& f) {
+    f.hid(true, true, true);
+    msg::StateCause packet;
+    packet.unix_s = 100;
+    f.publish_state(packet);
+    f.tick(100);
+    f.finish(ok_result());
+    f.state.battle_number = 1;
+    f.state.battle_entered_mono = 110;
+    f.state.battle = true;
+    f.publish_state();
+}
+
+}  // namespace
+
+// (앱으로서 설명) 접속 후 첫 전투에서 Tab 이 끝나고 0.3초가 지나기 전에는 패턴 판독을 요청하지 않는다.
+TEST_CASE("login tab holds pattern reading until the tab finishes and settles") {
+    EngineFixture f;
+    login_and_enter_battle(f);
+    f.tick(110);
+    REQUIRE(f.submits.last().steps == json::array({json{{"keyboard", "tab"}}}));
+    f.tick(110.1);
+    CHECK(f.engine.frame_policy().mode == msg::ReadingMode::None);
+    f.finish(ok_result());
+    f.tick(110.2);
+    CHECK(f.engine.frame_policy().mode == msg::ReadingMode::None);
+    f.tick(110.6);
+    CHECK(f.engine.frame_policy().mode == msg::ReadingMode::Pattern);
+}
+
+// (앱으로서 설명) 전투가 시작될 때 사냥 시퀀스가 실행 중이면 busy 로 기다리지 않고, 그것을 취소한 결과가 오자마자 Tab 을 보낸다.
+TEST_CASE("login tab preempts a running hunter sequence at battle start") {
+    EngineFixture f;
+    f.hid(true, true, true);
+    msg::StateCause packet;
+    packet.unix_s = 100;
+    f.publish_state(packet);
+    f.tick(100);
+    REQUIRE(f.submits.size() == 1);
+    const auto feed = f.submits.last().id;
+    f.state.battle_number = 1;
+    f.state.battle_entered_mono = 110;
+    f.state.battle = true;
+    f.publish_state();
+    f.tick(110);
+    CHECK(f.submits.size() == 1);
+    REQUIRE_FALSE(f.cancels.empty());
+    CHECK(f.cancels.last().id == feed);
+    f.finish(result(msg::SequenceStatus::Cancelled), feed);
+    REQUIRE(f.submits.size() == 2);
+    CHECK(f.submits.last().steps == json::array({json{{"keyboard", "tab"}}}));
+    CHECK(f.submits.last().owner == msg::InputOwner::Battle);
+}
+
+// (앱으로서 설명) Tab 입력이 실패하면 같은 접속에서 Tab 을 다시 누른다.
+TEST_CASE("failed login tab is sent again") {
+    EngineFixture f;
+    login_and_enter_battle(f);
+    f.tick(110);
+    REQUIRE(f.submits.last().steps == json::array({json{{"keyboard", "tab"}}}));
+    const auto before = f.submits.size();
+    f.finish(failed_result());
+    f.tick(110.1);
+    REQUIRE(f.submits.size() == before + 1);
+    CHECK(f.submits.last().steps == json::array({json{{"keyboard", "tab"}}}));
+}
+
 TEST_CASE("local rejection test starts the photo workflow and emits a separate alarm") {
     EngineFixture f;
     bus::Recorder<msg::RejectionAlarm> alarms{f.bus};
@@ -303,6 +377,25 @@ TEST_CASE("local rejection test starts the photo workflow and emits a separate a
     CHECK(alarms.size() == 2);
 }
 
+namespace {
+
+// 재접속 설정을 읽은 것처럼 엔진에 넣는다(경로는 절대 경로라 기준 디렉터리와 상관없다).
+void load_reconnect(EngineFixture& f, json settings) {
+    f.bus.publish(msg::ConfigLoaded{msg::ConfigName::Reconnect, true, std::move(settings), ""});
+    f.bus.dispatch();
+}
+
+json reconnect_json(double photo_delay = 0, double login_delay = 0) {
+    return json{{"interval_seconds", 60},
+                {"sequence_1", "/r/1.json"},
+                {"sequence_2", "/r/2.json"},
+                {"command", {"python3", "test.py"}},
+                {"photo_delay_seconds", photo_delay},
+                {"login_delay_seconds", login_delay}};
+}
+
+}  // namespace
+
 TEST_CASE("reconnect waits for logout, fresh snapshot and script success before login input") {
     EngineFixture f;
     f.hid(true, true, true);
@@ -310,8 +403,13 @@ TEST_CASE("reconnect waits for logout, fresh snapshot and script success before 
     f.engine.mapping().y_coeff = std::array<double, 3>{0, 5, 400};
     auto step = json::array({json{{"keyboard", "g"}}});
     int first_reads = 0, second_reads = 0;
-    f.engine.configure_reconnect(60, [&] { ++first_reads; return step; },
-        [&] { ++second_reads; return step; }, {"python3", "test.py"});
+    f.engine.set_reconnect_reader(
+        [&](const std::string& path) {
+            ++(path == "/r/1.json" ? first_reads : second_reads);
+            return step;
+        },
+        "/pi");
+    load_reconnect(f, reconnect_json());
     bus::Recorder<msg::RequestReconnectFrame> photos{f.bus};
     bus::Recorder<msg::ProcessReconnectFrame> scripts{f.bus};
     f.tick(10);
@@ -320,36 +418,107 @@ TEST_CASE("reconnect waits for logout, fresh snapshot and script success before 
     f.publish_state(cause);
     f.tick(11);
     REQUIRE(f.engine.hunter().enabled);
-    CHECK(first_reads == 0);
-    f.tick(70);
+    // 접속하면 자동 사냥이 켜지며 초상화 기준을 잡기 전 포만감 시퀀스를 한 번 보낸다.
     REQUIRE(f.submits.size() == 1);
+    CHECK(f.submits.last().steps == f.engine.hunter().satiety_sequence());
+    f.finish(ok_result());
+    f.tick(12);
+    CHECK(first_reads == 0);
+    f.tick(72);
+    REQUIRE(f.submits.size() == 2);
     CHECK(first_reads == 1);
     CHECK(photos.empty());
     f.finish(ok_result());
+    f.tick(72.01);
     REQUIRE(photos.size() == 1);
     msg::FrameReceived frame;
     frame.reconnect = photos.last().id;
     frame.game_visible = true;
     frame.jpeg = msg::make_bytes({1, 2});
     f.bus.publish(frame);
-    f.tick(71);
+    f.tick(73);
     REQUIRE(scripts.size() == 1);
-    CHECK(f.submits.size() == 1);
+    CHECK(scripts.last().command == std::vector<std::string>{"python3", "test.py"});
+    CHECK(f.submits.size() == 2);
     CHECK(second_reads == 0);
     step = json::array({json{{"keyboard", "e"}}});
     SECTION("script failure stops before reading the next sequence") {
         f.bus.publish(msg::ReconnectScriptFinished{photos.last().id, false});
-        f.tick(72);
+        f.tick(74);
         CHECK(second_reads == 0);
-        CHECK(f.submits.size() == 1);
+        CHECK(f.submits.size() == 2);
     }
     SECTION("script success loads the updated sequence") {
         f.bus.publish(msg::ReconnectScriptFinished{photos.last().id, true});
-        f.tick(72);
-        REQUIRE(f.submits.size() == 2);
+        f.tick(74);
+        REQUIRE(f.submits.size() == 3);
         CHECK(second_reads == 1);
         CHECK(f.submits.last().steps == step);
     }
+}
+
+// (앱으로서 설명) 시퀀스 1 뒤 사진 전 대기, 스크립트 뒤 시퀀스 2 전 대기를 설정한 만큼 지킨다.
+TEST_CASE("reconnect waits the configured delays before the photo and before sequence 2") {
+    EngineFixture f;
+    f.hid(true, true, true);
+    f.engine.set_reconnect_reader([](const std::string&) { return json::array({json{{"keyboard", "g"}}}); }, "/pi");
+    load_reconnect(f, reconnect_json(2, 3));
+    bus::Recorder<msg::RequestReconnectFrame> photos{f.bus};
+    f.tick(10);
+    msg::StateCause cause;
+    cause.unix_s = 100;
+    f.publish_state(cause);
+    f.tick(11);
+    f.finish(ok_result());
+    f.tick(12);
+    f.tick(72);
+    REQUIRE(f.submits.size() == 2);
+    f.finish(ok_result());
+    f.tick(73.9);
+    CHECK(photos.empty());
+    f.tick(74.1);
+    REQUIRE(photos.size() == 1);
+    msg::FrameReceived frame;
+    frame.reconnect = photos.last().id;
+    frame.game_visible = true;
+    frame.jpeg = msg::make_bytes({1, 2});
+    f.bus.publish(frame);
+    f.tick(75);
+    f.bus.publish(msg::ReconnectScriptFinished{photos.last().id, true});
+    f.tick(77.9);
+    CHECK(f.submits.size() == 2);
+    f.tick(78.1);
+    CHECK(f.submits.size() == 3);
+}
+
+// (앱으로서 설명) 재접속 설정을 저장하면 검사 뒤 파일로 저장하고, 상대 경로를 pi 디렉터리 기준으로 푼 경로를 입력 설정 탭에 알린다.
+TEST_CASE("saving reconnect settings stores them and resolves relative sequence paths") {
+    EngineFixture f;
+    bus::Recorder<msg::InputSettingsView> inputs{f.bus};
+    f.engine.set_reconnect_reader([](const std::string&) { return json::array(); }, "/home/pi/baegg/pi");
+    json data = reconnect_json(1, 2);
+    data["sequence_1"] = "../게임실행_시퀀스_1.json";
+
+    const auto reply = f.command(msg::SaveReconnectSettings{0, data});
+
+    REQUIRE(reply.ok);
+    CHECK(f.engine.reconnect_settings().photo_delay_seconds == 1);
+    REQUIRE_FALSE(f.saves.empty());
+    CHECK(f.saves.last().name == msg::ConfigName::Reconnect);
+    REQUIRE_FALSE(inputs.empty());
+    CHECK(inputs.last().reconnect_paths ==
+          std::vector<std::string>{"/home/pi/baegg/게임실행_시퀀스_1.json", "/r/2.json"});
+}
+
+// (앱으로서 설명) 대기 시간이 범위를 넘는 재접속 설정은 거절한다.
+TEST_CASE("reconnect settings with an out of range delay are refused") {
+    EngineFixture f;
+
+    const auto reply = f.command(msg::SaveReconnectSettings{0, reconnect_json(601, 0)});
+
+    CHECK_FALSE(reply.ok);
+    CHECK(reply.error == "사진 전 대기는 0~600초 사이여야 합니다.");
+    CHECK(f.saves.empty());
 }
 
 TEST_CASE("rejection 14 requests one reason photo per completed workflow") {

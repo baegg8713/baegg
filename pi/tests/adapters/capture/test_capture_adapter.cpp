@@ -217,19 +217,45 @@ struct Harness {
 
 }  // namespace
 
-// (앱으로서 설명) '최근 패킷 저장' 기능은 원본 세그먼트 마지막 50개를 캡처 순서대로 파일에 남긴다(문제 분석용).
-TEST_CASE("Snapshot keeps last fifty raw segments in capture order", "[capture]") {
+namespace {
+
+msg::PacketEvent record(std::uint64_t capture, const std::string& kind, std::uint16_t opcode, double unix_s) {
+    msg::PacketEvent event;
+    event.meta.capture = capture;
+    event.meta.direction = msg::Direction::S2C;
+    event.meta.server_port = 8000;
+    event.meta.src = "192.0.2.1";
+    event.meta.sport = 8000;
+    event.meta.dst = "192.0.2.2";
+    event.meta.dport = 12345;
+    event.meta.session = 3;
+    event.meta.unix_s = unix_s;
+    event.meta.opcode = opcode;
+    event.meta.status = "decoded";
+    event.meta.raw = msg::make_bytes({0x0A, 0x00, 0x17});
+    event.kind = kind;
+    event.fields = nlohmann::json{{"kind", kind}, {"value", 1}};
+    return event;
+}
+
+}  // namespace
+
+// (앱으로서 설명) '현재 패킷저장' 은 이동 메시지를 뺀 최근 게임 메시지 100개를 받은 순서대로 남기고, 뺀 이동 메시지 수를 알린다.
+TEST_CASE("Snapshot keeps the last hundred game messages without movement", "[capture]") {
     Harness h;
-    fs::path file = h.dir.path / "snapshot.pcap";
-    write_pcap(file, DLT_EN10MB, python_snapshot_frames());
+    Seg s;
+    fs::path file = h.dir.path / "one.pcap";
+    write_pcap(file, DLT_EN10MB, {{1.0, ethernet(ipv4(s))}});
     h.start("file:" + file.string());
     REQUIRE(pump(h.bus, [&] { return !h.ended.empty(); }));
-    CHECK(h.ended.last().capture == 1);
-    CHECK(h.ended.last().reason.empty());
-    CHECK(h.packets.size() == 72);
+    for (int i = 0; i < 130; ++i) {
+        h.bus.publish(record(1, "satiety_candidate", 0x1772, 1780000000.0 + i));
+        if (i % 2 == 0) h.bus.publish(record(1, "entity_position_updates", 0x03EE, 1780000000.0 + i));
+    }
+    h.bus.publish(record(1, "client_movement_candidate", 0, 1780000200.0));
+    h.bus.dispatch();
 
     fs::path output = h.dir.path / "packet_snapshots";
-    CHECK_FALSE(fs::exists(output));
     h.bus.publish(msg::SaveRecentPackets{7});
     h.bus.dispatch();
     REQUIRE(pump(h.bus, [&] { return h.reply(7) != nullptr; }));
@@ -238,9 +264,8 @@ TEST_CASE("Snapshot keeps last fifty raw segments in capture order", "[capture]"
 
     std::vector<fs::path> files(fs::directory_iterator(output), fs::directory_iterator{});
     REQUIRE(files.size() == 1);
-    CHECK(reply->message == "최근 패킷 50개 저장 · " + files[0].string());
+    CHECK(reply->message == "최근 패킷 100개 저장 · 이동 메시지 66개 제외 · " + files[0].string());
     CHECK(std::regex_match(files[0].filename().string(), std::regex(R"(packets_\d{8}_\d{6}_\d{6}\.jsonl)")));
-
     std::ifstream in(files[0]);
     std::vector<nlohmann::json> rows;
     std::vector<std::string> lines;
@@ -248,19 +273,15 @@ TEST_CASE("Snapshot keeps last fifty raw segments in capture order", "[capture]"
         lines.push_back(line);
         rows.push_back(nlohmann::json::parse(line));
     }
-    REQUIRE(rows.size() == 50);
-    for (std::size_t i = 0; i < rows.size(); ++i) CHECK(rows[i]["frame"] == 23 + static_cast<int>(i));
-    CHECK(rows[0]["payload_hex"] == "0017");
-    CHECK(rows.back()["payload_len"] == 0);
-    CHECK(rows[0]["tcp_flags"] == 0x10);
-    CHECK(std::regex_match(rows[0]["time"].get<std::string>(),
-                           std::regex(R"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.000[+-]\d\d:\d\d)")));
-    // Python json.dumps 와 같은 키 순서·구분자.
-    std::string expected_prefix = "{\"schema\": \"gersang.raw_tcp/1\", \"frame\": 23, \"time\": ";
-    CHECK(lines[0].rfind(expected_prefix, 0) == 0);
-    CHECK(lines[0].find(", \"unix_s\": 1780000023.0, \"src\": \"192.0.2.1\", \"sport\": 8000, \"dst\": \"192.0.2.2\", "
-                        "\"dport\": 12345, \"protocol\": \"TCP\", \"tcp_seq\": 46, \"tcp_ack\": 10, \"tcp_flags\": 16, "
-                        "\"payload_len\": 2, \"payload_hex\": \"0017\"}") != std::string::npos);
+    REQUIRE(rows.size() == 100);
+    CHECK(rows[0]["unix_s"] == 1780000030.0);
+    CHECK(rows.back()["unix_s"] == 1780000129.0);
+    for (const auto& row : rows) CHECK(row["kind"] == "satiety_candidate");
+    CHECK(lines[0].rfind("{\"schema\": \"gersang.record/1\", \"time\": ", 0) == 0);
+    CHECK(lines[0].find(", \"unix_s\": 1780000030.0, \"direction\": \"S2C\", \"server_port\": 8000, \"src\": \"192.0.2.1\", "
+                        "\"sport\": 8000, \"dst\": \"192.0.2.2\", \"dport\": 12345, \"session\": 3, \"opcode\": \"0x1772\", "
+                        "\"kind\": \"satiety_candidate\", \"status\": \"decoded\", \"length\": 3, \"raw_hex\": \"0a0017\", "
+                        "\"decoded\": {\"kind\": \"satiety_candidate\", \"value\": 1}}") != std::string::npos);
 }
 
 // (앱으로서 설명) 캡처 패킷에 pcap 시각·steady 시각·프레임 번호·캡처 세대가 실린다(세대로 이전 캡처의 늦은 패킷을 버린다).
@@ -472,23 +493,29 @@ TEST_CASE("Saving with no packets fails with the Python message", "[capture]") {
     CHECK(h.reply(5)->error == "저장할 패킷이 없습니다. 패킷 캡처를 먼저 시작하세요.");
 }
 
-// (앱으로서 설명) 새 캡처는 최근 패킷 버퍼를 비운다.
-TEST_CASE("A new capture clears the recent packet buffer", "[capture]") {
+// (앱으로서 설명) 새 캡처는 최근 패킷 목록을 비우고, 이전 캡처의 늦은 메시지는 넣지 않는다.
+TEST_CASE("A new capture clears the recent message list and ignores late messages of the old capture", "[capture]") {
     Harness h;
+    Seg s;
     fs::path first = h.dir.path / "first.pcap";
-    write_pcap(first, DLT_EN10MB, python_snapshot_frames());
+    write_pcap(first, DLT_EN10MB, {{1.0, ethernet(ipv4(s))}});
     h.start("file:" + first.string(), "", 1);
     REQUIRE(pump(h.bus, [&] { return h.ended.size() == 1; }));
+    for (int i = 0; i < 5; ++i) h.bus.publish(record(1, "satiety_candidate", 0x1772, 1.0 + i));
+    h.bus.publish(record(1, "entity_position_updates", 0x03EE, 9.0));
+    h.bus.dispatch();
     fs::path second = h.dir.path / "second.pcap";
-    Seg s;
-    write_pcap(second, DLT_EN10MB, {{1.0, ethernet(ipv4(s))}, {2.0, ethernet(ipv4(s))}});
+    write_pcap(second, DLT_EN10MB, {{1.0, ethernet(ipv4(s))}});
     h.start("file:" + second.string(), "", 2);
     REQUIRE(pump(h.bus, [&] { return h.ended.size() == 2; }));
+    h.bus.publish(record(1, "satiety_candidate", 0x1772, 20.0));
+    h.bus.publish(record(2, "combat_mode", 0x0619, 21.0));
+    h.bus.publish(record(2, "player_id_candidate", 0x061B, 22.0));
     h.bus.publish(msg::SaveRecentPackets{3});
     h.bus.dispatch();
     REQUIRE(pump(h.bus, [&] { return h.reply(3) != nullptr; }));
     REQUIRE(h.reply(3)->ok);
-    CHECK(h.reply(3)->message.rfind("최근 패킷 2개 저장 · ", 0) == 0);
+    CHECK(h.reply(3)->message.rfind("최근 패킷 2개 저장 · 이동 메시지 0개 제외 · ", 0) == 0);
 }
 
 // (앱으로서 설명) 인터페이스 목록 요청은 목록이나 읽을 수 있는 오류로 답한다(UI 의 인터페이스 선택 상자).

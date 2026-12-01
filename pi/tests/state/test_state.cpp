@@ -374,8 +374,8 @@ TEST_CASE("entity update and map transition clear motion and engagement", "[stat
     CHECK(f.snap().entities.empty());
 }
 
-// (앱으로서 설명) 필드 몬스터 유형 기억은 30초가 지나거나 맵이 바뀌면 쓰지 않는다.
-TEST_CASE("field type memory expires after thirty seconds and cannot cross map transition", "[state][world]") {
+// (앱으로서 설명) 필드 몬스터 유형 기억은 120초가 지나거나 맵이 바뀌면 쓰지 않는다.
+TEST_CASE("field type memory expires after two minutes and cannot cross map transition", "[state][world]") {
     Fixture f;
     world_setup(f);
     f.s2c(msg::EntityDetailCandidate{ref(0x8001, 12, 10, 0x48, 3)}, 100);
@@ -383,12 +383,57 @@ TEST_CASE("field type memory expires after thirty seconds and cannot cross map t
     f.s2c(msg::BattleEntryCandidate{4, {}}, 100.5);
     f.s2c(msg::BattleEndCandidate{}, 101);
     CHECK(f.entity(0x8001) == nullptr);
-    f.s2c(moves({ref(0x8001, 12, 10)}), 131);
+    f.s2c(moves({ref(0x8001, 12, 10)}), 221);
     CHECK_FALSE(f.entity(0x8001)->type_code.has_value());
-    f.s2c(msg::EntityDetailCandidate{ref(0x8001, 12, 10, 0x48, 3)}, 132);
-    f.s2c(msg::MapTransitionCandidate{}, 133);
-    f.s2c(moves({ref(0x8001, 15, 10)}), 134);
+    f.s2c(msg::EntityDetailCandidate{ref(0x8001, 12, 10, 0x48, 3)}, 222);
+    f.s2c(msg::MapTransitionCandidate{}, 223);
+    f.s2c(moves({ref(0x8001, 15, 10)}), 224);
     CHECK_FALSE(f.entity(0x8001)->type_code.has_value());
+}
+
+// (앱으로서 설명) 전투가 30초를 넘겨도 2분 안에 돌아온 몬스터는 같은 ID 의 유형을 되찾는다.
+TEST_CASE("field type memory restores the type after a battle longer than thirty seconds", "[state][world]") {
+    Fixture f;
+    world_setup(f);
+    f.s2c(msg::EntityDetailCandidate{ref(0x8001, 12, 10, 0x48, 3)}, 100);
+    f.s2c(msg::BattleEntryCandidate{4, {}}, 100.5);
+    f.s2c(msg::BattleEndCandidate{}, 101);
+
+    f.s2c(moves({ref(0x8001, 12, 10)}), 160);
+
+    REQUIRE(f.entity(0x8001)->type_code.has_value());
+    CHECK(*f.entity(0x8001)->type_code == 0x48);
+    CHECK(*f.entity(0x8001)->subtype == 3);
+}
+
+// (앱으로서 설명) 상세 패킷 없이 위치·이름만 받은 몬스터는 같은 이름 몬스터의 유형으로 분류된다.
+TEST_CASE("an untyped monster takes the type of a known monster with the same name", "[state][world]") {
+    Fixture f;
+    world_setup(f);
+    f.s2c(msg::EntityDetailCandidate{ref(0x8001, 12, 10, 0x48, 3)}, 100);
+    f.s2c(msg::EntityNameOrMetadata{0x8001, "산적", std::nullopt}, 100.1);
+    f.s2c(moves({ref(0x8002, 20, 10)}), 101);
+    CHECK_FALSE(f.entity(0x8002)->type_code.has_value());
+
+    f.s2c(msg::EntityNameOrMetadata{0x8002, "산적", std::nullopt}, 101.1);
+
+    REQUIRE(f.entity(0x8002)->type_code.has_value());
+    CHECK(*f.entity(0x8002)->type_code == 0x48);
+    CHECK(*f.entity(0x8002)->subtype == 3);
+}
+
+// (앱으로서 설명) 이름 기억은 맵이 바뀌면 쓰지 않는다(다른 맵의 같은 이름은 다른 몬스터일 수 있다).
+TEST_CASE("name type memory does not cross a map transition", "[state][world]") {
+    Fixture f;
+    world_setup(f);
+    f.s2c(msg::EntityDetailCandidate{ref(0x8001, 12, 10, 0x48, 3)}, 100);
+    f.s2c(msg::EntityNameOrMetadata{0x8001, "산적", std::nullopt}, 100.1);
+    f.s2c(msg::MapTransitionCandidate{}, 101);
+    f.s2c(moves({ref(0x8002, 20, 10)}), 102);
+
+    f.s2c(msg::EntityNameOrMetadata{0x8002, "산적", std::nullopt}, 102.1);
+
+    CHECK_FALSE(f.entity(0x8002)->type_code.has_value());
 }
 
 // (앱으로서 설명) 위치 패킷만 받은 몬스터라도 30초 안에 같은 맵에서 다시 보이면 확인된 유형을 복원한다.

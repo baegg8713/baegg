@@ -56,6 +56,7 @@ struct VideoInput {
     double record_until = 0;
     bool portraits = false;
     bool mobile_viewing = false;
+    bool hold_pattern = false;   // 접속 후 Tab 이 미니맵에 적용되기 전이라 패턴 판독을 미룬다
 };
 
 /*

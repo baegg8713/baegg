@@ -117,7 +117,7 @@ private:
     // on_submit·on_cancel·on_cursor_result 는 엔진 스레드의 handler 입니다(설명은 .cpp).
     // 실행기에 넘기기만 하고 바로 돌아가 엔진 루프가 입력 실행을 기다리지 않게 한다.
     void on_submit(const msg::SubmitSequence& message);
-    void on_cancel();
+    void on_cancel(std::optional<std::int64_t> id = std::nullopt);
     void on_cursor_result(const msg::CursorCheckResult& message);
     // push 는 서비스 스레드 명령 큐에 명령을 넣습니다.
     // Quit 뒤의 명령은 버려, 종료 중에 다시 BlueZ 를 등록하지 않게 한다.

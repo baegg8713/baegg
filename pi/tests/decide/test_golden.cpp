@@ -536,7 +536,8 @@ TEST_CASE("Hunter replays random field scenarios exactly like Python") {
         const auto& ops = scenarios[n];
         FakePort port;
         FixedRandom random;
-        Hunter hunter(port, random);
+        const auto inputs = common::InputSettings::defaults();
+        Hunter hunter(port, random, inputs);
         hunter.satiety_file = satiety;
         const auto& create = ops.at(0);
         ScreenMapping mapping;

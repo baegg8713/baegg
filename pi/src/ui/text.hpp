@@ -41,6 +41,10 @@ std::int64_t python_int(const std::string& text);  // (언어/문법 설명) std
 // 우클릭 Y 보정 입력을 Python 판과 같은 규칙으로 읽기 위해서다. 실패하면 InputError("could not convert string to float: '<원문>'").
 double python_float(const std::string& text);
 
+// format_g 는 실수를 '%.10g' 로 쓴 문자열입니다(3600 → "3600", 1.5 → "1.5").
+// 설정 값을 입력칸에 채울 때 3600.000000 처럼 불필요한 소수점이 보이지 않게 한다.
+std::string format_g(double value);
+
 // format_plus_g 는 Python f'{value:+g}' 와 같은 문자열입니다(부호 항상, 유효숫자 6자리).
 // 우클릭 Y 보정 저장 로그 문구를 Python 판과 같게 남기기 위해서다.
 std::string format_plus_g(double value);

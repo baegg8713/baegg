@@ -28,8 +28,10 @@ def is_typed_monster(entity):
 # 시각화에서 같은 유형을 같은 색으로 보이게 하려고 유형이 처음 나온 순서대로 배정합니다.
 MONSTER_COLORS = ("#f37777", "#b891ff", "#fb9f53", "#63b7ef", "#f18ac7", "#63d5d9", "#ef5966", "#8e9cff")
 # 필드에서 확인한 몬스터 유형을 ID 별로 기억하는 시간(초)입니다.
-# 전투에서 돌아온 뒤 위치 패킷만 받은 몬스터의 유형을 복원하되, 오래되면 서버가 ID 를 재사용했을 수 있어 버립니다(PI_APP_README: 30초).
-FIELD_TYPE_MEMORY_SECONDS = 30
+# 전투에서 돌아온 뒤 위치 패킷만 받은 몬스터의 유형을 복원하되, 오래되면 서버가 ID 를 재사용했을 수 있어 버립니다.
+# 30초에서 120초로 늘렸다: 전투(최대 16초)·퇴각·결과 표시가 30초를 넘으면 돌아온 몬스터가 모두 유형 미분류로 남았다.
+# ID 재사용은 0x03FA 객체 갱신이 기억을 지우므로 시간을 늘려도 안전하다.
+FIELD_TYPE_MEMORY_SECONDS = 120
 
 @dataclass
 class Entity:
@@ -73,6 +75,9 @@ class GameState:
         self.entities = {}
         # ID → (type_code, subtype, 확인 시각). 필드 몬스터 유형 기억(FIELD_TYPE_MEMORY_SECONDS).
         self.field_monster_types = {}
+        # 이름 → (type_code, subtype). 같은 맵에서 이름으로 확인한 몬스터 유형(맵 이동·캐릭터 변경 때 비운다).
+        # 상세 패킷 없이 위치·이름만 받은 몬스터에 같은 이름 몬스터의 유형을 붙이려는 것이다.
+        self.field_monster_names = {}
         self.monster_colors = {}
         self.battle = False
         self.waiting_since = None
@@ -114,6 +119,7 @@ class GameState:
             known = self.field_monster_types.get(ident)
             if known and 0 <= stamp - known[2] <= FIELD_TYPE_MEMORY_SECONDS:
                 entity.type_code, entity.subtype = known[:2]
+        self.learn_name(entity)
         # 최초 출현(좌표 없음)이나 같은 좌표 재수신은 이동이 아니다.
         moved = entity.x is not None and entity.y is not None and (entity.x,entity.y) != (x,y)
         if moved:
@@ -147,6 +153,18 @@ class GameState:
                 self.field_monster_types[ident] = (code, subtype, stamp)
             elif not is_typed_monster(entity) or entity.subtype is None:
                 self.field_monster_types.pop(ident, None)
+        self.learn_name(entity)
+
+    def learn_name(self, entity):
+        """learn_name 은 이름과 유형을 서로 맞춥니다: 유형을 아는 몬스터면 이름별 유형을 기억하고, 유형을 모르면 기억에서 채웁니다.
+        위치 패킷에는 유형이 없어, 상세 패킷을 놓친 몬스터도 같은 이름의 몬스터 유형으로 분류하려는 것이다. 전투 중에는 하지 않는다.
+        """
+        if self.battle or not entity.name:
+            return
+        if is_typed_monster(entity) and entity.subtype is not None:
+            self.field_monster_names[entity.name] = (entity.type_code, entity.subtype)
+        elif entity.type_code is None and entity.name in self.field_monster_names:
+            entity.type_code, entity.subtype = self.field_monster_names[entity.name]
 
     def confirmed_battle_target(self, stamp):
         """confirmed_battle_target 은 전투 진입 직전 본캐와 짝지어진 몬스터가 정확히 하나면 그 (ID, (유형, 하위 유형))을 돌려줍니다.
@@ -212,11 +230,13 @@ class GameState:
             # 본캐가 바뀌면 이전 캐릭터 기준의 유형 기억을 버린다.
             if self.player is not None and self.player != fields["entity_id"]:
                 self.field_monster_types.clear()
+                self.field_monster_names.clear()
             self.player = fields["entity_id"]
         elif kind == "map_transition_candidate":
             # 맵 이동은 객체 ID 공간이 바뀌므로 객체·신호·전투 상태를 모두 비운다.
             self.entities.clear()
             self.field_monster_types.clear()
+            self.field_monster_names.clear()
             self.battle = False
             self.waiting_since = None
             self.awaiting_result = False
@@ -237,7 +257,9 @@ class GameState:
             self.describe(fields, stamp)
         elif kind == "entity_name_or_metadata":
             ident = fields["id_u32_candidate"] & 0xFFFF
-            self.entities.setdefault(ident, Entity()).name = fields["name_cp949"]
+            named = self.entities.setdefault(ident, Entity())
+            named.name = fields["name_cp949"]
+            self.learn_name(named)
             if self.player is None and "player_id_by_name" in fields:
                 self.player = fields["player_id_by_name"]
         elif kind == "entity_update_candidate":
@@ -249,8 +271,10 @@ class GameState:
                 entity.x = entity.y = None
                 entity.moved_at = None
                 if is_typed_monster(entity):
-                    # 서버가 같은 ID 를 다른 하위 유형의 객체에 재사용할 수 있다.
+                    # 서버가 같은 ID 를 다른 하위 유형의 객체에 재사용할 수 있다. 이름도 옛 객체 것이라 지운다
+                    # (남겨 두면 이름 기억이 새 객체에 옛 유형을 붙인다).
                     entity.type_code = entity.subtype = None
+                    entity.name = ""
             self.wait_signals.pop(ident, None)
             self.paired_wait_signals.pop(ident, None)
             self.engagements.pop(ident,None)

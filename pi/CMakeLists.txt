@@ -128,7 +128,7 @@ if(PI_BUILD_UI)
     pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)
     pkg_check_modules(IMGUI REQUIRED IMPORTED_TARGET imgui)
     find_package(OpenGL REQUIRED)
-    pi_layer(pi_ui ui pi_bus pi_messages pi_common PkgConfig::SDL2 PkgConfig::IMGUI PkgConfig::OPENCV OpenGL::GL)
+    pi_layer(pi_ui ui pi_bus pi_messages pi_common PkgConfig::SDL2 PkgConfig::IMGUI OpenGL::GL)
 endif()
 
 #[[

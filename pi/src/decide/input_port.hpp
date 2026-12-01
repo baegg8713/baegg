@@ -13,6 +13,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "common/input_settings.hpp"
 #include "messages/hid.hpp"
 
 namespace pi::decide {
@@ -45,7 +46,8 @@ public:
     virtual ~InputPort() = default;  // (언어/문법 설명) = default: 컴파일러가 만드는 기본 소멸자를 쓰되 virtual 로 선언한다.
     // submit 은 시퀀스를 검증해 제출하고 제출 id 를 돌려줍니다.
     // 검증을 제출 전에 끝내야 입력이 반쯤 나가는 일이 없어서, 실패면 예외만 던지고 아무것도 보내지 않는다.
-    virtual std::int64_t submit(msg::InputOwner owner, const nlohmann::json& steps, bool jitter) = 0;  // (언어/문법 설명) std::int64_t: <cstdint> 의 정확히 64비트 부호 있는 정수. nlohmann::json 은 JSON 값 하나를 담는 동적 타입.
+    // kind 는 입력 종류이고, 우선순위(입력 설정)와 결과의 주인(owner)이 여기서 정해진다.
+    virtual std::int64_t submit(common::InputKind kind, const nlohmann::json& steps, bool jitter) = 0;  // (언어/문법 설명) std::int64_t: <cstdint> 의 정확히 64비트 부호 있는 정수. nlohmann::json 은 JSON 값 하나를 담는 동적 타입.
     // cancel 은 실행 중인 시퀀스를 취소합니다(결과는 cancelled 로 따로 온다).
     // HID 실행기는 한 번에 하나만 실행하므로 누가 낸 것인지와 상관없이 실행 중인 것을 멈춘다.
     virtual void cancel() = 0;

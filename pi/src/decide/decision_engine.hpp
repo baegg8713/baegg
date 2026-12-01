@@ -31,6 +31,7 @@
 #include "decide/battle_inputs.hpp"
 #include "decide/corner_calibration.hpp"
 #include "decide/hunter.hpp"
+#include "common/reconnect_settings.hpp"
 #include "decide/input_arbiter.hpp"
 #include "decide/random.hpp"
 #include "decide/screen_mapping.hpp"
@@ -47,6 +48,14 @@
 
 namespace pi::decide {
 
+// kLoginTabSettleSeconds 는 접속 후 Tab 입력이 끝난 뒤 패턴 판독을 다시 켜기까지 기다리는 시간(초)입니다.
+// Tab 이 미니맵 대비를 바꾸기 전에 찍힌 프레임으로 패턴을 읽으면 못 읽거나 잘못 읽어 퇴각한다.
+inline constexpr double kLoginTabSettleSeconds = 0.3;
+
+// kPendingInputMaxSeconds 는 선점 입력이 앞 입력의 취소를 기다릴 수 있는 최대 시간(초)입니다.
+// 취소는 보통 수십 ms 안에 끝난다. 그보다 오래 걸려 화면이 바뀐 뒤 늦게 실행되는 일이 없게 넘으면 버리고 다시 판단하게 한다.
+inline constexpr double kPendingInputMaxSeconds = 1.0;
+
 // DecisionEngine 은 판단 계층 전체를 버스에 붙이는 객체입니다(Python DecisionRuntime).
 // 입력 제출 경로를 이 객체 하나로 모아, 수동·사냥·전투 입력이 한 번에 하나만 실행되게 한다.
 // 생성자에서 구독을 모두 등록하므로 bus 보다 먼저 사라지면 안 된다.
@@ -61,9 +70,17 @@ public:
     // random 은 클릭 간격·포만감 추첨용이고, 테스트가 고정 값을 넣을 수 있게 주입받는다(null 이면 MersenneRandom).
     DecisionEngine(bus::Bus& bus, std::shared_ptr<Random> random);  // (언어/문법 설명) bus::Bus& 는 참조(소유하지 않음), std::shared_ptr<Random> 은 공유 소유 스마트 포인터(참조 카운트로 수명 관리).
     DecisionEngine(const DecisionEngine&) = delete;
-    using SequenceLoader = std::function<nlohmann::json()>;
-    void configure_reconnect(double seconds, SequenceLoader first, SequenceLoader second,
-                             std::vector<std::string> command);
+    // SequenceReader 는 시퀀스 파일 하나를 읽어 돌려주는 함수입니다(읽기 실패는 예외).
+    // 판단 계층은 파일을 직접 열지 않아, 조립 지점(app)이 읽는 방법을 넣어 준다.
+    using SequenceReader = std::function<nlohmann::json(const std::string& path)>;
+    // set_reconnect_reader 는 재접속 시퀀스 파일을 읽을 함수와 상대 경로의 기준(pi 디렉터리)을 정합니다.
+    // 설정(경로·주기·명령)은 reconnect.json 과 재접속 탭에서 오고, 파일은 재접속할 때마다 다시 읽어 고친 내용이 바로 반영된다.
+    void set_reconnect_reader(SequenceReader reader, std::string base_dir);
+    // reconnect_settings 는 지금 적용 중인 재접속 설정입니다(테스트 확인용).
+    const common::ReconnectSettings& reconnect_settings() const { return reconnect_settings_; }
+    // input_settings 는 지금 적용 중인 입력 설정입니다(테스트가 우선순위·시퀀스를 바꿔 볼 때 쓴다).
+    // 운영에서는 input_settings.json 과 SaveInputSettings 로만 바뀐다.
+    common::InputSettings& input_settings() { return input_settings_; }
     DecisionEngine& operator=(const DecisionEngine&) = delete;
 
     // 아래 접근자는 테스트·진단용입니다(다른 계층은 버스로만 상태를 본다).
@@ -90,7 +107,7 @@ private:
     class EnginePort : public InputPort {
     public:
         explicit EnginePort(DecisionEngine& engine) : engine_(engine) {}
-        std::int64_t submit(msg::InputOwner owner, const nlohmann::json& steps, bool jitter) override;
+        std::int64_t submit(common::InputKind kind, const nlohmann::json& steps, bool jitter) override;
         void cancel() override;
 
     private:
@@ -153,7 +170,29 @@ private:
     void stop_inputs();
     void stop_inputs_from_ui();
     void cancel_corner();
-    void run_sequence(const nlohmann::json& steps, bool battle);
+    // run_sequence 는 검사(check_run)를 거쳐 수동 칸의 입력을 요청하고 제출 id 를 돌려줍니다.
+    // 낮은 우선순위 입력이 실행 중이면 그것을 취소하고 이어서 실행하고, 같거나 높은 입력이 있으면 DecisionError 다.
+    std::int64_t run_sequence(const nlohmann::json& steps, common::InputKind kind);
+    // request_input 은 우선순위에 따라 입력을 바로 제출하거나, 낮은 입력을 취소한 뒤 실행하도록 대기 칸에 둡니다.
+    // HID 는 한 번에 하나만 실행하고 실행 중 제출은 busy 로 버려지므로, 겹침을 엔진에서 미리 풀어 높은 입력이 무시되지 않게 한다.
+    // 받으면 제출 id, 받을 수 없으면(같거나 높은 입력이 있음) 비어 있다. 사냥이 아닌 입력은 수동 칸에도 기록한다.
+    // 우선순위는 입력 설정에서 kind 로 찾는다.
+    std::optional<std::int64_t> request_input(common::InputKind kind, const nlohmann::json& steps, bool jitter);
+    // cancel_input 은 id 의 입력이 실행 중이면 그것만 취소하고, 대기 칸에 있으면 꺼내 취소 결과를 냅니다.
+    // 취소 신호가 다른 주인의 입력을 끊지 않게 대상을 정해 보낸다.
+    void cancel_input(std::int64_t id);
+    // cancel_all_inputs 는 실행 중 입력과 대기 칸을 모두 취소합니다.
+    // 입력 중단·전투 감시처럼 누가 낸 입력이든 멈춰야 하는 곳에서 쓴다.
+    void cancel_all_inputs();
+    // submit_input 은 SubmitSequence 를 내고 그 입력을 실행 중으로 기록합니다.
+    // 실행 중 기록이 있어야 다음 요청이 선점할지 거절할지 정할 수 있다.
+    void submit_input(const PendingInput& input);
+    // drop_pending 은 대기 칸의 입력을 버리고 그 주인에게 취소 결과를 보냅니다.
+    // 결과가 한 번은 와야 주인(사냥·전투 계획·수동 칸)이 기다림을 풀고 다시 판단한다.
+    void drop_pending(const std::string& reason);
+    // publish_input_settings_view 는 입력 설정 탭이 보일 현재 값(설정·포만감·재접속 파일 경로)을 냅니다.
+    // 세 값이 서로 다른 때에 바뀌므로(설정 로드·포만감 파일 감시·재접속 설정), 바뀔 때마다 한 묶음으로 다시 보낸다.
+    void publish_input_settings_view();
     void start_hunting(int min_satiety);
     void start_corner();
     void finish_corner();
@@ -202,6 +241,8 @@ private:
     ScreenMapping mapping_;
     CornerCalibration corner_;
     BattleInputs battle_inputs_;
+    // Hunter 가 참조로 읽으므로 hunter_ 보다 먼저 선언해 먼저 만들어지게 한다.
+    common::InputSettings input_settings_ = common::InputSettings::defaults();
     Hunter hunter_;
     InputArbiter arbiter_;
     VideoPolicy video_;
@@ -220,17 +261,30 @@ private:
     bool battle_delay_reported_ = false;
     bool login_hunt_pending_ = false;
     bool login_tab_pending_ = false;
+    std::optional<std::int64_t> login_tab_id_;   // 결과를 기다리는 접속 후 Tab 시퀀스 id
+    double login_tab_settle_until_ = 0;          // Tab 이 미니맵에 적용될 때까지 패턴 판독을 미루는 monotonic
     std::optional<double> login_started_;
     int normal_battles_ = 0, abnormal_battles_ = 0;
     std::optional<BattleKey> pending_retreat_;
     bool pending_retreat_normal_ = false;
     void finish_login_session();
-    enum class ReconnectPhase { Idle, Logout, Photo, Script, LoginReady, Login };
+    // PhotoWait·LoginReady 는 설정한 대기(사진 전·시퀀스 2 전)가 끝나기를 기다리는 단계다(photo_at_·login_at_).
+    enum class ReconnectPhase { Idle, Logout, PhotoWait, Photo, Script, LoginReady, Login };
     ReconnectPhase reconnect_phase_ = ReconnectPhase::Idle;
-    double reconnect_interval_ = 0, reconnect_due_ = 0, photo_deadline_ = 0;
+    double reconnect_due_ = 0, photo_deadline_ = 0, photo_at_ = 0, login_at_ = 0;
     std::int64_t reconnect_id_ = 0;
-    SequenceLoader load_logout_steps_, load_login_steps_;
-    std::vector<std::string> reconnect_command_;
+    common::ReconnectSettings reconnect_settings_;
+    SequenceReader read_sequence_;
+    std::string reconnect_base_;
+    // reconnect_paths 는 시퀀스 1·2 파일의 절대 경로, reconnect_command 는 상대 경로 인자를 푼 스크립트 명령입니다.
+    // 설정에는 사용자가 적은 그대로(상대 경로 포함) 두고, 쓸 때만 pi 디렉터리 기준으로 푼다.
+    std::vector<std::string> reconnect_paths() const;
+    std::vector<std::string> reconnect_command() const;
+    // apply_reconnect_settings 는 재접속 설정을 바꾸고 다음 재접속 시각을 새 주기로 다시 잡습니다.
+    // 진행 중인 재접속은 끝까지 두고(입력이 반쯤 나간 채 멈추지 않게), 다음 재접속부터 새 값을 쓴다.
+    void apply_reconnect_settings(common::ReconnectSettings settings);
+    // reconnect_status 는 상단·재접속 탭에 보일 재접속 상태 문구입니다.
+    std::string reconnect_status() const;
     void advance_reconnect();
     void stop_reconnect(const std::string& reason);
     std::deque<double> reason_frame_deadlines_;

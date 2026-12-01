@@ -16,18 +16,9 @@
 
 namespace pi::ui {
 
-// PreviewTexture 는 미리보기 JPEG 를 올린 GL 텍스처입니다(id 0 이면 아직 없음·창 없는 실행).
-// (개발지식을 위한 설명) views 는 GL 을 직접 부르지 않는다. 이미 올라간 텍스처의 id 와 크기만 받아 ImGui::Image 로 그린다.
-struct PreviewTexture {
-    std::uint64_t id = 0;
-    int width = 0;
-    int height = 0;
-};
-
-// draw_main_window 는 통합 앱 메인 창(상단 상태·탭·로그 창)과 편집 창·미리보기 창·알림 창을 그립니다.
-// 반환: 이번 프레임에 미리보기 이미지가 화면에 보였는지(보일 때만 JPEG 를 풀어 텍스처를 올려 CPU 를 아낀다).
-// (언어/문법 설명) model 은 non-const 참조(버튼이 모델을 바꿀 수 있음), preview 는 const 참조(읽기 전용).
-bool draw_main_window(UiModel& model, const PreviewTexture& preview);
+// draw_main_window 는 통합 앱 메인 창(상단 상태·탭·로그 창)과 편집 창·알림 창을 그립니다.
+// (언어/문법 설명) model 은 non-const 참조(버튼이 모델을 바꿀 수 있음).
+void draw_main_window(UiModel& model);
 
 // draw_builder_window 는 시퀀스 만들기(실행 없는 편집기 하나) 창을 그립니다(Python sequence_builder.py).
 // BLE·캡처 없이 시퀀스 JSON 만 만드는 단독 실행 모드다.

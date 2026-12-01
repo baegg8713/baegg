@@ -15,7 +15,7 @@
 | 조립 지점(Composition Root) | 모든 객체를 만들고 연결하는 곳은 `App` 한 곳. 테스트도 같은 조립을 쓴다(`pi_app_core`) | `src/app/app.cpp`, `tests/app/test_app.cpp` |
 | 의존성 역전(DIP) | `Hunter` 는 버스를 모르고 `InputPort` 인터페이스로 입력을 낸다. 난수도 `Random` 인터페이스 | `src/decide/input_port.hpp`, `random.hpp` |
 | 아키텍처 테스트 | include 규칙을 문서가 아니라 테스트로 강제한다. 목록에 없는 디렉터리는 가장 엄격하게(fail-closed) | `tools/check_layers.cmake` |
-| 단일 판단 지점 | 입력을 제출하는 곳은 판단 계층뿐. 입력 소유권을 한 곳(`InputArbiter`)에서 정한다 | `src/decide/input_arbiter.*` |
+| 단일 판단 지점 | 입력을 제출하는 곳은 판단 계층뿐. 입력 소유권과 우선순위 선점(높은 입력이 실행 중인 낮은 입력을 취소하고 이어서 실행)을 한 곳(`InputArbiter`, `DecisionEngine::request_input`)에서 정한다 | `src/decide/input_arbiter.*`, `src/common/input_settings.hpp` |
 
 ## B. 동시성
 
@@ -77,6 +77,7 @@
 | 컴퓨터 비전 파이프라인 | ROI 자르기 → HSV 변환 → `inRange` 마스크 → 열림/닫힘(모폴로지) → 연결 성분 | `interpret/vision/minimap.cpp`, `battle_scene.cpp`, [BATTLE_VISION.md](../BATTLE_VISION.md) |
 | 두 프레임 확인(디바운스) | 판독 잡음으로 배치가 흔들리지 않게 연속 두 번 같아야 확정 | `interpret/vision/frame_interpreter.cpp` |
 | 확률적 결정 | 포만감 구간에 처음 들어갈 때 한 번 추첨, 제출 간격 균등 추첨, 지터 | `decide/hunter.cpp`, `common/sequence.cpp` |
+| 자기 기준 대비 판정 | 초상화마다 원래 밝기가 달라 고정 문턱 대신, 모두 살아 있을 때 읽은 칸별 밝기의 80% 아래를 사망으로 본다 | `decide/hunter.cpp` `darkened_portraits`, `interpret/vision/frame_analysis.cpp` `read_portraits` |
 | 이식성 있는 수치 | Python 과 같은 결과를 위해 은행원 반올림, 보정 합(Neumaier), Python `//`·`%` 음수 규칙 | `decide/pyfmt.*` |
 
 ## F. 테스트
@@ -91,8 +92,8 @@
 
 ## G. 운영·안전 설계
 
-- **fail-safe 입력**: 어떻게 끝나든 키를 뗀다(`hid_worker.cpp` `execute` 끝). 실행 전 전체 검증(`common::validate_sequence`). busy 거절(줄 세우지 않음).
-- **사람 개입 지점**: 거절 14 이후 모든 입력 정지, 사람이 다시 켜야 풀림. 사망·귓속말은 패킷으로 확정할 수 없어 사람이 표시.
+- **fail-safe 입력**: 어떻게 끝나든 키를 뗀다(`hid_worker.cpp` `execute` 끝). 실행 전 전체 검증(`common::validate_sequence`). busy 거절(줄 세우지 않음). 겹침은 판단 계층이 우선순위로 미리 푼다(대기 칸 하나, 1초 넘으면 버림).
+- **사람 개입 지점**: 거절 14 이후 정해진 처리(사진·후처리·공지 입력)가 끝날 때까지 다른 입력 정지. 사망·귓속말은 패킷으로 확정할 수 없어 사람이 표시.
 - **최소 권한**: 앱 전체를 root 로 돌리지 않고 실행 파일에 `cap_net_raw,cap_net_admin` 만(`start_pi.sh`).
 - **관측 가능성**: `application.log`, 전투 진단(`trace.jsonl` + JPEG), 패킷 스냅숏, `decode_pcap`.
 - **호환성 고정**: HID Report Map·장치 이름·설정 파일 형식은 바꾸지 않는다(바꾸면 재페어링·옛 설정 깨짐).

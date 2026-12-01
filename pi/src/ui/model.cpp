@@ -154,6 +154,7 @@ SequenceEditorModel* UiModel::find_editor(std::uint64_t id) {
     if (free_editor.id() == id) return &free_editor;
     if (button_session && button_session->editor.id() == id) return &button_session->editor;
     if (battle_session && battle_session->editor.id() == id) return &battle_session->editor;
+    if (input_session && input_session->editor.id() == id) return &input_session->editor;
     return nullptr;
 }
 
@@ -246,14 +247,6 @@ void UiModel::apply(const msg::CommandReply& reply) {
     if (pending.on_ok) pending.on_ok(reply);
 }
 
-// (개발지식을 위한 설명) JPEG 는 shared_ptr 로 공유되므로 여기서 복사 비용이 없다. preview_serial 만 올려 렌더 쪽이 새 텍스처를 올리게 한다.
-void UiModel::apply(const msg::LatestPreview& preview) {
-    if (!preview.jpeg || preview.jpeg->empty()) return;
-    preview_jpeg = preview.jpeg;
-    preview_frame_id = preview.frame_id;
-    preview_serial++;
-}
-
 void UiModel::apply(const msg::FeedStatus& feed) {
     feed_text = feed.text;
 }
@@ -265,6 +258,38 @@ void UiModel::apply(const msg::HidStatus& status) {
 void UiModel::apply(const msg::BattleInputsView& next) {
     battle_data = next.data;
     refresh_battle_fields();
+}
+
+// (앱으로서 설명) 판단 계층이 보낸 재접속 설정. 로드·저장 때만 오므로 입력칸을 받은 값으로 다시 채운다.
+void UiModel::apply(const msg::ReconnectSettingsView& next) {
+    try {
+        auto settings = common::ReconnectSettings::from_json(next.settings);
+        reconnect_enabled = settings.enabled;
+        reconnect_interval_text = format_g(settings.interval_seconds);
+        reconnect_sequence_1 = settings.sequence_1;
+        reconnect_sequence_2 = settings.sequence_2;
+        reconnect_command_text.clear();
+        for (const auto& part : settings.command) reconnect_command_text += part + "\n";
+        reconnect_photo_delay_text = format_g(settings.photo_delay_seconds);
+        reconnect_login_delay_text = format_g(settings.login_delay_seconds);
+        reconnect_settings = std::move(settings);
+    } catch (const std::exception& error) {
+        log(std::string("재접속 설정 표시 실패 · ") + error.what());
+    }
+}
+
+// (앱으로서 설명) 판단 계층이 보낸 입력 설정. 포만감.json 이 밖에서 바뀌어도 다시 오므로, 화면에서 고치던 우선순위가 있으면 덮어쓰지 않는다.
+void UiModel::apply(const msg::InputSettingsView& next) {
+    try {
+        auto settings = common::InputSettings::from_json(next.settings);
+        const bool edited = input_settings && input_priority_edits != input_settings->priorities;
+        if (!edited) input_priority_edits = settings.priorities;
+        input_settings = std::move(settings);
+    } catch (const std::exception& error) {
+        log(std::string("입력 설정 표시 실패 · ") + error.what());
+    }
+    input_satiety = next.satiety;
+    input_reconnect_paths = next.reconnect_paths;
 }
 
 /*
@@ -331,8 +356,17 @@ void UiModel::apply(const msg::JsonFileRead& read) {
 void UiModel::apply(const msg::JsonFileWritten& written) {
     auto it = pending_files_.find(written.request_id);
     if (it == pending_files_.end()) return;
+    const std::uint64_t editor_id = it->second.editor_id;
     pending_files_.erase(it);
-    if (!written.ok) popup("저장 오류", written.error);
+    if (!written.ok) {
+        popup("저장 오류", written.error);
+        return;
+    }
+    // 입력 설정 탭에서 연 재접속 시퀀스 파일이면 저장이 확인된 뒤 편집 창을 닫는다(재접속은 실행할 때 파일을 다시 읽는다).
+    if (input_session && input_session->editor.id() == editor_id) {
+        log("입력 시퀀스 저장 · " + input_session->title);
+        input_session.reset();
+    }
 }
 
 // (개발지식을 위한 설명) 파일 저장 성공이 확인된 뒤에만 화면 목록을 바꾸는 '확인 후 반영'. 실패하면 편집 창이 열린 채 남아 다시 시도할 수 있다.
@@ -357,7 +391,6 @@ void UiModel::apply(const msg::Shutdown&) {  // (언어/문법 설명) 쓰지 �
 
 void UiModel::start() {
     list_interfaces();
-    publish_video_mode();
 }
 
 // (앱으로서 설명) 창 닫기 → Shutdown 메시지 → 엔진·adapter 들이 키 해제·캡처 중지·로그 저장 후 종료(ARCHITECTURE §7.4).
@@ -395,13 +428,12 @@ void UiModel::list_interfaces() {
     send(msg::ListInterfaces{});
 }
 
-// (앱으로서 설명) 선택한 인터페이스에서 게임 패킷(TCP 8000/4011) 캡처를 시작한다. 서버 IP 칸을 채우면 그 서버만 거른다. 게임에 이미 접속해 있으면 연결 시작(SYN)을 못 봐서 재접속이 필요하다.
+// (앱으로서 설명) 선택한 인터페이스에서 게임 패킷(TCP 8000/4011) 캡처를 시작한다. 게임에 이미 접속해 있으면 연결 시작(SYN)을 못 봐서 재접속이 필요하다.
 void UiModel::start_capture() {
     guarded([&] {
         if (selected_interface.empty()) throw std::invalid_argument("어댑터를 선택하세요.");
         msg::StartCapture command;
         command.interface_name = selected_interface;
-        command.server = python_strip(server_text);
         send(command, "오류", [this](const msg::CommandReply&) {
             log("실시간 캡처 시작. 이미 접속 중이면 재접속하여 TCP 시작과 캐릭터 상태를 수집하세요.");
         });
@@ -435,34 +467,6 @@ void UiModel::test_mouse() {
     command.steps = Json::array({Json{{"goto", {{"x", 960}, {"y", 540}}}}});
     send(command, "오류", [this](const msg::CommandReply&) {
         log("마우스 테스트 전송: 노트북 포인터가 (960,540)으로 이동했는지 확인하세요. 클릭은 보내지 않습니다.");
-    });
-}
-
-// (앱으로서 설명) 노트북 화면을 얼마나 자주 받아 올지(자동/20 FPS/사진 한 장/무시). 판단 계층의 VideoPolicy 가 이 값과 게임 상황으로 실제 요청 FPS 를 정한다.
-void UiModel::publish_video_mode() {
-    msg::SetVideoMode command;
-    command.mode = video_mode;
-    command.shot = shot;
-    send(command);
-}
-
-void UiModel::set_video_mode(const std::string& mode) {
-    if (mode == video_mode) return;
-    video_mode = mode;
-    publish_video_mode();
-}
-
-void UiModel::request_shot() {
-    // shot 을 올려 같은 '사진 한 장' 모드에서도 새 요청으로 구분되게 한다.
-    shot++;
-    video_mode = "사진 한 장";
-    publish_video_mode();
-}
-
-void UiModel::show_frame() {
-    guarded([&] {
-        if (!preview_jpeg || preview_jpeg->empty()) throw std::invalid_argument("수신 화면을 기다려 주세요.");
-        show_frame_window = true;
     });
 }
 
@@ -632,6 +636,129 @@ void UiModel::save_battle_edit() {
 
 void UiModel::close_battle_edit() {
     battle_session.reset();
+}
+
+// ---------------------------------------------------------------- 입력 설정 탭
+
+void UiModel::save_input_priorities() {
+    if (!input_settings) return;
+    common::InputSettings settings = *input_settings;
+    settings.priorities = input_priority_edits;
+    msg::SaveInputSettings command;
+    command.data = settings.to_json();
+    send(command, "입력 우선순위 저장", [this](const msg::CommandReply&) { log("입력 우선순위 저장"); });
+}
+
+void UiModel::reset_input_priorities() {
+    for (const auto& info : common::kInputKinds) input_priority_edits[info.kind] = info.default_priority;
+}
+
+void UiModel::open_input_edit(common::InputKind kind, int file_index) {
+    if (!input_settings || session_open()) return;
+    const auto& info = common::input_kind_info(kind);
+    std::string title = info.label;
+    switch (info.source) {
+        case common::SequenceSource::Settings: {
+            // 사냥 우클릭에서만 goto 에 좌표 대신 'target'(고른 몬스터 좌표)을 쓸 수 있다.
+            std::vector<std::string> named;
+            if (kind == common::InputKind::HunterClick) named.push_back(common::kTargetPoint);
+            SequenceCheck check = [kind](const Json& steps) { common::validate_input_steps(kind, steps); };
+            input_session.emplace(InputEditSession{kind, 0, title, SequenceEditorModel(check, named), 0});
+            input_session->editor.set_steps(input_settings->steps(kind));
+            break;
+        }
+        case common::SequenceSource::SatietyFile:
+            input_session.emplace(InputEditSession{kind, 0, title, SequenceEditorModel(), 0});
+            input_session->editor.set_steps(input_satiety.is_array() ? input_satiety : Json::array());
+            break;
+        case common::SequenceSource::ReconnectFiles: {
+            if (file_index < 0 || file_index >= static_cast<int>(input_reconnect_paths.size())) return;
+            title += " " + std::to_string(file_index + 1);
+            input_session.emplace(InputEditSession{kind, file_index, title, SequenceEditorModel(), 0});
+            input_session->editor.path = input_reconnect_paths[static_cast<std::size_t>(file_index)];
+            editor_open(input_session->editor);
+            break;
+        }
+        case common::SequenceSource::BattleTab:
+        case common::SequenceSource::Generated: return;
+    }
+}
+
+void UiModel::save_input_edit() {
+    if (!input_session || !input_settings) return;
+    try {
+        const Json& steps = input_session->editor.checked();
+        const auto source = common::input_kind_info(input_session->kind).source;
+        if (source == common::SequenceSource::ReconnectFiles) {
+            editor_save(input_session->editor);
+            return;
+        }
+        common::InputSettings settings = *input_settings;
+        msg::SaveInputSettings command;
+        if (source == common::SequenceSource::Settings) settings.sequences[input_session->kind] = steps;
+        else command.satiety = steps;
+        command.data = settings.to_json();
+        const std::string title = input_session->title;
+        const std::uint64_t id = next_request_id();
+        command.request_id = id;
+        input_session->save_request = id;
+        remember({id, Pending{"입력 시퀀스 저장", [this, title, id](const msg::CommandReply&) {
+                                  log("입력 시퀀스 저장 · " + title);
+                                  if (input_session && input_session->save_request == id) input_session.reset();
+                              }}});
+        bus_.publish(std::move(command));
+    } catch (const std::exception& error) {
+        popup("입력 시퀀스 저장", error.what());
+    }
+}
+
+void UiModel::reset_input_edit() {
+    if (!input_session) return;
+    if (common::input_kind_info(input_session->kind).source != common::SequenceSource::Settings) return;
+    input_session->editor.set_steps(common::default_input_steps(input_session->kind));
+}
+
+void UiModel::close_input_edit() {
+    input_session.reset();
+}
+
+// ---------------------------------------------------------------- 재접속 탭
+
+void UiModel::save_reconnect_settings() {
+    guarded([&] {
+        // 숫자 칸은 빈칸·글자를 거절한다(std::stod 는 '12abc' 의 앞부분만 읽으므로 끝까지 읽었는지 본다).
+        auto number = [](const std::string& label, const std::string& text) {
+            const std::string trimmed = python_strip(text);
+            std::size_t used = 0;
+            double value = 0;
+            try {
+                value = std::stod(trimmed, &used);
+            } catch (const std::exception&) {
+                used = 0;
+            }
+            if (trimmed.empty() || used != trimmed.size()) throw std::invalid_argument(label + "는 숫자여야 합니다.");
+            return value;
+        };
+        common::ReconnectSettings settings;
+        settings.enabled = reconnect_enabled;
+        settings.interval_seconds = number("재접속 주기", reconnect_interval_text);
+        settings.sequence_1 = python_strip(reconnect_sequence_1);
+        settings.sequence_2 = python_strip(reconnect_sequence_2);
+        settings.command.clear();
+        std::size_t start = 0;
+        while (start <= reconnect_command_text.size()) {
+            const std::size_t end = std::min(reconnect_command_text.find('\n', start), reconnect_command_text.size());
+            const std::string part = python_strip(reconnect_command_text.substr(start, end - start));
+            if (!part.empty()) settings.command.push_back(part);
+            start = end + 1;
+        }
+        settings.photo_delay_seconds = number("사진 전 대기", reconnect_photo_delay_text);
+        settings.login_delay_seconds = number("시퀀스 2 전 대기", reconnect_login_delay_text);
+        settings.validate();
+        msg::SaveReconnectSettings command;
+        command.data = settings.to_json();
+        send(command, "재접속 설정 저장", [this](const msg::CommandReply&) { log("재접속 설정 저장"); });
+    });
 }
 
 // (앱으로서 설명) 패킷으로 알 수 없는 상태(본캐 사망, 귓속말 확인 중)를 사람이 표시한다. 상태 계층이 받아 캐릭터 Phase 에 반영하고, 사냥·전투 판단이 이를 존중한다.
@@ -818,9 +945,7 @@ std::string UiModel::ble_text() const {
 }
 
 std::string UiModel::screen_detail_text() const {
-    int rate = has_view ? view.frame_rate : 0;
-    std::string request = rate > 1 ? std::to_string(rate) : rate ? "한 장" : "무시";
-    return "영상 · " + feed_text + " | 요청 · " + request;
+    return "노트북 · " + feed_text;
 }
 
 std::string UiModel::corner_info_text() const {

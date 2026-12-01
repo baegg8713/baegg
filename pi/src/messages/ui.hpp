@@ -92,6 +92,11 @@ struct RunSequence { std::uint64_t request_id = 0; Json steps; };
 struct SetVideoMode { std::uint64_t request_id = 0; std::string mode = "자동"; int shot = 0; };
 // SaveBattleInputs 는 전투 입력 설정 저장입니다. 판단 계층이 검증한 뒤 저장 adapter 에 넘긴다.
 struct SaveBattleInputs { std::uint64_t request_id = 0; Json data; };
+// SaveInputSettings 는 입력 설정(우선순위·편집 가능한 시퀀스) 저장입니다. 판단 계층이 검사한 뒤 저장하고 바로 적용한다.
+// satiety 가 null 이 아니면 포만감.json 도 그 시퀀스로 바꾼다(입력 설정 탭에서 함께 고치므로).
+struct SaveInputSettings { std::uint64_t request_id = 0; Json data; Json satiety; };
+// SaveReconnectSettings 는 재접속 설정 저장입니다(common::ReconnectSettings::to_json 모양). 판단 계층이 검사한 뒤 저장하고 바로 적용한다.
+struct SaveReconnectSettings { std::uint64_t request_id = 0; Json data; };
 
 // ---------------------------------------------------------------- 판단 계층 → UI 화면 모델
 
@@ -136,6 +141,7 @@ struct UiView {
     std::string hunting_reason;
     bool rejection_paused = false;
     bool input_running = false;
+    std::string reconnect;      // 재접속 상태('꺼짐'·'다음 재접속까지 12분'·'진행 중 · 사진 전 대기' 등)
 
     // HID
     bool ble_running = false;
@@ -157,6 +163,21 @@ struct UiView {
 // BattleInputsView 는 전투 입력 설정의 현재 값입니다(편집기 표시용). 로드·저장 때마다 온다.
 struct BattleInputsView {
     Json data;
+};
+
+// ReconnectSettingsView 는 재접속 탭이 보일 현재 설정입니다. 로드·저장 때마다 온다.
+// settings 는 ReconnectSettings::to_json 모양이다(파일이 없으면 꺼진 기본값).
+struct ReconnectSettingsView {
+    Json settings;
+};
+
+// InputSettingsView 는 입력 설정 탭이 보일 현재 값입니다. 로드·저장 때마다 온다.
+// settings 는 InputSettings::to_json 모양, satiety 는 포만감.json 시퀀스(없으면 null),
+// reconnect_paths 는 재접속 시퀀스 1·2 파일 경로(재접속을 설정하지 않았으면 비어 있다)다.
+struct InputSettingsView {
+    Json settings;
+    Json satiety;
+    std::vector<std::string> reconnect_paths;
 };
 
 }  // namespace pi::msg

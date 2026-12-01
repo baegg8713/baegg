@@ -49,6 +49,7 @@ AppOptions options_for_root(const std::string& root) {
     options.lookup_path = (base / "gersang_lookup.json").string();
     options.storage.log_dir = (base / "logs").string();
     options.storage.satiety_sequence = (base / "포만감.json").string();
+    options.storage.reconnect = (base / "reconnect.json").string();
     options.capture.snapshot_dir = (base / "logs" / "packet_snapshots").string();
     return options;
 }

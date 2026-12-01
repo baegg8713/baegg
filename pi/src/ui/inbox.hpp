@@ -31,9 +31,11 @@ namespace pi::ui {
  *   어떤 타입이 들어 있는지 기억하고, std::visit 나 std::get_if 로 꺼낸다. 상속·가상 함수 없이 메시지 종류를 하나의 목록에 담을 수 있다.
  *   'using 새이름 = 타입;' 은 타입 별칭(typedef 의 현대식 표기).
  */
-using InboxItem = std::variant<msg::UiView, msg::LogLine, msg::InterfacesListed, msg::CommandReply, msg::LatestPreview,
-                               msg::FeedStatus, msg::HidStatus, msg::BattleInputsView, msg::ConfigLoaded,
-                               msg::JsonFileRead, msg::JsonFileWritten, msg::ConfigSaved, msg::Shutdown>;
+using InboxItem = std::variant<msg::UiView, msg::LogLine, msg::InterfacesListed, msg::CommandReply,
+                               msg::FeedStatus, msg::HidStatus, msg::BattleInputsView, msg::InputSettingsView,
+                               msg::ReconnectSettingsView,
+                               msg::ConfigLoaded, msg::JsonFileRead, msg::JsonFileWritten, msg::ConfigSaved,
+                               msg::Shutdown>;
 
 // kInboxLimit 은 우편함에 쌓아 둘 최대 메시지 수입니다.
 // 창이 가려져 렌더가 멈춰도 10Hz 화면 모델·미리보기가 끝없이 쌓여 메모리를 먹지 않게, 넘치면 가장 오래된 것부터 버린다.

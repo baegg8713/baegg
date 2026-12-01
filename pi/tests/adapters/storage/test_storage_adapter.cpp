@@ -151,14 +151,14 @@ TEST_CASE("Saved configs round trip through reload in Python indent format", "[s
     CHECK_FALSE(fs::exists(fs::path(h.paths.config_dir) / "mapping.tmp"));
 
     h.publish(msg::ReloadConfigs{});
-    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 5; }));
+    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 7; }));
     const auto* m = h.last_loaded(msg::ConfigName::Mapping);
     REQUIRE(m);
     CHECK(m->exists);
     CHECK(m->error.empty());
     CHECK(m->data == mapping);
     for (auto name : {msg::ConfigName::CornerRecords, msg::ConfigName::BattleInputs, msg::ConfigName::SequenceButtons,
-                      msg::ConfigName::SatietySequence}) {
+                      msg::ConfigName::SatietySequence, msg::ConfigName::InputSettings, msg::ConfigName::Reconnect}) {
         const auto* other = h.last_loaded(name);
         REQUIRE(other);
         CHECK_FALSE(other->exists);
@@ -213,35 +213,46 @@ TEST_CASE("Atomic save replaces the old file and failures keep it", "[storage]")
     CHECK(h.saved.size() == 2);
 }
 
-// (앱으로서 설명) 포만감.json 은 읽기만 하고, BOM 이 있어도 읽으며, 바뀌면 다시 읽어 ConfigLoaded 를 낸다.
-TEST_CASE("Satiety sequence is read only, BOM tolerant and reloaded when it changes", "[storage]") {
+// (앱으로서 설명) 포만감.json 은 BOM 이 있어도 읽으며, 바뀌면 다시 읽어 ConfigLoaded 를 낸다.
+TEST_CASE("Satiety sequence is BOM tolerant and reloaded when it changes", "[storage]") {
     Harness h;
     std::ofstream(h.paths.satiety_sequence) << "\xEF\xBB\xBF[{\"wait\": 100}]";
-    h.publish(msg::SaveConfig{msg::ConfigName::SatietySequence, msg::Json::array(), 1});
-    REQUIRE(pump(h.bus, [&] { return h.saved.size() == 1; }));
-    CHECK_FALSE(h.saved.last().ok);
-    CHECK(h.saved.last().error == "포만감.json 은 읽기 전용입니다.");
 
     h.publish(msg::ReloadConfigs{});
-    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 5; }));
+    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 7; }));
     const auto* satiety = h.last_loaded(msg::ConfigName::SatietySequence);
     REQUIRE(satiety);
     CHECK(satiety->data == msg::Json::parse(R"([{"wait": 100}])"));
 
     std::ofstream(h.paths.satiety_sequence) << "[{\"wait\": 250}, {\"wait\": 1}]";
-    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 6; }, 3));
+    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 8; }, 3));
     CHECK(h.loaded.last().name == msg::ConfigName::SatietySequence);
     CHECK(h.loaded.last().data == msg::Json::parse(R"([{"wait": 250}, {"wait": 1}])"));
 
     std::ofstream(h.paths.satiety_sequence) << "[{broken";
-    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 7; }, 3));
+    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 9; }, 3));
     CHECK(h.loaded.last().exists);
     CHECK(h.loaded.last().data.is_null());
     CHECK_FALSE(h.loaded.last().error.empty());
 
     fs::remove(h.paths.satiety_sequence);
-    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 8; }, 3));
+    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 10; }, 3));
     CHECK_FALSE(h.loaded.last().exists);
+}
+
+// (앱으로서 설명) 입력 설정 탭이 고친 포만감 시퀀스를 저장하면 파일이 바뀌고, 감시가 다시 읽어 ConfigLoaded 를 낸다.
+TEST_CASE("Satiety sequence can be saved and the change is reloaded", "[storage]") {
+    Harness h;
+    std::ofstream(h.paths.satiety_sequence) << "[{\"wait\": 100}]";
+    h.publish(msg::ReloadConfigs{});
+    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 7; }));
+
+    h.publish(msg::SaveConfig{msg::ConfigName::SatietySequence, msg::Json::parse(R"([{"wait": 300}])"), 1});
+    REQUIRE(pump(h.bus, [&] { return h.saved.size() == 1; }));
+    CHECK(h.saved.last().ok);
+    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 8; }, 3));
+    CHECK(h.loaded.last().name == msg::ConfigName::SatietySequence);
+    CHECK(h.loaded.last().data == msg::Json::parse(R"([{"wait": 300}])"));
 }
 
 // (앱으로서 설명) 시퀀스 편집기가 쓰는 임의 JSON 파일 읽기/쓰기도 원자적이다.

@@ -266,18 +266,18 @@ TEST_CASE("one full horizontal or vertical viewport edge identifies a unique map
     CHECK_FALSE(vision::observe_camera(roi).center);
 }
 
-TEST_CASE("field portrait strip distinguishes a hidden panel, dim faces and living low HP faces") {
+TEST_CASE("field portrait strip reports per-slot brightness only for visible slots") {
     auto frame = blank_frame();
-    auto read = [&] { return vision::classify_decoded(frame, msg::ReadingMode::Portraits).portraits; };
-    CHECK(read() == msg::PortraitStatus::Hidden);
-    cv::rectangle(frame, cv::Rect(163,5,69,32), cv::Scalar::all(110), cv::FILLED);
-    CHECK(read() == msg::PortraitStatus::LeaderDead);
-    cv::rectangle(frame, cv::Rect(173,10,24,12), cv::Scalar::all(240), cv::FILLED);
-    CHECK(read() == msg::PortraitStatus::Alive);
-    cv::rectangle(frame, cv::Rect(163,44,69,32), cv::Scalar::all(110), cv::FILLED);
-    CHECK(read() == msg::PortraitStatus::MemberDead);
-    cv::rectangle(frame, cv::Rect(165,77,20,2), cv::Scalar(30,30,220), cv::FILLED);
-    CHECK(read() == msg::PortraitStatus::Alive);
-    frame.rowRange(0,42).setTo(cv::Scalar::all(0));
-    CHECK(read() == msg::PortraitStatus::LeaderDead);
+    auto read = [&] { return *vision::classify_decoded(frame, msg::ReadingMode::Portraits).portraits; };
+    CHECK_FALSE(read().visible());
+    // 본캐 칸(0번, 80×30, 아래 테두리 y=36)은 밝게, 2번째 칸(68×25, 아래 테두리 y=75)은 어둡게 그린다.
+    cv::rectangle(frame, cv::Rect(164, 6, 80, 30), cv::Scalar::all(200), cv::FILLED);
+    cv::rectangle(frame, cv::Rect(164, 50, 68, 25), cv::Scalar::all(100), cv::FILLED);
+    const auto reading = read();
+    CHECK(reading.visible());
+    REQUIRE(reading.brightness[0]);
+    CHECK(*reading.brightness[0] == Catch::Approx(200).margin(1));
+    REQUIRE(reading.brightness[1]);
+    CHECK(*reading.brightness[1] == Catch::Approx(100).margin(1));
+    CHECK_FALSE(reading.brightness[2]);
 }

@@ -23,8 +23,7 @@ bool InputArbiter::check_run(const RunConditions& c, const nlohmann::json& steps
     if (c.rejection_paused) throw DecisionError("게임에서 직접 확인한 뒤 자동 우클릭을 다시 켜세요.");
     if (c.corner_active) throw DecisionError("좌상단 보정을 완료하거나 취소하세요.");
     if (c.hunter_enabled && !battle) throw DecisionError("자동 우클릭을 먼저 끄세요.");
-    if (c.hunter_running) throw DecisionError("자동 입력 중단 완료를 기다리세요.");
-    if (manual_running()) throw DecisionError("다른 시퀀스 실행 중입니다.");
+    // 다른 입력이 실행 중인지는 여기서 보지 않는다. 우선순위로 선점할 수 있어 admit 이 따로 정한다.
     if (!c.ble.running) throw DecisionError("블루투스 연결을 먼저 시작하세요.");
     std::vector<common::CompiledStep> compiled;  // (언어/문법 설명) std::vector<T>: 크기가 바뀌는 연속 메모리 배열. common::CompiledStep 은 검증·변환된 입력 단계 하나.
     // (언어/문법 설명) try/catch 로 common 계층의 std::invalid_argument 를 잡아 판단 계층의 DecisionError 로 "번역"한다(같은 문구 유지).
@@ -37,6 +36,13 @@ bool InputArbiter::check_run(const RunConditions& c, const nlohmann::json& steps
     if (common::needs_mouse(compiled) && !c.ble.absolute_mouse) throw DecisionError("BLE 마우스 연결 대기 중입니다.");
     if (common::needs_keyboard(compiled) && !c.ble.keyboard) throw DecisionError("BLE 키보드 연결 대기 중입니다.");
     return !(battle || c.world_battle);  // (언어/문법 설명) !(a || b) 는 "전투 입력도 아니고 전투 중도 아니면 true" = 지터 사용.
+}
+
+Admission InputArbiter::admit(int priority) const {
+    if (!active) return Admission::Now;
+    if (priority <= active->priority) return Admission::Rejected;
+    if (pending && priority <= pending->priority) return Admission::Rejected;
+    return Admission::AfterCancel;
 }
 
 /*

@@ -77,6 +77,16 @@ struct MobileCommand {
     Json steps;
 };
 struct MobileViewing {};
+// MobilePanelStatus 는 휴대폰 원격 패널의 연결 정보입니다(app 이 시작할 때, 패널이 휴대폰 접속을 받을 때 보낸다).
+// 휴대폰에서 열 주소·접속 키·알림 방식을 Pi 화면 '휴대폰' 탭에서 바로 보게 해, 설치 때 출력을 놓쳐도 다시 찾을 수 있게 한다.
+struct MobilePanelStatus {
+    bool running = false;
+    std::string problem;      // 꺼져 있거나 시작에 실패한 이유와 할 일(running=false 일 때)
+    std::string address;      // 휴대폰 Chrome 에서 열 주소
+    std::string access_key;   // 접속 키. Pi 화면에만 보이고 로그에는 남기지 않는다
+    std::string notify;       // 알림 방식 문구('앱 푸시(Web Push)'·'ntfy · 주제 …'·'끔')
+    std::string last_access;  // 최근 휴대폰 접속 시각(HH:MM:SS, 없으면 빈 값)
+};
 struct CornerBegin { std::uint64_t request_id = 0; };
 struct CornerFinish { std::uint64_t request_id = 0; };
 struct CornerCancel { std::uint64_t request_id = 0; };

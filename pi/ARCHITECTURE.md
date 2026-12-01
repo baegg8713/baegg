@@ -74,7 +74,8 @@ pi/
     adapters/hid/        HidAdapter, HidWorker(고정 CPU 실행), BlueZ GATT 전송, 모의 전송
     adapters/storage/    설정·로그·진단 기록·거절 14 후처리
     ui/                  Dear ImGui + SDL2 화면(Application, UiModel, Inbox, 시퀀스 편집기)
-    app/                 조립 지점(App), 설정(AppOptions), 휴대폰 원격 패널(MobilePanel, cpp-httplib·libcurl 이 있을 때만), main
+    app/                 조립 지점(App), 설정(AppOptions), 휴대폰 원격 패널(mobile_panel: HTTP, mobile_notifier: 알림, mobile_config: mobile.json.
+                         HTTP·알림은 cpp-httplib·libcurl 이 있을 때만), main
   tools/                 check_layers.cmake(계층 규칙 테스트), decode_pcap.cpp(오프라인 pcapng 해석)
   tests/<계층>/          Catch2 테스트. tests/app 은 운영과 같은 조립의 통합 테스트
   tests/golden/          Python 원본으로 골든 데이터를 만드는 스크립트, tests/data/ 는 그 결과
@@ -203,9 +204,9 @@ include 규칙(`tools/check_layers.cmake`, ctest `architecture_layers`): 각 디
 |---|---|---|
 | `LogLine` | 모든 계층 | storage(`application.log`), ui(로그 창), app(UI 없는 빌드면 stdout) |
 | `ReloadConfigs` | app(`start()`) | storage |
-| `ConfigLoaded` | storage(시작 때, 포만감.json 이 바뀔 때) | decide(InputSettings·Reconnect 포함), ui(`SequenceButtons` 만) |
-| `SaveConfig` | decide(Mapping·CornerRecords·BattleInputs·InputSettings·SatietySequence·Reconnect), ui(SequenceButtons) | storage |
-| `ConfigSaved` | storage(`request_id` 가 0 이 아닐 때) | ui |
+| `ConfigLoaded` | storage(시작 때, 포만감.json 이 바뀔 때, `SequenceButtons`·`MobileSlots` 를 저장했을 때) | decide(InputSettings·Reconnect 포함), ui·app(휴대폰 패널)(`SequenceButtons`·`MobileSlots` 만) |
+| `SaveConfig` | decide(Mapping·CornerRecords·BattleInputs·InputSettings·SatietySequence·Reconnect), ui(SequenceButtons·MobileSlots), app(휴대폰 패널, MobileSlots) | storage |
+| `ConfigSaved` | storage(`request_id` 가 0 이 아닐 때) | ui, app(휴대폰 패널, MobileSlots) |
 | `ReadJsonFile`·`WriteJsonFile` | ui(시퀀스 편집기) | storage |
 | `JsonFileRead`·`JsonFileWritten` | storage | ui |
 | `TraceOpen`·`TraceEvent`·`TraceClose` | decide | storage |
@@ -225,7 +226,8 @@ include 규칙(`tools/check_layers.cmake`, ctest `architecture_layers`): 각 디
 | `StartHunting`, `StopInputs`, `TestRejection14`, `Corner*`, `SetClickOffset`, `ResetMapping`, `PreviewTarget`, `RunSequence`, `SaveBattleInputs`, `SaveInputSettings`, `SaveReconnectSettings` | ui | decide |
 | `SetVideoMode` | (보내는 곳 없음. UI 의 영상 모드 선택을 없앴다) | decide |
 | `MobileCommand`, `MobileViewing` | app(휴대폰 패널) | decide |
-| `CommandReply` | capture, decide | ui |
+| `MobilePanelStatus` | app(휴대폰 패널 시작·휴대폰 접속, 꺼져 있으면 그 이유) | ui(휴대폰 탭) |
+| `CommandReply` | capture, decide | ui, app(휴대폰 패널, 자기 `request_id` 만) |
 | `UiView` | decide(10Hz) | ui |
 | `BattleInputsView` | decide(로드·저장 때) | ui |
 | `InputSettingsView` | decide(입력 설정·포만감.json 로드, 저장, 재접속 설정 때) | ui |
@@ -533,7 +535,10 @@ A·F·정체 복구 앞부분·본캐 사망 회복 앞부분·우클릭 형태�
 | `~/.config/pi-packet/mapping.json` | `ScreenMapping` 필드 | decide → storage(원자적) |
 | `~/.config/pi-packet/corner_records.json` | 보정 기록 배열 | decide → storage(원자적) |
 | `~/.config/pi-packet/battle_inputs.json` | 전투 입력 설정 | decide → storage(원자적, 끝에 줄바꿈) |
-| `~/.config/pi-packet/sequence_buttons.json` | `[{"name","steps"}]` | ui → storage(원자적) |
+| `~/.config/pi-packet/sequence_buttons.json` | `[{"name","steps"}]`(`common::parse_sequence_buttons`, 이름이 휴대폰 배정의 열쇠라 새 저장은 같은 이름을 막는다) | ui → storage(원자적) |
+| `~/.config/pi-packet/mobile_slots.json` | `{"slots": [이름×5]}`(`common::MobileSlots`, 빈 문자열 = 빈 칸). 없으면 버튼 목록 앞 5개 | ui(휴대폰 탭)·app(휴대폰 패널 `POST /slots`) → storage(원자적) |
+| `~/.config/pi-packet/mobile.json` | 휴대폰 패널 설정(`app::MobileConfig`: token·bind·port·panel_url·webpush_key·ntfy_topic) | `mobile/setup.py`(앱은 읽기만) |
+| `~/.config/pi-packet/webpush.sqlite3` | Web Push 키·구독한 휴대폰 | `mobile/web_push.py` |
 | `~/.config/pi-packet/input_settings.json` | `{"priorities":{키:1~8}, "sequences":{키:시퀀스}}`(`common::InputSettings`) | decide → storage(원자적) |
 | `pi/포만감.json` | 시퀀스 | storage 가 1초마다 mtime·크기 확인 → `ConfigLoaded`. 입력 설정 탭에서 저장하면 decide → storage(원자적) |
 | `pi/reconnect.json` | `common::ReconnectSettings`(enabled·interval·sequence_1/2·command·photo/login_delay_seconds) | decide → storage(원자적) |

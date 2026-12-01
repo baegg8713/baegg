@@ -42,7 +42,7 @@ pi/
 | `adapters/hid/` | 외부 경계 | `hid_adapter.*` `hid_worker.*` `bluez_transport.cpp` `transport.hpp` | BLE HID 장치 등록·보고서 전송 |
 | `adapters/storage/` | 외부 경계 | `storage_adapter.*` `trace_writer.*` `file_util.*` | 설정·로그·진단 파일, 거절 14 후처리 |
 | `ui/` | 화면 | `application.*` `model.*` `views.*` `inbox.*` `sequence_editor_model.*` | Dear ImGui + SDL2 화면 |
-| `app/` | 조립 | `main.cpp` `app.*` `app_options.*` `mobile_panel.*` | 모든 부품 생성·버스 연결·엔진 루프·종료 순서 |
+| `app/` | 조립 | `main.cpp` `app.*` `app_options.*` `mobile_*.*` | 모든 부품 생성·버스 연결·엔진 루프·종료 순서 |
 
 파일 쌍 규칙: `x.hpp` 에 선언(무엇을 하는지 주석), `x.cpp` 에 구현(어떻게 하는지 주석). **헤더부터 읽는다.**
 

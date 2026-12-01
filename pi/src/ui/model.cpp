@@ -62,14 +62,6 @@ std::string python_float_text(double value) {
     return buffer;
 }
 
-// key_error 는 Python KeyError 문구("'name'")로 실패하는 객체 키 접근입니다.
-const Json& key_at(const Json& object, const char* key) {
-    if (!object.is_object()) throw std::invalid_argument(std::string("'") + key + "'");
-    auto it = object.find(key);
-    if (it == object.end()) throw std::invalid_argument(std::string("'") + key + "'");
-    return *it;
-}
-
 // to_int 는 입력칸 정수를 int 범위로 읽습니다(넘치면 Python int 변환 실패와 같은 문구).
 // (언어/문법 설명) std::numeric_limits<int>::min()/max(): 타입의 표현 범위. int64 로 읽은 뒤 int 로 좁히기 전에 범위를 확인한다.
 int to_int(const std::string& text) {
@@ -298,7 +290,13 @@ void UiModel::apply(const msg::InputSettingsView& next) {
  * (개발지식을 위한 설명) 전부 검사한 뒤에만 buttons 를 교체한다(all-or-nothing). 임시 vector 에 모으고 성공하면 move 로 바꾼다.
  */
 void UiModel::apply(const msg::ConfigLoaded& loaded) {
-    if (loaded.name != msg::ConfigName::SequenceButtons) return;
+    if (loaded.name == msg::ConfigName::SequenceButtons) apply_buttons(loaded);
+    if (loaded.name == msg::ConfigName::MobileSlots) apply_mobile_slots(loaded);
+    // 배정 파일이 없을 때의 기본 배정(앞 5개)은 버튼 목록에 따라 바뀌므로 둘 중 무엇이 와도 맞춘다.
+    sync_mobile_slot_edits();
+}
+
+void UiModel::apply_buttons(const msg::ConfigLoaded& loaded) {
     buttons_loaded = true;
     if (!loaded.error.empty()) {
         buttons_load_error = true;
@@ -314,23 +312,30 @@ void UiModel::apply(const msg::ConfigLoaded& loaded) {
     }
     // 하나라도 틀리면 전체를 거절한다(일부만 보이면 저장 때 나머지가 사라진다).
     try {
-        if (!loaded.data.is_array()) throw std::invalid_argument("시퀀스 버튼 목록 형식 오류");
-        std::vector<SequenceButton> items;
-        for (const auto& item : loaded.data) {
-            const Json& name = key_at(item, "name");
-            if (!name.is_string() || python_strip(name.get<std::string>()).empty())
-                throw std::invalid_argument("버튼 이름이 비어 있습니다.");
-            const Json& steps = key_at(item, "steps");
-            common::validate_sequence(steps, common::kDesktopWidth, common::kDesktopHeight);
-            items.push_back(SequenceButton{name.get<std::string>(), steps});
-        }
-        buttons = std::move(items);
+        buttons = common::parse_sequence_buttons(loaded.data);
         buttons_load_error = false;
         buttons_error.clear();
     } catch (const std::exception& error) {
         buttons_load_error = true;
         buttons_error = error.what();
         buttons.clear();
+    }
+}
+
+// (앱으로서 설명) mobile_slots.json(휴대폰 1~5번 배정). 파일이 없으면 nullopt 로 두어 버튼 목록 앞 5개가 올라간다.
+//   읽기에 실패하면 휴대폰 패널도 같은 이유로 빈 칸을 보이므로, 휴대폰 탭에 오류를 보이고 다시 저장해 고치게 한다.
+void UiModel::apply_mobile_slots(const msg::ConfigLoaded& loaded) {
+    mobile_slots_loaded = true;
+    mobile_slots_error = loaded.error;
+    if (!loaded.error.empty() || !loaded.exists) {
+        mobile_slots.reset();
+        return;
+    }
+    try {
+        mobile_slots = common::MobileSlots::from_json(loaded.data);
+    } catch (const std::exception& error) {
+        mobile_slots.reset();
+        mobile_slots_error = error.what();
     }
 }
 
@@ -371,7 +376,20 @@ void UiModel::apply(const msg::JsonFileWritten& written) {
 
 // (개발지식을 위한 설명) 파일 저장 성공이 확인된 뒤에만 화면 목록을 바꾸는 '확인 후 반영'. 실패하면 편집 창이 열린 채 남아 다시 시도할 수 있다.
 void UiModel::apply(const msg::ConfigSaved& saved) {
-    if (saved.name != msg::ConfigName::SequenceButtons || saved.request_id == 0) return;
+    if (saved.request_id == 0) return;
+    if (saved.name == msg::ConfigName::MobileSlots) {
+        if (saved.request_id != mobile_slots_save_request) return;
+        mobile_slots_save_request = 0;
+        if (!saved.ok) {
+            popup("휴대폰 버튼 저장 오류", saved.error);
+            return;
+        }
+        // 화면 배정은 저장 adapter 가 이어서 보내는 ConfigLoaded 로 바뀐다. 여기서는 '고치는 중' 만 끝낸다.
+        mobile_slots_dirty = false;
+        log("휴대폰 버튼 배정 저장");
+        return;
+    }
+    if (saved.name != msg::ConfigName::SequenceButtons) return;
     if (!button_session || button_session->save_request != saved.request_id) return;
     if (!saved.ok) {
         button_session->save_request = 0;
@@ -380,7 +398,28 @@ void UiModel::apply(const msg::ConfigSaved& saved) {
     }
     // 파일 저장이 성공한 뒤에만 화면 목록을 바꾼다.
     buttons = std::move(button_session->pending_items);
+    const std::string old_name = button_session->renamed_from;
+    const std::string new_name = buttons[static_cast<std::size_t>(button_session->index)].name;
     button_session.reset();
+    // 휴대폰 배정은 이름으로 버튼을 가리킨다. 이름을 바꾼 버튼이 배정돼 있으면 배정도 새 이름으로 옮겨 저장한다.
+    if (old_name.empty() || !mobile_slots) return;
+    common::MobileSlots moved = *mobile_slots;
+    bool changed = false;
+    for (auto& name : moved.names) {
+        if (name != old_name) continue;
+        name = new_name;
+        changed = true;
+    }
+    if (!changed) return;
+    for (auto& name : mobile_slot_edits.names)
+        if (name == old_name) name = new_name;
+    msg::SaveConfig command{msg::ConfigName::MobileSlots, moved.to_json(), next_request_id()};
+    mobile_slots_save_request = command.request_id;
+    bus_.publish(std::move(command));
+}
+
+void UiModel::apply(const msg::MobilePanelStatus& status) {
+    mobile_status = status;
 }
 
 void UiModel::apply(const msg::Shutdown&) {  // (언어/문법 설명) 쓰지 않는 인자는 이름을 생략해 unused 경고를 피한다.
@@ -795,7 +834,7 @@ void UiModel::add_button() {
 // (개발지식을 위한 설명) 편집기에 '사본'을 넣어, 저장하지 않고 닫으면 원본이 그대로 남는다(취소 가능한 편집).
 void UiModel::edit_button(int index) {
     if (session_open() || index < 0 || index > static_cast<int>(buttons.size())) return;
-    ButtonEditSession session{index, "", SequenceEditorModel(), 0, {}};
+    ButtonEditSession session{index, "", SequenceEditorModel(), 0, {}, ""};
     if (index < static_cast<int>(buttons.size())) {
         session.name = buttons[static_cast<std::size_t>(index)].name;
         session.editor.set_steps(buttons[static_cast<std::size_t>(index)].steps);
@@ -819,9 +858,14 @@ void UiModel::save_button_edit() {
         std::string label = python_strip(button_session->name);
         if (label.empty()) throw std::invalid_argument("버튼 이름을 입력하세요.");
         const Json& steps = button_session->editor.checked();
-        std::vector<SequenceButton> items = buttons;
-        // index 가 끝이면 덧붙이고, 아니면 그 자리 하나를 바꾼다.
         auto index = static_cast<std::size_t>(button_session->index);
+        // 휴대폰 배정이 이름으로 버튼을 찾으므로 다른 버튼과 같은 이름은 받지 않는다.
+        for (std::size_t i = 0; i < buttons.size(); i++)
+            if (i != index && buttons[i].name == label)
+                throw std::invalid_argument("같은 이름의 버튼이 이미 있습니다: " + label);
+        std::vector<SequenceButton> items = buttons;
+        button_session->renamed_from = index < items.size() && items[index].name != label ? items[index].name : "";
+        // index 가 끝이면 덧붙이고, 아니면 그 자리 하나를 바꾼다.
         if (index < items.size()) items[index] = SequenceButton{label, steps};
         else items.push_back(SequenceButton{label, steps});
         msg::SaveConfig command;
@@ -960,6 +1004,63 @@ std::string UiModel::mapping_info_text() const {
 
 std::string UiModel::battle_detail_text() const {
     return has_view && !view.battle_detail.empty() ? view.battle_detail : "전투 패턴 대기";
+}
+
+// ---------------------------------------------------------------- 휴대폰 탭
+
+common::MobileSlots UiModel::saved_mobile_slots() const {
+    return mobile_slots ? *mobile_slots : common::MobileSlots::first_buttons(buttons);
+}
+
+void UiModel::sync_mobile_slot_edits() {
+    if (!mobile_slots_dirty) mobile_slot_edits = saved_mobile_slots();
+}
+
+int UiModel::mobile_slot_of(std::size_t index) const {
+    if (!mobile_slots_loaded) return 0;
+    const auto views = common::resolve_mobile_slots(mobile_slots, buttons);
+    for (std::size_t slot = 0; slot < views.size(); slot++)
+        if (views[slot].index == index) return static_cast<int>(slot) + 1;
+    return 0;
+}
+
+std::string UiModel::mobile_slots_text() const {
+    if (buttons_load_error) return "시퀀스 버튼 JSON 을 읽지 못해 배정할 수 없습니다 · " + buttons_error;
+    if (!mobile_slots_loaded || !buttons_loaded) return "휴대폰 버튼 배정을 읽는 중…";
+    if (!mobile_slots_error.empty()) return "배정 파일 읽기 실패 · " + mobile_slots_error + " · 다시 골라 저장하면 고쳐집니다.";
+    if (mobile_slots_dirty) return "저장하지 않은 변경이 있습니다.";
+    if (!mobile_slots) return "아직 고른 적이 없어 시퀀스 목록 앞 5개가 차례로 보입니다.";
+    return "";
+}
+
+void UiModel::set_mobile_slot(int slot, const std::string& name) {
+    if (slot < 0 || slot >= common::kMobileSlotCount) return;
+    auto& current = mobile_slot_edits.names[static_cast<std::size_t>(slot)];
+    if (current == name) return;
+    current = name;
+    mobile_slots_dirty = true;
+}
+
+void UiModel::save_mobile_slots() {
+    if (mobile_slots_save_request != 0) return;
+    if (buttons_load_error || !buttons_loaded) {
+        popup("휴대폰 버튼 저장 오류", "시퀀스 버튼 목록을 읽은 뒤 저장할 수 있습니다.");
+        return;
+    }
+    try {
+        mobile_slot_edits.validate(buttons);
+    } catch (const std::exception& error) {
+        popup("휴대폰 버튼 저장 오류", error.what());
+        return;
+    }
+    msg::SaveConfig command{msg::ConfigName::MobileSlots, mobile_slot_edits.to_json(), next_request_id()};
+    mobile_slots_save_request = command.request_id;
+    bus_.publish(std::move(command));
+}
+
+void UiModel::revert_mobile_slots() {
+    mobile_slots_dirty = false;
+    sync_mobile_slot_edits();
 }
 
 std::string UiModel::sequence_buttons_message() const {

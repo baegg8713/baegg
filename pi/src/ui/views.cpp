@@ -274,6 +274,7 @@ void draw_sequence_tab(UiModel& model) {
     if (ImGui::Button("실행 중단")) model.stop_inputs();
     std::string message = model.sequence_buttons_message();
     if (!message.empty()) text(message);
+    ImGui::TextDisabled("휴대폰 패널에 올릴 버튼은 '휴대폰' 탭에서 고릅니다.");
     float width = 180;
     for (int i = 0; i < static_cast<int>(model.buttons.size()); i++) {
         ImGui::PushID(i);
@@ -281,6 +282,10 @@ void draw_sequence_tab(UiModel& model) {
         if (ImGui::Button(model.buttons[static_cast<std::size_t>(i)].name.c_str(), ImVec2(width, 0)))
             model.run_button(i);
         if (ImGui::Button("편집", ImVec2(width, 0))) model.edit_button(i);
+        // 버튼마다 같은 높이가 되게 배정이 없어도 빈 줄을 그린다(격자가 어긋나지 않게).
+        int slot = model.mobile_slot_of(static_cast<std::size_t>(i));
+        if (slot > 0) ImGui::TextDisabled("휴대폰 %d번", slot);
+        else ImGui::TextUnformatted(" ");
         ImGui::EndGroup();
         ImGui::PopID();
         // (개발지식을 위한 설명) ImGui 는 기본적으로 위젯을 세로로 쌓는다. SameLine() 을 부르면 다음 위젯이 같은 줄에 온다. 4개마다 줄을 바꾼다.
@@ -289,6 +294,73 @@ void draw_sequence_tab(UiModel& model) {
     }
     ImGui::Spacing();
     if (ImGui::CollapsingHeader("시퀀스 편집기")) draw_sequence_editor(model, model.free_editor, true);
+}
+
+// draw_mobile_tab 은 휴대폰 탭(원격 패널 접속 정보, 휴대폰 1~5번 버튼 배정)입니다.
+/*
+ * (앱으로서 설명) 휴대폰 탭. 위쪽은 휴대폰에서 열 주소·접속 키·알림 방식·최근 접속(패널이 꺼져 있으면 설치 방법),
+ *   아래쪽은 휴대폰 패널 1~5번 칸에 올릴 시퀀스 버튼 고르기다. 시퀀스 내용은 시퀀스 탭에서 만들고 고친다.
+ *   같은 배정을 휴대폰 패널의 '버튼 설정' 화면에서도 고칠 수 있고, 어느 쪽에서 저장해도 양쪽에 바로 보인다.
+ * (개발지식을 위한 설명) 콤보에서 고른 값은 모델의 mobile_slot_edits 만 바꾸고, '저장' 을 눌러야 SaveConfig 로 간다.
+ */
+void draw_mobile_tab(UiModel& model) {
+    ImGui::SeparatorText("원격 패널 연결");
+    if (!model.mobile_status) {
+        ImGui::TextUnformatted("휴대폰 패널 상태를 기다리는 중입니다.");
+    } else if (!model.mobile_status->running) {
+        ImGui::PushTextWrapPos(0);
+        text(model.mobile_status->problem);
+        ImGui::PopTextWrapPos();
+    } else {
+        const auto& status = *model.mobile_status;
+        auto row = [](const char* label, const std::string& value) {
+            ImGui::TextUnformatted(label);
+            ImGui::SameLine(160);
+            text(value);
+        };
+        row("휴대폰 주소", status.address);
+        row("접속 키", model.mobile_show_key ? status.access_key : std::string(status.access_key.size(), '*'));
+        ImGui::SameLine();
+        ImGui::Checkbox("키 보기", &model.mobile_show_key);
+        row("알림", status.notify);
+        row("최근 휴대폰 접속", status.last_access.empty() ? std::string("아직 없음") : status.last_access);
+    }
+
+    ImGui::SeparatorText("휴대폰 버튼 (1~5번)");
+    ImGui::TextUnformatted("휴대폰 패널에 보일 시퀀스 버튼을 고릅니다. 시퀀스 내용은 시퀀스 탭에서 만들고 고칩니다.");
+    const std::string message = model.mobile_slots_text();
+    if (!message.empty()) text(message);
+    const bool ready = model.buttons_loaded && !model.buttons_load_error;
+    ImGui::BeginDisabled(!ready);
+    for (int slot = 0; slot < pi::common::kMobileSlotCount; slot++) {
+        ImGui::PushID(slot);
+        const std::string& chosen = model.mobile_slot_edits.names[static_cast<std::size_t>(slot)];
+        bool missing = !chosen.empty() && std::none_of(model.buttons.begin(), model.buttons.end(),
+                                                       [&](const SequenceButton& b) { return b.name == chosen; });
+        std::string preview = chosen.empty() ? std::string("(비움)") : missing ? "없는 버튼: " + chosen : chosen;
+        ImGui::Text("%d번", slot + 1);
+        ImGui::SameLine(60);
+        ImGui::SetNextItemWidth(320);
+        if (ImGui::BeginCombo("##slot", preview.c_str())) {
+            if (ImGui::Selectable("(비움)", chosen.empty())) model.set_mobile_slot(slot, "");
+            for (std::size_t i = 0; i < model.buttons.size(); i++) {
+                ImGui::PushID(static_cast<int>(i));
+                const std::string& name = model.buttons[i].name;
+                if (ImGui::Selectable(name.c_str(), name == chosen)) model.set_mobile_slot(slot, name);
+                ImGui::PopID();
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::PopID();
+    }
+    ImGui::BeginDisabled(model.mobile_slots_save_request != 0);
+    if (ImGui::Button("휴대폰 버튼 저장")) model.save_mobile_slots();
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!model.mobile_slots_dirty);
+    if (ImGui::Button("되돌리기")) model.revert_mobile_slots();
+    ImGui::EndDisabled();
+    ImGui::EndDisabled();
 }
 
 // draw_battle_tab 은 전투 탭(전투 입력 설정·최소 포만감·수동 상태 버튼)입니다.
@@ -638,6 +710,10 @@ void draw_main_window(UiModel& model) {
                 }
                 if (ImGui::BeginTabItem("재접속")) {
                     draw_reconnect_tab(model);
+                    ImGui::EndTabItem();
+                }
+                if (ImGui::BeginTabItem("휴대폰")) {
+                    draw_mobile_tab(model);
                     ImGui::EndTabItem();
                 }
                 ImGui::EndTabBar();

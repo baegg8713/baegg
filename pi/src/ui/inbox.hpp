@@ -35,7 +35,7 @@ using InboxItem = std::variant<msg::UiView, msg::LogLine, msg::InterfacesListed,
                                msg::FeedStatus, msg::HidStatus, msg::BattleInputsView, msg::InputSettingsView,
                                msg::ReconnectSettingsView,
                                msg::ConfigLoaded, msg::JsonFileRead, msg::JsonFileWritten, msg::ConfigSaved,
-                               msg::Shutdown>;
+                               msg::MobilePanelStatus, msg::Shutdown>;
 
 // kInboxLimit 은 우편함에 쌓아 둘 최대 메시지 수입니다.
 // 창이 가려져 렌더가 멈춰도 10Hz 화면 모델·미리보기가 끝없이 쌓여 메모리를 먹지 않게, 넘치면 가장 오래된 것부터 버린다.

@@ -917,7 +917,8 @@ void DecisionEngine::on_config_loaded(const msg::ConfigLoaded& config) {
             publish_input_settings_view();
             break;
         }
-        case msg::ConfigName::SequenceButtons: break;
+        case msg::ConfigName::SequenceButtons:
+        case msg::ConfigName::MobileSlots: break;
     }
 }
 

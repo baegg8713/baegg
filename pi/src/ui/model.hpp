@@ -35,6 +35,7 @@
 #include "messages/ui.hpp"
 #include "common/input_settings.hpp"
 #include "common/reconnect_settings.hpp"
+#include "common/sequence_buttons.hpp"
 #include "ui/inbox.hpp"
 #include "ui/sequence_editor_model.hpp"
 
@@ -64,10 +65,8 @@ struct InterfaceChoice {
 };
 
 // SequenceButton 은 시퀀스 탭 버튼 하나입니다(sequence_buttons.json 의 {"name", "steps"}).
-struct SequenceButton {
-    std::string name;
-    nlohmann::json steps;
-};
+// 휴대폰 패널도 같은 목록을 읽으므로 모양과 검사는 common 에 하나만 둔다.
+using SequenceButton = common::SequenceButton;
 
 // ButtonEditSession 은 시퀀스 버튼 편집 창 하나의 상태입니다(Python SequenceButtons.edit 의 Toplevel).
 // index 가 목록 길이와 같으면 새 버튼이다. 저장 요청을 보낸 뒤 ConfigSaved 가 올 때까지 save_request 를 기억한다.
@@ -78,6 +77,7 @@ struct ButtonEditSession {
     SequenceEditorModel editor;
     std::uint64_t save_request = 0;
     std::vector<SequenceButton> pending_items;
+    std::string renamed_from;  // 저장 중인 이름 바꾸기의 옛 이름(휴대폰 배정도 새 이름으로 옮기려고 기억한다)
 };
 
 // BattleEditSession 은 전투 시퀀스 편집 창 하나의 상태입니다(Python BattleInputEditor.edit 의 Toplevel).
@@ -131,7 +131,7 @@ public:
     // apply 는 받은 메시지 하나를 화면 모델에 반영합니다(우편함에서 꺼낸 순서대로 렌더 스레드가 부른다).
     // 메시지 종류마다 오버로드를 두어, 테스트가 Inbox 없이 메시지를 바로 넣어 볼 수 있게 한다.
     // UiView 는 안내 문구·선택 상태를 맞춘다('캐릭터 상태 →' 로그는 판단 계층이 남긴다).
-    // (앱으로서 설명) 아래 13개 apply 가 Inbox 의 13종 메시지와 1:1 이다.
+    // (앱으로서 설명) 아래 apply 가 Inbox 의 메시지 종류와 1:1 이다.
     void apply(const InboxItem& item);
     void apply(const msg::UiView& view);
     void apply(const msg::LogLine& line);
@@ -146,6 +146,7 @@ public:
     void apply(const msg::JsonFileRead& read);
     void apply(const msg::JsonFileWritten& written);
     void apply(const msg::ConfigSaved& saved);
+    void apply(const msg::MobilePanelStatus& status);
     void apply(const msg::Shutdown& shutdown);
 
     // ---------------------------------------------------------------- 시작·종료
@@ -268,6 +269,24 @@ public:
     // 편집기는 사본을 고치므로 닫아도 목록이 바뀌지 않는다.
     void close_button_edit();
 
+    // ---------------------------------------------------------------- 휴대폰 탭
+
+    // mobile_slot_of 는 index 번째 시퀀스 버튼이 휴대폰 몇 번 칸에 저장돼 있는지입니다(1~5, 없으면 0).
+    // 시퀀스 탭 버튼 아래에 '휴대폰 N번' 을 보여, 어떤 버튼이 휴대폰에 올라가는지 시퀀스 탭에서도 알게 한다.
+    int mobile_slot_of(std::size_t index) const;
+    // mobile_slots_text 는 휴대폰 탭 배정 영역 위에 보일 안내(읽기 실패·저장 안 됨·기본 배정 중)입니다.
+    // 배정 파일이 없을 때 앞 5개가 자동으로 올라간다는 사실을 화면에서 알 수 있게 한다.
+    std::string mobile_slots_text() const;
+    // set_mobile_slot 은 휴대폰 탭 slot 번째 칸(0~4)의 선택을 바꿉니다(빈 문자열 = 비움). 저장은 따로 누른다.
+    // 여러 칸을 고친 뒤 한 번에 저장하게 해, 중간 상태가 휴대폰에 잠깐 보이지 않게 한다.
+    void set_mobile_slot(int slot, const std::string& name);
+    // save_mobile_slots 는 휴대폰 탭의 '휴대폰 버튼 저장' 입니다(SaveConfig(MobileSlots)).
+    // 시퀀스 목록에 없는 이름은 보내기 전에 거절한다. 결과는 ConfigSaved 로 오고, 휴대폰은 다음 새로 고침 때 바뀐다.
+    void save_mobile_slots();
+    // revert_mobile_slots 는 고치던 선택을 버리고 저장된 배정으로 되돌립니다.
+    // 실수로 바꾼 칸을 저장 전에 되돌리는 길을 둔다.
+    void revert_mobile_slots();
+
     // ---------------------------------------------------------------- 시퀀스 편집기 버튼(어느 편집기든)
 
     // editor_add·editor_validate 는 '추가'·'선택 수정'·'검사' 입니다. 결과·오류를 Python 과 같은 제목의 알림 창으로 보인다.
@@ -342,6 +361,16 @@ public:
     std::vector<SequenceButton> buttons;
     std::optional<ButtonEditSession> button_session;
 
+    // 휴대폰 탭: 패널 연결 정보, 저장된 배정(파일이 없으면 nullopt → 앞 5개), 고치는 중인 선택.
+    std::optional<msg::MobilePanelStatus> mobile_status;
+    bool mobile_show_key = false;
+    bool mobile_slots_loaded = false;
+    std::string mobile_slots_error;
+    std::optional<common::MobileSlots> mobile_slots;
+    common::MobileSlots mobile_slot_edits;
+    bool mobile_slots_dirty = false;
+    std::uint64_t mobile_slots_save_request = 0;
+
     std::optional<nlohmann::json> battle_data;
     std::vector<BattleTargetFields> battle_targets;
     std::string retreat_gap_text;
@@ -406,6 +435,16 @@ private:
     // find_editor 는 번호로 살아 있는 편집기를 찾습니다(닫힌 창이면 nullptr).
     // 늦게 온 파일 결과가 닫힌 창이나 다른 창에 들어가지 않게 한다.
     SequenceEditorModel* find_editor(std::uint64_t id);
+    // apply_buttons·apply_mobile_slots 는 ConfigLoaded 를 버튼 목록·휴대폰 배정에 반영합니다.
+    // 한 apply 안에서 두 파일을 나눠, 파일마다 오류 표시가 따로 가게 한다.
+    void apply_buttons(const msg::ConfigLoaded& loaded);
+    void apply_mobile_slots(const msg::ConfigLoaded& loaded);
+    // saved_mobile_slots 는 지금 휴대폰에 보이는 배정입니다(파일이 없으면 버튼 목록 앞 5개).
+    // 고치는 중이 아닐 때 선택 칸을 이 값으로 맞춘다.
+    common::MobileSlots saved_mobile_slots() const;
+    // sync_mobile_slot_edits 는 고치는 중이 아니면 선택 칸을 저장된 배정으로 맞춥니다.
+    // 휴대폰에서 바꾼 배정이 Pi 화면에도 바로 보이게 하되, Pi 에서 고치던 선택은 덮어쓰지 않는다.
+    void sync_mobile_slot_edits();
     // buttons_json 은 버튼 목록을 sequence_buttons.json 형식([{"name", "steps"}])으로 바꿉니다.
     // 저장 형식이 Python 판과 같아야 기존 파일을 그대로 읽고 쓴다.
     nlohmann::json buttons_json(const std::vector<SequenceButton>& items) const;

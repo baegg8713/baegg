@@ -70,6 +70,7 @@ const char* config_file_name(msg::ConfigName name) {
         case msg::ConfigName::SatietySequence: return "포만감.json";
         case msg::ConfigName::InputSettings: return "input_settings.json";
         case msg::ConfigName::Reconnect: return "reconnect.json";
+        case msg::ConfigName::MobileSlots: return "mobile_slots.json";
     }
     return "";
 }
@@ -80,11 +81,11 @@ namespace {
 
 // kAllConfigs 는 ReloadConfigs 가 읽는 설정 목록과 순서입니다.
 // 받는 계층이 설정마다 ConfigLoaded 를 한 번씩 받게 한다.
-// (언어/문법 설명) constexpr C 배열. 크기 [] 를 비우면 초기화 목록 개수(7)로 정해진다.
+// (언어/문법 설명) constexpr C 배열. 크기 [] 를 비우면 초기화 목록 개수(8)로 정해진다.
 constexpr msg::ConfigName kAllConfigs[] = {msg::ConfigName::Mapping, msg::ConfigName::CornerRecords,
                                            msg::ConfigName::BattleInputs, msg::ConfigName::SequenceButtons,
                                            msg::ConfigName::SatietySequence, msg::ConfigName::InputSettings,
-                                           msg::ConfigName::Reconnect};
+                                           msg::ConfigName::Reconnect, msg::ConfigName::MobileSlots};
 
 // kReasonQueueLimit 은 처리를 기다리는 거절 사진 수의 상한입니다.
 // 후처리가 늦을 때 사진이 끝없이 쌓이지 않게 한다(거절 14 는 드물어 보통 하나다).
@@ -351,7 +352,8 @@ void StorageAdapter::on_reload(const msg::ReloadConfigs&) {
 // 형식은 Python json.dumps(indent=2, ensure_ascii=False) 이고 battle_inputs.json 만 끝에 줄바꿈을 붙인다(Python 과 같다).
 /*
  * (앱으로서 설명) 보낸 쪽: 판단 계층(Mapping·CornerRecords·BattleInputs, request_id 0 = 답 필요 없음),
- *   UI(SequenceButtons, request_id ≠ 0 = ConfigSaved 로 답). request_id 0 인데 실패하면 로그로만 알린다.
+ *   UI(SequenceButtons·MobileSlots)·휴대폰 패널(MobileSlots), request_id ≠ 0 = ConfigSaved 로 답. request_id 0 인데 실패하면 로그로만 알린다.
+ *   SequenceButtons·MobileSlots 는 저장에 성공하면 파일을 다시 읽어 ConfigLoaded 로도 알린다(두 화면이 같은 내용을 보게).
  * (언어/문법 설명) [this, request] 는 request 를 값으로 복사 캡처한다(handler 가 끝나도 작업 스레드에서 쓸 수 있게).
  */
 void StorageAdapter::on_save_config(const msg::SaveConfig& request) {
@@ -376,7 +378,11 @@ void StorageAdapter::on_save_config(const msg::SaveConfig& request) {
                 log(std::string("설정 저장 실패 · ") + storage_detail::config_file_name(request.name) + " · " +
                     saved.error);
         }
+        const bool ok = saved.ok;
         if (request.request_id != 0) bus_.publish(std::move(saved));
+        // 시퀀스 버튼과 휴대폰 배정은 UI 와 휴대폰 패널이 함께 본다. 한쪽이 저장하면 다른 쪽도 새 내용을 받게 다시 읽어 알린다.
+        if (ok && (request.name == msg::ConfigName::SequenceButtons || request.name == msg::ConfigName::MobileSlots))
+            bus_.publish(load_config(request.name));
     });
 }
 

@@ -1,195 +1,603 @@
 <!doctype html>
+<!--
+  거상 원격 패널 (휴대폰 Chrome 웹 앱)
+
+  Pi 앱(src/app/mobile_panel.cpp)이 이 파일을 그대로 내려준다. 파일을 고친 뒤 휴대폰에서 새로 고치면 바로 바뀐다.
+  화면은 세 개다.
+    패널      노트북 화면, 단계·입력 모드, 버튼 입력 시작/종료, 1~5번 시퀀스 버튼
+    버튼 설정  1~5번 칸에 Pi 의 어떤 시퀀스를 올릴지 고른다(Pi 앱 '휴대폰' 탭과 같은 설정)
+    알림·기기  이 기기의 푸시 알림, 접속 키 지우기
+  Pi API: GET /state, GET /frame, POST /control/{begin|end|1~5}, POST /slots, POST /push/{subscribe|unsubscribe|test}
+  모든 API 요청은 Authorization: Bearer <접속 키> 를 붙인다.
+-->
 <html lang="ko">
+<head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#12201f">
 <link rel="manifest" href="/panel.webmanifest">
 <link rel="icon" href="/icon-192.png">
 <title>거상 · 원격 패널</title>
 <style>
-:root{color-scheme:dark;font:16px/1.45 "Roboto",system-ui,sans-serif;color:#f0f6f3;background:#101918}
-*{box-sizing:border-box}body{margin:0}main{max-width:880px;margin:auto;padding:clamp(16px,4vw,36px)}
-header,.row{display:flex;align-items:center;justify-content:space-between;gap:12px}h1{font-size:1.4rem;letter-spacing:-.05em;margin:0}
-header{padding:2px 0 18px;border-bottom:1px solid #354440}#connection{color:#adc2b9;font-size:.82rem}
-figure{position:relative;display:grid;place-items:center;aspect-ratio:16/9;background:#090e0d;margin:20px 0 10px;border:1px solid #354440;border-radius:12px;overflow:hidden}
-img{width:100%;height:100%;object-fit:contain;position:absolute;inset:0}figcaption{color:#a8beb4}
-.row{font-size:.85rem;color:#a8beb4;margin-bottom:22px}h2{font-size:.92rem;font-weight:600;margin:22px 0 10px}
-button,input{font:inherit;border-radius:9px;padding:12px;border:1px solid #4a6058;color:inherit;background:#263630}button{cursor:pointer;min-height:48px}
-button:focus-visible,input:focus-visible{outline:3px solid #b4f9c4}button:disabled{opacity:.43;cursor:default}
-.modes,.slots{display:grid;gap:8px}.modes{grid-template-columns:repeat(2,1fr)}.modes button:enabled{background:#b4f9c4;color:#102c1a;font-weight:700}
-.slots{grid-template-columns:repeat(auto-fit,minmax(112px,1fr))}.slots button{text-align:left;overflow-wrap:anywhere}.slots small{display:block;color:#bed1c7}
-#alert{border-left:3px solid #dfb575;padding:8px 12px;color:#f3dcb7;margin:16px 0}
-form{margin:24px 0}label{display:block;margin:0 0 8px}input{width:min(65%,420px)}#feedback{min-height:1.5em;color:#e0c48b}
-[hidden]{display:none!important}
+:root {
+  color-scheme: dark;
+  --bg: #101918;
+  --surface: #1a2725;
+  --line: #34443f;
+  --text: #eef5f2;
+  --muted: #a3b8af;
+  --accent: #b4f9c4;
+  --accent-text: #0f2a19;
+  --warn: #f0c27a;
+  --danger: #ff9d8a;
+  font: 16px/1.5 "Roboto", system-ui, sans-serif;
+  color: var(--text);
+  background: var(--bg);
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
+[hidden] { display: none !important; }
+
+/* 머리줄 */
+.top {
+  position: sticky; top: 0; z-index: 2;
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 12px 16px; background: var(--bg); border-bottom: 1px solid var(--line);
+}
+.top h1 { margin: 0; font-size: 1.15rem; letter-spacing: -.03em; }
+.chip { font-size: .8rem; padding: 3px 10px; border-radius: 99px; background: var(--surface); color: var(--muted); }
+.chip.ok { color: var(--accent); }
+.chip.bad { color: var(--danger); }
+
+main, .login { max-width: 720px; margin: 0 auto; padding: 16px; }
+h2 { font-size: 1rem; margin: 24px 0 8px; }
+h2:first-child { margin-top: 4px; }
+p { margin: 6px 0; }
+.hint { color: var(--muted); font-size: .88rem; }
+.error { color: var(--danger); }
+
+/* 버튼·입력 */
+button, input, select {
+  font: inherit; color: inherit; border-radius: 10px; border: 1px solid #4a6058; background: #243430; padding: 12px;
+}
+button { cursor: pointer; min-height: 48px; }
+button:disabled { opacity: .4; cursor: default; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid var(--accent); }
+button.primary:enabled { background: var(--accent); color: var(--accent-text); font-weight: 700; border-color: var(--accent); }
+.row { display: flex; gap: 8px; flex-wrap: wrap; }
+.row > button { flex: 1; }
+
+/* 로그인 */
+.login form { display: flex; gap: 8px; margin-top: 12px; }
+.login input { flex: 1; min-width: 0; }
+
+/* 패널: 노트북 화면 */
+figure {
+  position: relative; display: grid; place-items: center; aspect-ratio: 16 / 9; margin: 0 0 12px;
+  background: #090e0d; border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
+}
+figure img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+figcaption { color: var(--muted); font-size: .9rem; padding: 0 16px; text-align: center; }
+
+/* 패널: 상태 */
+.status { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
+.status div { background: var(--surface); border-radius: 10px; padding: 8px 12px; }
+.status span { display: block; font-size: .75rem; color: var(--muted); }
+.status strong { font-weight: 600; }
+.alert { border-left: 3px solid var(--warn); background: #2a2418; padding: 8px 12px; border-radius: 0 8px 8px 0; color: #f6deb4; margin-bottom: 12px; }
+
+/* 패널: 입력 모드와 시퀀스 버튼 */
+.modes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.modes button small, .slots button small { display: block; font-size: .78rem; font-weight: 400; color: inherit; opacity: .8; }
+.slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; margin-top: 8px; }
+.slots button { text-align: left; overflow-wrap: anywhere; min-height: 64px; }
+.slots button b { display: block; }
+.slots button.empty { border-style: dashed; background: transparent; color: var(--muted); }
+
+/* 버튼 설정 */
+.slot-editor { list-style: none; margin: 12px 0; padding: 0; display: grid; gap: 8px; }
+.slot-editor li { display: grid; grid-template-columns: 44px 1fr; align-items: center; gap: 8px; }
+.slot-editor label { font-weight: 700; text-align: center; }
+.slot-editor select { width: 100%; }
+
+/* 아래 탭 */
+.tabs {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 2;
+  display: grid; grid-template-columns: repeat(3, 1fr);
+  padding-bottom: env(safe-area-inset-bottom); background: #0c1413; border-top: 1px solid var(--line);
+}
+.tabs button { border: 0; border-radius: 0; background: transparent; color: var(--muted); min-height: 60px; }
+.tabs button[aria-selected="true"] { color: var(--accent); font-weight: 700; box-shadow: inset 0 3px 0 var(--accent); }
+
+/* 알림 문구 */
+.toast {
+  position: fixed; left: 16px; right: 16px; bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 3;
+  max-width: 688px; margin: 0 auto; padding: 12px 16px; border-radius: 10px;
+  background: #2b3a36; box-shadow: 0 6px 20px #0008; opacity: 0; transition: opacity .2s; pointer-events: none;
+}
+.toast.show { opacity: 1; }
+.toast.bad { background: #4a2620; }
 </style>
-<main>
-<header><h1>거상 원격 패널</h1><span id="connection">연결 대기</span></header>
-<form id="login"><label for="key">Pi 접속 키</label><input type="password" id="key" autocomplete="current-password" required> <button>연결</button></form>
-<section id="panel" hidden>
-<figure><img id="screen" alt="현재 게임 화면" hidden><figcaption id="waiting">게임 화면 대기 중</figcaption></figure>
-<div class="row"><span id="stage"></span><span id="mode"></span></div>
-<div class="modes"><button data-command="begin" disabled>버튼 입력 시작</button><button data-command="end" disabled>버튼 입력 종료</button></div>
-<h2>저장된 시퀀스</h2><div class="slots" id="slots"></div>
-<p id="alert" hidden></p>
-<section id="notifications" hidden>
-<h2>이 기기의 푸시 알림</h2>
-<p id="pushStatus" role="status"></p>
-<button id="pushToggle" disabled>알림 켜기</button>
-<button id="pushTest" hidden>테스트 알림 보내기</button>
+</head>
+<body>
+<header class="top">
+  <h1>거상 원격 패널</h1>
+  <span id="connection" class="chip">연결 대기</span>
+</header>
+
+<section id="login" class="login" hidden>
+  <h2>Pi 연결</h2>
+  <p class="hint">Pi 앱 <b>휴대폰</b> 탭의 <b>접속 키</b>를 입력하세요. 한 번 연결하면 이 기기에 기억합니다.</p>
+  <form id="loginForm">
+    <input type="password" id="key" autocomplete="current-password" placeholder="접속 키" required>
+    <button class="primary">연결</button>
+  </form>
+  <p id="loginError" class="error" role="alert"></p>
 </section>
-<p><button id="forget" type="button">이 기기의 접속 키 지우기</button></p>
-</section>
-<p id="feedback" role="status"></p>
+
+<main id="app" hidden>
+  <!-- 패널 -->
+  <section id="page-panel">
+    <figure>
+      <img id="screen" alt="노트북 게임 화면" hidden>
+      <figcaption id="screenWaiting">게임 화면 대기 중 · 노트북 화면 송신기와 게임 창을 확인하세요</figcaption>
+    </figure>
+    <div class="status">
+      <div><span>단계</span><strong id="stage">-</strong></div>
+      <div><span>입력</span><strong id="mode">-</strong></div>
+    </div>
+    <div id="alert" class="alert" hidden></div>
+    <div class="modes">
+      <button id="begin">버튼 입력 시작<small>자동 입력을 멈춥니다</small></button>
+      <button id="end">버튼 입력 종료<small>자동 우클릭을 다시 켭니다</small></button>
+    </div>
+    <p id="slotHint" class="hint"></p>
+    <div id="slots" class="slots"></div>
+  </section>
+
+  <!-- 버튼 설정 -->
+  <section id="page-setup" hidden>
+    <h2>휴대폰 버튼 1~5번</h2>
+    <p class="hint">각 칸에 Pi 에 저장된 시퀀스를 고릅니다. 시퀀스 내용은 Pi 앱 <b>시퀀스</b> 탭에서 만들고 고칩니다.
+      Pi 앱 <b>휴대폰</b> 탭에서도 같은 배정을 고칠 수 있습니다.</p>
+    <p id="setupNotice" class="hint"></p>
+    <ol id="slotEditor" class="slot-editor"></ol>
+    <div class="row">
+      <button id="saveSlots" class="primary" disabled>저장</button>
+      <button id="revertSlots" disabled>되돌리기</button>
+    </div>
+  </section>
+
+  <!-- 알림·기기 -->
+  <section id="page-device" hidden>
+    <h2>푸시 알림</h2>
+    <p id="pushStatus" class="hint">알림 설정을 확인하는 중입니다.</p>
+    <div class="row">
+      <button id="pushToggle" hidden disabled>알림 켜기</button>
+      <button id="pushTest" hidden>테스트 알림 보내기</button>
+    </div>
+    <p class="hint">전투 거부와 전투 진입 지연(8초)이 알림으로 옵니다. 테스트 알림은 게임 입력을 하지 않습니다.</p>
+
+    <h2>이 기기</h2>
+    <p class="hint">다른 사람에게 휴대폰을 넘기기 전이나 Pi 의 접속 키를 바꾼 뒤에 지웁니다.</p>
+    <div class="row"><button id="forget">이 기기의 접속 키 지우기</button></div>
+  </section>
 </main>
+
+<nav id="tabs" class="tabs" role="tablist" hidden>
+  <button role="tab" data-page="panel" aria-selected="true">패널</button>
+  <button role="tab" data-page="setup" aria-selected="false">버튼 설정</button>
+  <button role="tab" data-page="device" aria-selected="false">알림·기기</button>
+</nav>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
 <script>
 'use strict';
-const el = id => document.getElementById(id);
+
+// ---------------------------------------------------------------- 공용 도구
+
+const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-const buttons = [];
-const keyName = 'pi-key';
-let key = location.hash.slice(1) || localStorage.getItem(keyName) || sessionStorage.getItem(keyName) || '';
+const SLOT_COUNT = 5;          // Pi 의 common::kMobileSlotCount 와 같다
+const KEY_STORAGE = 'pi-key';  // 접속 키를 기억하는 localStorage 키
+
+let toastTimer = 0;
+function toast(message, bad = false) {
+  const box = $('toast');
+  box.textContent = message;
+  box.classList.toggle('bad', bad);
+  box.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => box.classList.remove('show'), bad ? 6000 : 3000);
+}
+
+// ---------------------------------------------------------------- 상태
+
+// 접속 키는 주소의 #키 → localStorage 순서로 찾는다. 주소에 있던 키는 기록에서 지운다.
+let key = location.hash.slice(1) || localStorage.getItem(KEY_STORAGE) || '';
 if (location.hash) history.replaceState(null, '', location.pathname);
-let connected = false, busy = false, version = '', imageUrl = '', generation = 0;
-for (let i = 1; i <= 5; i++) {
-  const b = document.createElement('button'), name = document.createElement('small');
-  b.dataset.command = String(i); b.textContent = i + '번 시퀀스'; b.append(name);
-  b.disabled = true; el('slots').append(b); buttons.push(b);
-}
-function offline() {
-  connected = false; generation++; version = '';
-  el('screen').hidden = true; el('waiting').hidden = false;
-  el('connection').textContent = '연결 대기';
-  document.querySelectorAll('[data-command]').forEach(b => b.disabled = true);
-}
+
+let state = null;        // 마지막 /state 응답
+let connected = false;
+let page = 'panel';
+let sending = false;     // 명령을 보내고 답을 기다리는 중
+let draft = null;        // 버튼 설정 화면에서 고치는 중인 배정(저장 전)
+let draftDirty = false;
+
+// ---------------------------------------------------------------- Pi API
+
 async function api(path, options = {}) {
   const sentKey = key;
-  const response = await fetch(path, {...options, cache:'no-store',
-    headers:{Authorization:'Bearer ' + sentKey, ...options.headers}});
+  const response = await fetch(path, {
+    ...options, cache: 'no-store',
+    headers: {Authorization: 'Bearer ' + sentKey, ...options.headers},
+  });
   if (response.status === 401 && sentKey === key) {
-    if (localStorage.getItem(keyName) === sentKey) localStorage.removeItem(keyName);
-    key = ''; sessionStorage.removeItem(keyName); offline();
-    el('login').hidden = false; el('panel').hidden = true;
+    if (localStorage.getItem(KEY_STORAGE) === sentKey) localStorage.removeItem(KEY_STORAGE);
+    key = '';
+    showLogin('접속 키가 맞지 않습니다. Pi 앱 휴대폰 탭에서 키를 확인하세요.');
   }
-  if (!response.ok) throw Error((await response.text()).slice(0,180) || 'Pi 응답 오류');
+  if (!response.ok) throw Error((await response.text()).slice(0, 200) || 'Pi 응답 오류 (' + response.status + ')');
   return response;
 }
+
+function postJson(path, value) {
+  return api(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(value)});
+}
+
+// ---------------------------------------------------------------- 연결
+
+function showLogin(message = '') {
+  connected = false;
+  state = null;
+  $('login').hidden = false;
+  $('app').hidden = true;
+  $('tabs').hidden = true;
+  $('loginError').textContent = message;
+  setConnection('연결 대기', '');
+}
+
+function setConnection(text, kind) {
+  const chip = $('connection');
+  chip.textContent = text;
+  chip.className = 'chip' + (kind ? ' ' + kind : '');
+}
+
+$('loginForm').onsubmit = async event => {
+  event.preventDefault();
+  key = $('key').value.trim();
+  try {
+    await refresh();
+  } catch (err) {
+    $('loginError').textContent = err.message;
+  }
+};
+
 async function refresh() {
   const checkedKey = key;
-  const state = await (await api('/state')).json();
+  const next = await (await api('/state')).json();
   if (!checkedKey || checkedKey !== key) return;
-  if (typeof state.manual !== 'boolean') throw Error('Pi 엔진 준비 중');
-  connected = true;
-  if (localStorage.getItem(keyName) !== key) localStorage.setItem(keyName, key);
-  sessionStorage.removeItem(keyName);
-  el('key').value = '';
-  el('login').hidden = true; el('panel').hidden = false; el('connection').textContent = 'Pi 연결됨';
-  el('stage').textContent = state.stage; el('mode').textContent = state.manual ? '수동 입력' : state.hunting ? '자동 우클릭' : '입력 정지';
-  if (state.pushKey && state.pushKey !== pushKey) preparePush(state.pushKey);
-  el('alert').hidden = !state.alert; el('alert').textContent = state.alert ? '최근 알림 · ' + state.alert : '';
-  document.querySelector('[data-command="begin"]').disabled = busy || state.manual;
-  document.querySelector('[data-command="end"]').disabled = busy || !state.manual;
-  buttons.forEach((b,i) => { b.lastChild.textContent = state.slots[i] || '미등록';
-    b.disabled = busy || state.busy || !state.manual || !state.slots[i]; });
-}
-el('forget').onclick = () => {
-  key = '';
-  sessionStorage.removeItem(keyName);
-  localStorage.removeItem(keyName);
-  location.reload();
-};
-window.addEventListener('storage', event => {
-  if (event.storageArea === localStorage && event.key === keyName && key !== (event.newValue || '')) {
-    key = ''; sessionStorage.removeItem(keyName); location.reload();
+  if (!connected) {
+    connected = true;
+    localStorage.setItem(KEY_STORAGE, key);
+    $('key').value = '';
+    $('login').hidden = true;
+    $('app').hidden = false;
+    $('tabs').hidden = false;
   }
+  const pushKeyChanged = !state || state.pushKey !== next.pushKey || state.notify !== next.notify;
+  state = next;
+  setConnection(state.ready ? 'Pi 연결됨' : 'Pi 엔진 준비 중', state.ready ? 'ok' : '');
+  if (!draftDirty) draft = state.slots.map(slot => slot.name);
+  renderPanel();
+  renderSetup();
+  if (pushKeyChanged) preparePush();
+}
+
+// ---------------------------------------------------------------- 화면 전환
+
+document.querySelectorAll('#tabs [data-page]').forEach(tab => {
+  tab.onclick = () => showPage(tab.dataset.page);
 });
-el('login').onsubmit = async event => {
-  event.preventDefault(); key = el('key').value.trim();
-  try { await refresh(); el('feedback').textContent = ''; } catch (err) { el('feedback').textContent = err.message; }
-};
-el('panel').onclick = async event => {
-  const b = event.target.closest('[data-command]');
-  if (!b || b.disabled || busy) return;
-  busy = true; document.querySelectorAll('[data-command]').forEach(x => x.disabled = true);
-  try { await api('/control/' + b.dataset.command,{method:'POST'});
-    el('feedback').textContent = b.textContent + ' · 접수됨';
-  } catch (err) { el('feedback').textContent = err.message; }
-  finally { busy = false; try { await refresh(); } catch { offline(); } }
-};
-async function poll() {
-  for (;;) {
-    if (key && !document.hidden && !busy) {
-      try { await refresh(); } catch (err) { offline(); el('feedback').textContent = err.message; }
-    }
-    await sleep(1000);
+
+function showPage(name) {
+  page = name;
+  for (const tab of document.querySelectorAll('#tabs [data-page]')) {
+    tab.setAttribute('aria-selected', String(tab.dataset.page === name));
+    $('page-' + tab.dataset.page).hidden = tab.dataset.page !== name;
+  }
+  window.scrollTo(0, 0);
+}
+
+// ---------------------------------------------------------------- 패널 화면
+
+function modeText(s) {
+  if (s.manual) return '버튼 입력 중';
+  if (s.hunting) return '자동 우클릭';
+  return '입력 정지';
+}
+
+function renderPanel() {
+  const s = state;
+  $('stage').textContent = s.ready ? s.stage || '-' : '준비 중';
+  $('mode').textContent = s.ready ? modeText(s) + (s.busy ? ' · 실행 중' : '') : '-';
+  $('alert').hidden = !s.alert;
+  $('alert').textContent = s.alert ? '최근 알림' + (s.alertAt ? ' (' + s.alertAt + ')' : '') + ' · ' + s.alert : '';
+  $('begin').disabled = sending || !s.ready || s.manual;
+  $('end').disabled = sending || !s.ready || !s.manual;
+
+  if (s.buttonsError) $('slotHint').textContent = 'Pi 의 시퀀스 버튼 파일을 읽지 못했습니다 · ' + s.buttonsError;
+  else if (!s.manual) $('slotHint').textContent = '시퀀스를 누르려면 먼저 "버튼 입력 시작"을 누르세요.';
+  else if (s.busy) $('slotHint').textContent = '시퀀스 실행 중입니다. 끝나면 다시 누를 수 있습니다.';
+  else $('slotHint').textContent = '누르면 그 시퀀스를 한 번 실행합니다.';
+
+  const box = $('slots');
+  box.replaceChildren(...s.slots.map((slot, i) => slotButton(slot, i + 1)));
+}
+
+// slotButton 은 1~5번 칸 버튼 하나를 만든다. 비었거나 Pi 에 없는 칸은 누르면 버튼 설정으로 간다.
+function slotButton(slot, number) {
+  const b = document.createElement('button');
+  const title = document.createElement('b');
+  const note = document.createElement('small');
+  if (!slot.name || !slot.ready) {
+    b.className = 'empty';
+    title.textContent = number + '번 · ' + (slot.name ? '없는 시퀀스' : '비어 있음');
+    note.textContent = slot.name ? slot.name + ' → 다시 고르기' : '눌러서 고르기';
+    b.onclick = () => showPage('setup');
+  } else {
+    title.textContent = number + '번';
+    note.textContent = slot.name;
+    b.disabled = sending || !state.manual || state.busy;
+    b.onclick = () => command(String(number), number + '번 ' + slot.name);
+  }
+  b.append(title, note);
+  return b;
+}
+
+async function command(name, label) {
+  if (sending) return;
+  sending = true;
+  renderPanel();
+  try {
+    await api('/control/' + name, {method: 'POST'});
+    toast(label + ' · 접수됨');
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    sending = false;
+    try { await refresh(); } catch { /* 다음 폴링이 다시 시도한다 */ }
   }
 }
-async function frames() {
-  for (;;) {
-    if (!connected || document.hidden) { await sleep(250); continue; }
-    const current = generation;
-    try {
-      const response = await api('/frame',{headers:{'If-None-Match':version}});
-      if (current !== generation) continue;
-      if (response.status === 204) { el('screen').hidden = true; el('waiting').hidden = false; continue; }
-      const blob = await response.blob(), next = URL.createObjectURL(blob);
-      const old = imageUrl; imageUrl = next;
-      el('screen').src = next; el('screen').hidden = false; el('waiting').hidden = true;
-      if (old) URL.revokeObjectURL(old);
-      version = response.headers.get('ETag') || '';
-    } catch { el('screen').hidden = true; el('waiting').hidden = false; await sleep(500); }
+
+$('begin').onclick = () => command('begin', '버튼 입력 시작');
+$('end').onclick = () => command('end', '버튼 입력 종료');
+
+// ---------------------------------------------------------------- 버튼 설정 화면
+
+function renderSetup() {
+  const s = state;
+  const notice = $('setupNotice');
+  notice.classList.remove('error');
+  if (s.buttonsError) {
+    notice.textContent = 'Pi 의 시퀀스 버튼 파일을 읽지 못했습니다 · ' + s.buttonsError;
+    notice.classList.add('error');
+  } else if (!s.buttons.length) {
+    notice.textContent = 'Pi 에 저장된 시퀀스가 없습니다. Pi 앱 시퀀스 탭에서 "버튼 추가"로 먼저 만드세요.';
+  } else if (draftDirty) {
+    notice.textContent = '저장하지 않은 변경이 있습니다.';
+  } else if (!s.slotsCustom) {
+    notice.textContent = '아직 고른 적이 없어 Pi 시퀀스 목록의 앞 5개가 차례로 보입니다.';
+  } else {
+    notice.textContent = '';
   }
+  $('saveSlots').disabled = sending || !draftDirty || !!s.buttonsError;
+  $('revertSlots').disabled = sending || !draftDirty;
+
+  // 고르는 중인 select 를 다시 만들면 펼친 목록이 닫히므로, 내용이 바뀔 때만 다시 만든다.
+  const list = $('slotEditor');
+  const signature = JSON.stringify([s.buttons, draft]);
+  if (list.dataset.signature === signature) return;
+  list.dataset.signature = signature;
+  list.replaceChildren(...draft.map((name, i) => slotEditorRow(name, i)));
 }
-let pushKey = '', registration, subscription;
-async function pushPost(path, value) {
-  return api('/push/' + path, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(value)});
+
+function slotEditorRow(name, index) {
+  const li = document.createElement('li');
+  const label = document.createElement('label');
+  const select = document.createElement('select');
+  label.textContent = index + 1 + '번';
+  label.htmlFor = select.id = 'slot-' + index;
+  const option = (value, text) => {
+    const o = document.createElement('option');
+    o.value = value;
+    o.textContent = text;
+    return o;
+  };
+  select.append(option('', '(비움)'));
+  for (const button of state.buttons) select.append(option(button, button));
+  if (name && !state.buttons.includes(name)) select.append(option(name, '없는 시퀀스: ' + name));
+  select.value = name;
+  select.disabled = !!state.buttonsError;
+  select.onchange = () => {
+    draft[index] = select.value;
+    draftDirty = true;
+    renderSetup();
+  };
+  li.append(label, select);
+  return li;
 }
+
+$('saveSlots').onclick = async () => {
+  sending = true;
+  renderSetup();
+  try {
+    await postJson('/slots', {slots: draft});
+    draftDirty = false;
+    toast('휴대폰 버튼 배정을 저장했습니다.');
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    sending = false;
+    try { await refresh(); } catch { /* 다음 폴링이 다시 시도한다 */ }
+  }
+};
+
+$('revertSlots').onclick = () => {
+  draftDirty = false;
+  draft = state.slots.map(slot => slot.name);
+  renderSetup();
+};
+
+// ---------------------------------------------------------------- 알림·기기 화면
+
+let registration = null;
+let subscription = null;
+
 function pushControls(message) {
-  el('pushStatus').textContent = message;
-  el('pushToggle').textContent = subscription ? '알림 끄기' : '알림 켜기';
-  el('pushToggle').disabled = !registration;
-  el('pushTest').hidden = !subscription;
-  el('pushTest').disabled = false;
+  $('pushStatus').textContent = message;
+  const usable = state && state.notify === 'webpush';
+  $('pushToggle').hidden = !usable;
+  $('pushToggle').textContent = subscription ? '알림 끄기' : '알림 켜기';
+  $('pushToggle').disabled = !registration;
+  $('pushTest').hidden = !usable || !subscription;
+  $('pushTest').disabled = false;
 }
-function publicKeyBytes(key) {
-  return Uint8Array.from(atob(key.replace(/-/g,'+').replace(/_/g,'/') + '='.repeat((4-key.length%4)%4)), c => c.charCodeAt(0));
+
+function publicKeyBytes(base64url) {
+  const base64 = base64url.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - base64url.length % 4) % 4);
+  return Uint8Array.from(atob(base64), c => c.charCodeAt(0));
 }
-async function preparePush(key) {
-  pushKey = key; el('notifications').hidden = false;
-  if (!isSecureContext || !('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
-    pushControls('Android Chrome에서 Pi의 Tailscale HTTPS 주소를 여세요.'); return;
-  }
+
+async function preparePush() {
+  if (state.notify === 'ntfy') return pushControls('이 Pi 는 ntfy 앱으로 알림을 보냅니다. 구독할 주제는 Pi 앱 휴대폰 탭에 있습니다.');
+  if (state.notify !== 'webpush') return pushControls('알림이 꺼져 있습니다. Pi 에서 sh mobile/install.sh 로 외부 접속을 설치하면 켤 수 있습니다.');
+  if (!isSecureContext || !('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window))
+    return pushControls('Android Chrome 에서 Pi 의 https://…ts.net 주소로 열어야 알림을 켤 수 있습니다.');
   try {
     await navigator.serviceWorker.register('/sw.js');
     registration = await navigator.serviceWorker.ready;
     subscription = await registration.pushManager.getSubscription();
     if (subscription) {
+      // Pi 의 푸시 키가 바뀌었으면(다시 설치) 옛 구독으로는 받을 수 없으므로 지우고 다시 켜게 한다.
       const oldKey = new Uint8Array(subscription.options.applicationServerKey || []);
-      if (String(oldKey) !== String(publicKeyBytes(key))) {
-        await subscription.unsubscribe(); subscription = null;
-      } else await pushPost('subscribe', subscription.toJSON());
+      if (String(oldKey) !== String(publicKeyBytes(state.pushKey))) {
+        await subscription.unsubscribe();
+        subscription = null;
+      } else {
+        await postJson('/push/subscribe', subscription.toJSON());
+      }
     }
-    pushControls(subscription ? '이 기기로 전투 알림을 받습니다.' : '전투 거부와 진입 지연을 알려줍니다.');
-  } catch (err) { pushControls(err.message); }
+    pushControls(subscription ? '이 기기로 전투 알림을 받습니다.' : '알림이 꺼져 있습니다. "알림 켜기"를 누르고 권한을 허용하세요.');
+  } catch (err) {
+    pushControls(err.message);
+  }
 }
-el('pushToggle').onclick = async () => {
-  el('pushToggle').disabled = el('pushTest').disabled = true;
+
+$('pushToggle').onclick = async () => {
+  $('pushToggle').disabled = $('pushTest').disabled = true;
   try {
     if (subscription) {
-      await pushPost('unsubscribe',{endpoint:subscription.endpoint});
-      await subscription.unsubscribe(); subscription = null;
+      await postJson('/push/unsubscribe', {endpoint: subscription.endpoint});
+      await subscription.unsubscribe();
+      subscription = null;
     } else {
-      if (await Notification.requestPermission() !== 'granted') throw Error('Android Chrome 사이트 설정에서 알림을 허용하세요.');
-      const sub = await registration.pushManager.subscribe({userVisibleOnly:true, applicationServerKey:publicKeyBytes(pushKey)});
-      await pushPost('subscribe',sub.toJSON()); subscription = sub;
+      if (await Notification.requestPermission() !== 'granted')
+        throw Error('알림 권한이 없습니다. Chrome 사이트 설정에서 알림을 허용하세요.');
+      const next = await registration.pushManager.subscribe({
+        userVisibleOnly: true, applicationServerKey: publicKeyBytes(state.pushKey),
+      });
+      await postJson('/push/subscribe', next.toJSON());
+      subscription = next;
     }
-    pushControls(subscription ? '이 기기로 전투 알림을 받습니다.' : '이 기기의 알림이 꺼졌습니다.');
-  } catch (err) { pushControls(err.message); }
+    pushControls(subscription ? '이 기기로 전투 알림을 받습니다.' : '이 기기의 알림을 껐습니다.');
+  } catch (err) {
+    pushControls(err.message);
+  }
 };
-el('pushTest').onclick = async () => {
-  el('pushToggle').disabled = el('pushTest').disabled = true;
-  try { await pushPost('test',{endpoint:subscription.endpoint}); pushControls('푸시 서비스에 접수됐습니다. Android 알림을 확인하세요.'); }
-  catch (err) { pushControls(err.message); }
+
+$('pushTest').onclick = async () => {
+  $('pushToggle').disabled = $('pushTest').disabled = true;
+  try {
+    await postJson('/push/test', {endpoint: subscription.endpoint});
+    pushControls('테스트 알림을 보냈습니다. Android 알림 창을 확인하세요.');
+  } catch (err) {
+    pushControls(err.message);
+  }
 };
-poll(); frames();
+
+$('forget').onclick = () => {
+  if (!confirm('이 기기에 기억한 접속 키를 지울까요? 다시 연결하려면 키를 입력해야 합니다.')) return;
+  key = '';
+  localStorage.removeItem(KEY_STORAGE);
+  location.reload();
+};
+
+// 다른 탭에서 키를 지우거나 바꾸면 이 탭도 다시 연결한다.
+window.addEventListener('storage', event => {
+  if (event.storageArea === localStorage && event.key === KEY_STORAGE && key !== (event.newValue || '')) {
+    key = '';
+    location.reload();
+  }
+});
+
+// ---------------------------------------------------------------- 반복 작업
+
+// poll 은 1초마다 /state 를 읽는다. 화면이 숨겨져 있거나 명령을 보내는 중이면 쉰다.
+async function poll() {
+  for (;;) {
+    if (key && !document.hidden && !sending) {
+      try {
+        await refresh();
+      } catch (err) {
+        // 연결된 적이 있으면 화면을 둔 채 표시만 바꾸고, 처음 연결이면 키 입력 화면에 이유를 보인다(키는 유지해 계속 다시 시도한다).
+        if (connected) setConnection('Pi 연결 끊김', 'bad');
+        else if (key) showLogin('Pi 에 연결하지 못했습니다 · ' + err.message);
+      }
+    }
+    await sleep(1000);
+  }
+}
+
+// frames 는 패널 화면을 보는 동안만 노트북 화면을 받는다(Pi 가 그동안 화면 요청 속도를 올린다).
+async function frames() {
+  let version = '';
+  let imageUrl = '';
+  const waiting = text => {
+    $('screen').hidden = true;
+    $('screenWaiting').hidden = false;
+    if (text) $('screenWaiting').textContent = text;
+  };
+  for (;;) {
+    if (!connected || document.hidden || page !== 'panel') {
+      await sleep(300);
+      continue;
+    }
+    try {
+      const response = await api('/frame', {headers: {'If-None-Match': version}});
+      if (response.status === 204) {
+        waiting('게임 화면 대기 중 · 노트북 화면 송신기와 게임 창을 확인하세요');
+        continue;
+      }
+      const next = URL.createObjectURL(await response.blob());
+      $('screen').src = next;
+      $('screen').hidden = false;
+      $('screenWaiting').hidden = true;
+      if (imageUrl) URL.revokeObjectURL(imageUrl);
+      imageUrl = next;
+      version = response.headers.get('ETag') || '';
+    } catch {
+      waiting('화면을 받지 못했습니다 · Pi 연결을 확인하세요');
+      await sleep(500);
+    }
+  }
+}
+
+if (key) setConnection('연결 중…', '');
+else showLogin();
+poll();
+frames();
 </script>
+</body>
 </html>

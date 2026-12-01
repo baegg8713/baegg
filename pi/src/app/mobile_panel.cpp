@@ -1,62 +1,172 @@
+// 휴대폰 원격 패널 구현입니다(mobile_panel.hpp 설명 참고).
+/*
+ * (앱으로서 설명) 요청 흐름:
+ *   휴대폰 → HTTP 스레드(cpp-httplib 의 작업 스레드) → 버스 publish(MobileCommand·SaveConfig) → 엔진 스레드가 처리
+ *   → 답(CommandReply·ConfigSaved)이 같은 request_id 로 돌아오면 기다리던 HTTP 스레드를 깨워 응답한다.
+ *   화면·상태·버튼 목록은 버스 메시지(UiView·FrameReceived·ConfigLoaded)를 받아 이 객체가 들고 있다가 그대로 돌려준다.
+ * (개발지식을 위한 설명) 버스 handler 는 엔진 스레드에서, HTTP handler 는 httplib 스레드에서 돈다.
+ *   두 쪽이 함께 쓰는 값은 모두 mutex_ 로 보호한다. 엔진 스레드가 오래 막히지 않게 handler 는 값만 바꾸고 바로 끝낸다.
+ */
 #include "app/mobile_panel.hpp"
 
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
 
-#ifdef PI_MOBILE_HTTP
-#include <httplib.h>
-#include <curl/curl.h>
-#include <chrono>
-#include <condition_variable>
-#include <deque>
-#include <map>
-#include <mutex>
-#include <thread>
-#include <cerrno>
-#include <cstdio>
-#include <spawn.h>
-#include <sys/wait.h>
-#include <unistd.h>
-#include "messages/clock.hpp"
-#include "messages/frame.hpp"
+#include "app/mobile_config.hpp"
 #include "messages/storage.hpp"
 #include "messages/ui.hpp"
+
+#ifdef PI_MOBILE_HTTP
+#include <chrono>
+#include <condition_variable>
+#include <ctime>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <thread>
+#include <vector>
+
+#include <httplib.h>
+#include <unistd.h>
+
+#include "app/mobile_notifier.hpp"
+#include "common/sequence_buttons.hpp"
+#include "messages/clock.hpp"
+#include "messages/frame.hpp"
 #endif
 
 namespace pi::app {
+
 namespace fs = std::filesystem;
+
+namespace {
+
+// publish_off 는 패널이 꺼져 있다는 상태와 그 이유를 Pi 화면 휴대폰 탭에 알립니다.
+// 휴대폰에서 접속이 안 될 때 Pi 화면만 보고 원인(설정 없음·라이브러리 없음·포트 충돌)을 알게 한다.
+void publish_off(bus::Bus& bus, const std::string& problem) {
+    msg::MobilePanelStatus status;
+    status.problem = problem;
+    bus.publish(std::move(status));
+}
+
+}  // namespace
+
 #ifdef PI_MOBILE_HTTP
 namespace {
+
 using Json = nlohmann::json;
 using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
 
+// kReplyTimeout 은 휴대폰 명령(MobileCommand·SaveConfig)의 답을 기다리는 최대 시간입니다.
+// 엔진은 보통 수 ms 안에 답한다. 넘으면 503 으로 끝내 휴대폰 버튼이 계속 '처리 중' 으로 남지 않게 한다.
+constexpr auto kReplyTimeout = 2s;
+// kFrameWait 는 /frame 이 새 화면을 기다리는 최대 시간(롱 폴링)이고, kFrameMaxAge 는 보여 줄 화면의 최대 나이입니다.
+// 휴대폰이 빈 응답을 반복해 받지 않게 잠시 기다리되, 노트북 송신이 멈춘 옛 화면을 지금 화면처럼 보이지 않게 한다.
+constexpr auto kFrameWait = 900ms;
+constexpr auto kFrameMaxAge = 2s;
+// kViewingLease 는 휴대폰이 화면을 보고 있다고 엔진에 알리는 간격입니다(MobileViewing).
+// 엔진은 3초 동안 화면 요청 속도를 올린다. 매 요청마다 보내면 버스만 바빠진다.
+constexpr auto kViewingLease = 1s;
+// kStatusInterval 은 '최근 휴대폰 접속' 을 Pi 화면에 다시 알리는 최소 간격입니다.
+// 휴대폰은 초당 여러 번 요청하므로 요청마다 보내지 않는다.
+constexpr auto kStatusInterval = 5s;
+// kPayloadLimit 은 휴대폰이 보내는 요청 본문의 최대 크기(바이트)입니다.
+// 가장 큰 본문인 푸시 구독·배정 저장도 1KB 안팎이다. 큰 본문으로 메모리를 쓰게 하는 요청을 막는다.
+constexpr std::size_t kPayloadLimit = 4096;
+// kRequestIdBase 는 패널이 붙이는 request_id 의 시작 값입니다.
+// UI(0x5549…)와 다른 범위에서 시작해, 같은 CommandReply·ConfigSaved 를 받는 UI 와 번호가 겹치지 않게 한다.
+constexpr std::uint64_t kRequestIdBase = 1ULL << 62;
+constexpr const char* kText = "text/plain; charset=utf-8";
+
+// kStaticFiles 는 접속 키 없이 내려주는 mobile/ 폴더의 파일과 MIME 형식입니다.
+// 홈 화면 설치(PWA)와 알림(서비스 워커)은 Chrome 이 키 없이 가져가므로 이 목록만 열어 둔다.
+const std::map<std::string, std::string> kStaticFiles = {
+    {"index.html", "text/html; charset=utf-8"},
+    {"sw.js", "application/javascript"},
+    {"panel.webmanifest", "application/manifest+json"},
+    {"icon-192.png", "image/png"},
+    {"icon-512.png", "image/png"},
+};
+
+// host_name 은 Pi 의 호스트 이름입니다(같은 LAN 주소 http://<이름>.local:포트/ 에 쓴다).
+std::string host_name() {
+    char name[256] = {};
+    if (::gethostname(name, sizeof(name) - 1) != 0 || name[0] == '\0') return "raspberrypi";
+    return name;
+}
+
+// clock_text 는 지금 시각을 HH:MM:SS(Pi 시간대)로 만듭니다(최근 접속·최근 알림 표시).
+std::string clock_text() {
+    std::time_t now = std::time(nullptr);
+    std::tm local{};
+    localtime_r(&now, &local);
+    char out[16];
+    std::strftime(out, sizeof(out), "%H:%M:%S", &local);
+    return out;
+}
+
+// same_secret 은 두 문자열을 길이가 같으면 끝까지 비교합니다(첫 다른 글자에서 멈추지 않는다).
+// 응답 시간 차이로 접속 키를 한 글자씩 맞혀 가는 공격을 막는다.
+bool same_secret(const std::string& given, const std::string& expected) {
+    if (given.size() != expected.size()) return false;
+    unsigned char diff = 0;
+    for (std::size_t i = 0; i < given.size(); i++)
+        diff |= static_cast<unsigned char>(given[i] ^ expected[i]);
+    return diff == 0;
+}
+
+// fail 은 사람이 읽는 오류 문구로 응답합니다. 휴대폰 화면은 이 문구를 그대로 보인다.
+void fail(httplib::Response& res, int status, const std::string& message) {
+    res.status = status;
+    res.set_content(message, kText);
+}
+
+// Reply 는 휴대폰 요청 하나에 대한 엔진·저장 adapter 의 답입니다(CommandReply·ConfigSaved 공통).
+struct Reply {
+    bool ok = false;
+    std::string error;
+};
+
 class Panel final : public MobilePanel {
 public:
-    Panel(bus::Bus& bus, const fs::path& root, const fs::path& config_dir, const Json& config)
-        : bus_(bus), mobile_dir_(fs::absolute(root / "mobile")), config_dir_(fs::absolute(config_dir)),
-          buttons_(config_dir / "sequence_buttons.json"), token_(config.at("token").get<std::string>()),
-          webpush_key_(config.value("webpush_key", std::string{})),
-          topic_(webpush_key_.empty() ? config.value("ntfy_topic", std::string{}) : "") {
-        if (token_.size() < 16) throw std::runtime_error("접속 키는 16자 이상이어야 합니다.");
-        if (!topic_.empty() && (topic_.size() < 16 || topic_.size() > 64 ||
-            topic_.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != std::string::npos))
-            throw std::runtime_error("ntfy 주제 이름을 확인하세요.");
-        std::ifstream page(root / "mobile" / "index.html", std::ios::binary);
-        if (!page) throw std::runtime_error("mobile/index.html 열기 실패");
-        html_.assign(std::istreambuf_iterator<char>(page), {});
+    Panel(bus::Bus& bus, const fs::path& root, const fs::path& config_dir, MobileConfig config)
+        : bus_(bus),
+          config_(std::move(config)),
+          mobile_dir_(fs::absolute(root / "mobile")),
+          notifier_(bus, config_, mobile_dir_, fs::absolute(config_dir)) {
+        if (!fs::exists(mobile_dir_ / "index.html"))
+            throw std::runtime_error((mobile_dir_ / "index.html").string() + " 이 없습니다.");
         routes();
-        const auto host = config.value("bind", std::string("0.0.0.0"));
-        const int port = config.value("port", 8088);
-        if (port < 1 || port > 65535 || !server_.bind_to_port(host, port))
-            throw std::runtime_error("휴대폰 HTTP 포트 바인드 실패");
+        if (!server_.bind_to_port(config_.bind, config_.port))
+            throw std::runtime_error(config_.bind + ":" + std::to_string(config_.port) +
+                                     " 포트를 열지 못했습니다. 이미 실행 중인 Pi 앱이 있는지 확인하세요.");
+        // 여기부터는 실패하지 않는다. 버스 handler 는 이 객체를 가리키므로, 생성이 실패할 수 있는 단계보다 뒤에서 등록한다.
+        subscribe();
         server_thread_ = std::thread([this] { server_.listen_after_bind(); });
-        if (!topic_.empty() || !webpush_key_.empty()) push_thread_ = std::thread([this] { push_loop(); });
+        bus_.publish(msg::LogLine{"휴대폰 패널 시작 · " + config_.address(host_name()), "mobile"});
+        publish_status("");
+    }
+
+    ~Panel() override {
+        shutdown();
+        if (server_thread_.joinable()) server_thread_.join();
+    }
+
+private:
+    // ---------------------------------------------------------------- 버스(엔진 스레드)
+
+    // subscribe 는 패널이 들고 있을 값(화면·상태·버튼 목록·배정)과 요청의 답을 버스에서 받습니다.
+    void subscribe() {
         bus_.subscribe<msg::UiView>([this](const msg::UiView& v) {
             std::lock_guard lock(mutex_);
-            state_ = {{"manual", v.mobile_manual}, {"hunting", v.hunting}, {"busy", v.input_running},
-                      {"stage", v.stage}, {"feed", v.feed_status}};
+            has_view_ = true;
+            manual_ = v.mobile_manual;
+            hunting_ = v.hunting;
+            busy_ = v.input_running;
+            stage_ = v.stage;
+            feed_ = v.feed_status;
         });
         bus_.subscribe<msg::FrameReceived>([this](const msg::FrameReceived& f) {
             std::lock_guard lock(mutex_);
@@ -65,203 +175,319 @@ public:
             ++frame_;
             wake_.notify_all();
         });
+        bus_.subscribe<msg::ConfigLoaded>([this](const msg::ConfigLoaded& loaded) { apply_config(loaded); });
         bus_.subscribe<msg::CommandReply>([this](const msg::CommandReply& reply) {
-            std::lock_guard lock(mutex_);
-            auto it = replies_.find(reply.request_id);
-            if (it != replies_.end()) { it->second = reply; wake_.notify_all(); }
+            answer(reply.request_id, Reply{reply.ok, reply.error});
+        });
+        bus_.subscribe<msg::ConfigSaved>([this](const msg::ConfigSaved& saved) {
+            if (saved.name == msg::ConfigName::MobileSlots) answer(saved.request_id, Reply{saved.ok, saved.error});
         });
         bus_.subscribe<msg::RejectionAlarm>([this](const msg::RejectionAlarm& alarm) {
-            std::lock_guard lock(mutex_);
-            last_alert_ = alarm.text;
-            if ((!topic_.empty() || !webpush_key_.empty()) && alerts_.size() < 64) alerts_.push_back(alarm.text);
-            wake_.notify_all();
+            {
+                std::lock_guard lock(mutex_);
+                last_alert_ = alarm.text;
+                last_alert_time_ = clock_text();
+            }
+            notifier_.enqueue(alarm.text);
         });
         bus_.subscribe<msg::Shutdown>([this](const msg::Shutdown&) { shutdown(); });
-        bus_.publish(msg::LogLine{"휴대폰 패널 시작 · " + host + ":" + std::to_string(port), "mobile"});
     }
-    ~Panel() override {
-        shutdown();
-        if (server_thread_.joinable()) server_thread_.join();
-        if (push_thread_.joinable()) push_thread_.join();
+
+    // apply_config 는 시퀀스 버튼 목록과 휴대폰 배정을 받아 둡니다(시작 때, 그리고 Pi·휴대폰이 저장할 때마다).
+    // 파일이 틀리면 버튼을 비우고 이유를 기억해, 휴대폰 화면이 '왜 비었는지' 를 보이게 한다.
+    void apply_config(const msg::ConfigLoaded& loaded) {
+        std::lock_guard lock(mutex_);
+        if (loaded.name == msg::ConfigName::SequenceButtons) {
+            buttons_.clear();
+            buttons_error_ = loaded.error;
+            if (!loaded.error.empty() || !loaded.exists) return;
+            try {
+                buttons_ = common::parse_sequence_buttons(loaded.data);
+            } catch (const std::exception& error) {
+                buttons_error_ = error.what();
+            }
+        } else if (loaded.name == msg::ConfigName::MobileSlots) {
+            slots_.reset();
+            if (!loaded.error.empty() || !loaded.exists) return;
+            try {
+                slots_ = common::MobileSlots::from_json(loaded.data);
+            } catch (const std::exception&) {
+                // 틀린 배정 파일은 없는 것처럼(앞 5개) 보인다. 이유는 Pi 휴대폰 탭이 보이고, 다시 저장하면 고쳐진다.
+            }
+        }
     }
-private:
+
+    // answer 는 기다리는 요청이 있으면 답을 넣고 깨웁니다(다른 출처의 답은 무시한다).
+    void answer(std::uint64_t id, Reply reply) {
+        std::lock_guard lock(mutex_);
+        auto it = replies_.find(id);
+        if (it == replies_.end()) return;
+        it->second = std::move(reply);
+        wake_.notify_all();
+    }
+
+    // shutdown 은 기다리는 요청을 깨우고 HTTP 서버와 알림을 멈춥니다(여러 번 불러도 된다).
     void shutdown() {
-        { std::lock_guard lock(mutex_); closing_ = true; }
+        {
+            std::lock_guard lock(mutex_);
+            closing_ = true;
+        }
         wake_.notify_all();
         server_.stop();
+        notifier_.stop();
     }
-    Json buttons() const {
-        std::ifstream file(buttons_);
-        if (!file) return Json::array();
-        auto list = Json::parse(file);
-        if (!list.is_array()) throw std::runtime_error("시퀀스 버튼 파일 형식 오류");
-        return list;
+
+    // publish_status 는 Pi 화면 휴대폰 탭의 연결 정보를 보냅니다.
+    void publish_status(const std::string& last_access) {
+        msg::MobilePanelStatus status;
+        status.running = true;
+        status.address = config_.address(host_name());
+        status.access_key = config_.token;
+        status.notify = config_.notify_text();
+        status.last_access = last_access;
+        bus_.publish(std::move(status));
     }
-    bool authorized(const httplib::Request& req, httplib::Response& res) const {
-        if (req.get_header_value("Authorization") == "Bearer " + token_) return true;
-        res.status = 401;
-        res.set_content("접속 키를 확인하세요.", "text/plain; charset=utf-8");
-        return false;
+
+    // ---------------------------------------------------------------- HTTP(httplib 스레드)
+
+    // authorized 는 접속 키를 확인하고, 맞으면 '최근 휴대폰 접속' 을 갱신합니다. 틀리면 401 로 응답한다.
+    bool authorized(const httplib::Request& req, httplib::Response& res) {
+        if (!same_secret(req.get_header_value("Authorization"), "Bearer " + config_.token)) {
+            fail(res, 401, "접속 키가 맞지 않습니다. Pi 앱 '휴대폰' 탭에서 키를 확인하세요.");
+            return false;
+        }
+        bool announce = false;
+        {
+            std::lock_guard lock(mutex_);
+            if (Clock::now() >= next_status_) {
+                next_status_ = Clock::now() + kStatusInterval;
+                announce = true;
+            }
+        }
+        if (announce) publish_status(clock_text());
+        return true;
     }
+
+    // ask 는 request_id 를 붙인 메시지를 보내고 답을 기다립니다(시간 초과나 종료면 nullopt).
+    // send 는 받은 id 로 메시지를 만들어 publish 한다. 답보다 먼저 자리를 만들어 두어 빠른 답을 놓치지 않는다.
+    template <class Send>
+    std::optional<Reply> ask(Send send) {
+        std::unique_lock lock(mutex_);
+        if (closing_) return std::nullopt;
+        const auto id = ++request_id_;
+        auto it = replies_.try_emplace(id).first;
+        send(id);
+        wake_.wait_for(lock, kReplyTimeout, [&] { return closing_ || it->second.has_value(); });
+        auto reply = std::move(it->second);
+        replies_.erase(it);
+        return reply;
+    }
+
+    // respond 는 ask 의 결과를 HTTP 응답으로 바꿉니다(성공 204, 거절 409, 시간 초과 503).
+    static void respond(httplib::Response& res, const std::optional<Reply>& reply) {
+        if (!reply) return fail(res, 503, "Pi 응답 시간 초과 · 잠시 뒤 다시 시도하세요.");
+        if (!reply->ok) return fail(res, 409, reply->error);
+        res.status = 204;
+    }
+
     void routes() {
-        server_.set_payload_max_length(4096);
+        server_.set_payload_max_length(kPayloadLimit);
         server_.set_write_timeout(3, 0);
-        server_.set_default_headers({{"Cache-Control","no-store"}, {"Referrer-Policy","no-referrer"},
-                                     {"X-Frame-Options","DENY"}, {"X-Content-Type-Options","nosniff"}});
-        server_.Get("/", [this](const auto&, auto& res) { res.set_content(html_, "text/html; charset=utf-8"); });
-        for (const auto& [name, mime] : std::map<std::string, std::string>{
-                {"sw.js", "application/javascript"}, {"panel.webmanifest", "application/manifest+json"},
-                {"icon-192.png", "image/png"}, {"icon-512.png", "image/png"}}) {
-            server_.Get("/" + name, [this, name, mime](const auto&, auto& res) {
+        server_.set_default_headers({{"Cache-Control", "no-store"},
+                                     {"Referrer-Policy", "no-referrer"},
+                                     {"X-Frame-Options", "DENY"},
+                                     {"X-Content-Type-Options", "nosniff"}});
+        for (const auto& [name, mime] : kStaticFiles) {
+            const std::string path = name == "index.html" ? "/" : "/" + name;
+            server_.Get(path, [this, name = name, mime = mime](const httplib::Request&, httplib::Response& res) {
+                // 요청마다 읽어, mobile/ 파일을 고친 뒤 앱을 다시 빌드하지 않아도 휴대폰에서 새로 고치면 바로 보이게 한다.
                 std::ifstream in(mobile_dir_ / name, std::ios::binary);
-                if (!in) { res.status = 404; return; }
+                if (!in) return fail(res, 404, name + " 이 없습니다.");
                 res.set_content(std::string(std::istreambuf_iterator<char>(in), {}), mime);
             });
         }
-        server_.Post(R"(/push/(subscribe|unsubscribe|test))", [this](const auto& req, auto& res) {
+        server_.Get("/state", [this](const httplib::Request& req, httplib::Response& res) {
             if (!authorized(req, res)) return;
-            if (webpush_key_.empty()) { res.status = 503; res.set_content("Pi에서 외부 접속 설정을 먼저 실행하세요.", "text/plain; charset=utf-8"); return; }
-            const int code = web_push(req.matches[1].str(), req.body);
-            if (code) {
-                res.status = code == 2 ? 400 : code == 3 ? 410 : 503;
-                res.set_content(code == 2 ? "구독 정보 오류 · Android Chrome에서 다시 시도하세요." :
-                                code == 3 ? "구독 만료 · 이 기기의 푸시를 다시 켜세요." :
-                                "푸시 전송 실패 · Pi 인터넷과 푸시 설정을 확인하세요.", "text/plain; charset=utf-8");
-            } else res.status = 204;
+            res.set_content(state_json().dump(), "application/json");
         });
-        server_.Get("/state", [this](const auto& req, auto& res) {
+        server_.Get("/frame", [this](const httplib::Request& req, httplib::Response& res) {
             if (!authorized(req, res)) return;
-            Json state;
-            { std::lock_guard lock(mutex_); state = state_; state["alert"] = last_alert_; }
-            Json names = Json::array();
-            for (const auto& item : buttons()) {
-                if (names.size() == 5) break;
-                names.push_back(item.at("name").get<std::string>());
-            }
-            state["slots"] = std::move(names);
-            state["pushKey"] = webpush_key_;
-            res.set_content(state.dump(), "application/json");
+            serve_frame(req, res);
         });
-        server_.Get("/frame", [this](const auto& req, auto& res) {
+        server_.Post(R"(/control/(begin|end|[1-5]))", [this](const httplib::Request& req, httplib::Response& res) {
             if (!authorized(req, res)) return;
-            std::unique_lock lock(mutex_);
-            if (Clock::now() >= next_lease_) {
-                next_lease_ = Clock::now() + 1s;
-                bus_.publish(msg::MobileViewing{});
-            }
-            auto after = req.get_header_value("If-None-Match");
-            wake_.wait_for(lock, 900ms, [&] {
-                return closing_ || (jpeg_ && Clock::now() - frame_time_ < 2s && after != std::to_string(frame_));
-            });
-            if (closing_ || !jpeg_ || Clock::now() - frame_time_ >= 2s || after == std::to_string(frame_)) {
-                res.status = 204; return;
-            }
-            auto image = jpeg_;
-            auto version = std::to_string(frame_);
-            lock.unlock();
-            res.set_header("ETag", version);
-            res.set_content(reinterpret_cast<const char*>(image->data()), image->size(), "image/jpeg");
+            control(req.matches[1].str(), res);
         });
-        server_.Post(R"(/control/(begin|end|[1-5]))", [this](const auto& req, auto& res) {
+        server_.Post("/slots", [this](const httplib::Request& req, httplib::Response& res) {
             if (!authorized(req, res)) return;
-            using Action = msg::MobileCommand::Action;
-            const std::string button = req.matches[1].str();
-            auto action = Action::Sequence;
-            Json steps;
-            if (button == "begin") action = Action::Begin;
-            else if (button == "end") action = Action::End;
-            else {
-                auto list = buttons();
-                const auto index = static_cast<std::size_t>(button[0] - '1');
-                if (index >= list.size()) { res.status = 409; res.set_content("Pi에서 시퀀스를 등록하세요.", "text/plain; charset=utf-8"); return; }
-                steps = list.at(index).at("steps");
-            }
-            std::unique_lock lock(mutex_);
-            if (closing_) { res.status = 503; return; }
-            const auto id = ++request_id_;
-            auto it = replies_.try_emplace(id).first;
-            bus_.publish(msg::MobileCommand{id, action, std::move(steps)});
-            wake_.wait_for(lock, 2s, [&] { return closing_ || it->second.has_value(); });
-            auto reply = std::move(it->second);
-            replies_.erase(it);
-            res.status = !reply ? 503 : reply->ok ? 200 : 409;
-            res.set_content(!reply ? "응답 시간 초과 · 현재 상태를 확인하세요." : reply->error, "text/plain; charset=utf-8");
+            save_slots(req.body, res);
+        });
+        server_.Post(R"(/push/(subscribe|unsubscribe|test))", [this](const httplib::Request& req, httplib::Response& res) {
+            if (!authorized(req, res)) return;
+            push(req.matches[1].str(), req.body, res);
         });
     }
-    static size_t discard(char*, size_t size, size_t count, void*) { return size * count; }
-    int web_push(const std::string& action, const std::string& body) {
-        // A private anonymous file keeps the subscription URL and keys out of the process list.
-        auto close_file = [](FILE* file) noexcept { std::fclose(file); };
-        std::unique_ptr<FILE, decltype(close_file)> input(std::tmpfile(), close_file);
-        if (!input || std::fwrite(body.data(), 1, body.size(), input.get()) != body.size() ||
-            std::fseek(input.get(), 0, SEEK_SET) != 0) return 1;
-        auto python = (config_dir_ / "webpush-env/bin/python").string();
-        auto helper = (mobile_dir_ / "web_push.py").string();
-        auto dir = config_dir_.string();
-        std::string operation = action;
-        char* args[] = {python.data(), helper.data(), dir.data(), operation.data(), nullptr};
-        posix_spawn_file_actions_t files;
-        if (posix_spawn_file_actions_init(&files)) return 1;
-        pid_t child{};
-        int error = posix_spawn_file_actions_adddup2(&files, fileno(input.get()), STDIN_FILENO);
-        if (!error) error = posix_spawn(&child, python.c_str(), &files, nullptr, args, environ);
-        posix_spawn_file_actions_destroy(&files);
-        if (error) return 1;
-        int status;
-        while (waitpid(child, &status, 0) < 0) if (errno != EINTR) return 1;
-        return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+
+    // state_json 은 /state 응답입니다. 휴대폰 화면 전체가 이 값 하나로 그려진다.
+    /*
+     * (앱으로서 설명) 예:
+     *   {"ready": true, "stage": "전투 가능", "manual": true, "hunting": false, "busy": false, "feed": "…",
+     *    "alert": "0x30DE 전투 거부", "alertAt": "14:03:22",
+     *    "slots": [{"name": "거상 실행", "ready": true}, {"name": "", "ready": false}, …],
+     *    "slotsCustom": true, "buttons": ["거상 실행", "포만감"], "buttonsError": "",
+     *    "notify": "webpush", "pushKey": "…"}
+     *   ready 는 엔진이 첫 UiView 를 보냈는지(시작 직후 false), slots[].ready 는 그 칸을 눌러 실행할 시퀀스가 있는지다.
+     */
+    Json state_json() {
+        std::lock_guard lock(mutex_);
+        Json slots = Json::array();
+        for (const auto& view : common::resolve_mobile_slots(slots_, buttons_))
+            slots.push_back(Json{{"name", view.name}, {"ready", view.index.has_value()}});
+        Json names = Json::array();
+        for (const auto& button : buttons_) names.push_back(button.name);
+        return Json{{"ready", has_view_},
+                    {"stage", stage_},
+                    {"manual", manual_},
+                    {"hunting", hunting_},
+                    {"busy", busy_},
+                    {"feed", feed_},
+                    {"alert", last_alert_},
+                    {"alertAt", last_alert_time_},
+                    {"slots", std::move(slots)},
+                    {"slotsCustom", slots_.has_value()},
+                    {"buttons", std::move(names)},
+                    {"buttonsError", buttons_error_},
+                    {"notify", config_.web_push() ? "webpush" : config_.ntfy() ? "ntfy" : "none"},
+                    {"pushKey", config_.webpush_key}};
     }
-    void push_loop() {
-        const std::string url = "https://ntfy.sh/" + topic_;
-        std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(webpush_key_.empty() ? curl_easy_init() : nullptr, curl_easy_cleanup);
-        if (!curl && webpush_key_.empty()) { bus_.publish(msg::LogLine{"휴대폰 알림 초기화 실패", "mobile"}); return; }
-        if (curl) {
-            curl_easy_setopt(curl.get(), CURLOPT_URL, url.c_str());
-            curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT, 5L);
-            curl_easy_setopt(curl.get(), CURLOPT_NOSIGNAL, 1L);
-            curl_easy_setopt(curl.get(), CURLOPT_FAILONERROR, 1L);
-            curl_easy_setopt(curl.get(), CURLOPT_WRITEFUNCTION, &Panel::discard);
+
+    // serve_frame 은 휴대폰이 아직 받지 않은 새 화면을 kFrameWait 까지 기다려 JPEG 로 줍니다(없으면 204).
+    // ETag(화면 번호)로 이미 받은 화면을 다시 보내지 않는다.
+    void serve_frame(const httplib::Request& req, httplib::Response& res) {
+        std::unique_lock lock(mutex_);
+        if (Clock::now() >= next_lease_) {
+            next_lease_ = Clock::now() + kViewingLease;
+            bus_.publish(msg::MobileViewing{});
         }
-        for (;;) {
-            std::unique_lock lock(mutex_);
-            wake_.wait(lock, [&] { return closing_ || !alerts_.empty(); });
-            if (closing_) return;
-            auto text = std::move(alerts_.front());
-            alerts_.pop_front();
-            lock.unlock();
-            if (!webpush_key_.empty()) {
-                if (web_push("send", text) != 0) bus_.publish(msg::LogLine{"원격 패널 앱 푸시 전송 실패", "mobile"});
-                continue;
-            }
-            curl_easy_setopt(curl.get(), CURLOPT_POSTFIELDS, text.c_str());
-            if (curl_easy_perform(curl.get()) != CURLE_OK)
-                bus_.publish(msg::LogLine{"휴대폰 알림 전송 실패 · 인터넷 연결과 ntfy 설정을 확인하세요.", "mobile"});
+        const auto seen = req.get_header_value("If-None-Match");
+        auto fresh = [&] { return jpeg_ && Clock::now() - frame_time_ < kFrameMaxAge && seen != std::to_string(frame_); };
+        wake_.wait_for(lock, kFrameWait, [&] { return closing_ || fresh(); });
+        if (closing_ || !fresh()) {
+            res.status = 204;
+            return;
         }
+        auto image = jpeg_;
+        const auto version = std::to_string(frame_);
+        lock.unlock();
+        res.set_header("ETag", version);
+        res.set_content(reinterpret_cast<const char*>(image->data()), image->size(), "image/jpeg");
     }
+
+    // control 은 버튼 입력 시작·종료와 1~5번 칸 실행입니다. 실행할 시퀀스는 누르는 시점의 배정에서 찾는다.
+    // 비었거나 없는 칸은 엔진에 보내기 전에 이유와 할 일을 알려 준다.
+    void control(const std::string& button, httplib::Response& res) {
+        using Action = msg::MobileCommand::Action;
+        auto action = Action::Sequence;
+        Json steps;
+        if (button == "begin") {
+            action = Action::Begin;
+        } else if (button == "end") {
+            action = Action::End;
+        } else {
+            const auto slot = static_cast<std::size_t>(button[0] - '1');
+            std::lock_guard lock(mutex_);
+            if (!buttons_error_.empty())
+                return fail(res, 409, "Pi 의 시퀀스 버튼 파일을 읽지 못했습니다 · " + buttons_error_);
+            const auto view = common::resolve_mobile_slots(slots_, buttons_)[slot];
+            if (view.name.empty())
+                return fail(res, 409, button + "번 칸이 비어 있습니다. '버튼 설정' 에서 시퀀스를 고르세요.");
+            if (!view.index)
+                return fail(res, 409, "'" + view.name + "' 시퀀스가 Pi 에 없습니다. '버튼 설정' 에서 다시 고르세요.");
+            steps = buttons_[*view.index].steps;
+        }
+        respond(res, ask([&](std::uint64_t id) { bus_.publish(msg::MobileCommand{id, action, std::move(steps)}); }));
+    }
+
+    // save_slots 는 휴대폰 '버튼 설정' 의 저장입니다. Pi 휴대폰 탭과 같은 파일(mobile_slots.json)에 저장 adapter 가 쓴다.
+    // 이름이 시퀀스 목록에 있는지 먼저 확인해, 누를 수 없는 칸이 저장되지 않게 한다.
+    void save_slots(const std::string& body, httplib::Response& res) {
+        common::MobileSlots slots;
+        try {
+            slots = common::MobileSlots::from_json(Json::parse(body));
+            std::lock_guard lock(mutex_);
+            if (!buttons_error_.empty())
+                return fail(res, 409, "Pi 의 시퀀스 버튼 파일을 읽지 못했습니다 · " + buttons_error_);
+            slots.validate(buttons_);
+        } catch (const std::exception& error) {
+            return fail(res, 400, error.what());
+        }
+        respond(res, ask([&](std::uint64_t id) {
+            bus_.publish(msg::SaveConfig{msg::ConfigName::MobileSlots, slots.to_json(), id});
+        }));
+    }
+
+    // push 는 이 기기의 Web Push 구독 등록·해지·테스트입니다(web_push.py 가 처리).
+    void push(const std::string& action, const std::string& body, httplib::Response& res) {
+        if (!config_.web_push())
+            return fail(res, 503, "이 Pi 는 같은 Wi-Fi 방식이라 앱 푸시를 쓰지 않습니다. 외부 접속으로 설치하세요(sh mobile/install.sh).");
+        switch (notifier_.web_push(action, body)) {
+            case PushResult::Ok: res.status = 204; return;
+            case PushResult::BadSubscription: return fail(res, 400, "구독 정보 오류 · Android Chrome 에서 다시 시도하세요.");
+            case PushResult::Expired: return fail(res, 410, "구독이 만료됐습니다 · 이 기기의 알림을 다시 켜세요.");
+            case PushResult::Failed: break;
+        }
+        fail(res, 503, "푸시 전송 실패 · Pi 의 인터넷 연결과 푸시 설정을 확인하세요.");
+    }
+
     bus::Bus& bus_;
-    fs::path mobile_dir_, config_dir_, buttons_;
-    std::string token_, webpush_key_, topic_, html_, last_alert_;
+    MobileConfig config_;
+    fs::path mobile_dir_;
+    MobileNotifier notifier_;
     httplib::Server server_;
-    std::thread server_thread_, push_thread_;
+    std::thread server_thread_;
+
+    // 아래는 mutex_ 로 보호한다(엔진 스레드와 HTTP 스레드가 함께 쓴다).
     std::mutex mutex_;
     std::condition_variable wake_;
     bool closing_ = false;
-    Json state_ = Json::object();
+    bool has_view_ = false, manual_ = false, hunting_ = false, busy_ = false;
+    std::string stage_, feed_, last_alert_, last_alert_time_;
+    std::vector<common::SequenceButton> buttons_;
+    std::string buttons_error_;
+    std::optional<common::MobileSlots> slots_;
     msg::Bytes jpeg_;
-    Clock::time_point frame_time_{}, next_lease_{};
-    std::uint64_t frame_ = 0, request_id_ = (1ULL << 62);
-    std::map<std::uint64_t, std::optional<msg::CommandReply>> replies_;
-    std::deque<std::string> alerts_;
+    Clock::time_point frame_time_{}, next_lease_{}, next_status_{};
+    std::uint64_t frame_ = 0, request_id_ = kRequestIdBase;
+    std::map<std::uint64_t, std::optional<Reply>> replies_;
 };
-}
+
+}  // namespace
 #endif
+
 std::unique_ptr<MobilePanel> MobilePanel::open(bus::Bus& bus, const std::string& root, const std::string& config_dir) {
-    std::ifstream config(fs::path(config_dir) / "mobile.json");
-    if (!config) return {};
+    const fs::path path = fs::path(config_dir) / kMobileConfigFile;
+    if (!fs::exists(path)) {
+        publish_off(bus, std::string("휴대폰 패널이 꺼져 있습니다. ") + kMobileSetupHint);
+        return {};
+    }
 #ifdef PI_MOBILE_HTTP
-    return std::make_unique<Panel>(bus, root, config_dir, nlohmann::json::parse(config));
+    try {
+        std::ifstream file(path);
+        auto config = MobileConfig::from_json(nlohmann::json::parse(file));
+        return std::make_unique<Panel>(bus, root, config_dir, std::move(config));
+    } catch (const std::exception& error) {
+        bus.publish(msg::LogLine{std::string("휴대폰 패널 시작 실패 · ") + error.what(), "mobile"});
+        publish_off(bus, std::string("휴대폰 패널 시작 실패 · ") + error.what());
+        return {};
+    }
 #else
-    throw std::runtime_error("libcpp-httplib-dev와 libcurl 개발 패키지를 설치하고 CMake를 다시 구성하세요.");
+    const std::string problem =
+        "mobile.json 은 있지만 휴대폰 패널 라이브러리(cpp-httplib·libcurl) 없이 빌드됐습니다. "
+        "sh mobile/install.sh 로 라이브러리를 설치하면 다음 start_pi.sh 가 다시 빌드합니다.";
+    bus.publish(msg::LogLine{"휴대폰 패널 시작 실패 · " + problem, "mobile"});
+    publish_off(bus, problem);
+    return {};
 #endif
 }
-}
+
+}  // namespace pi::app

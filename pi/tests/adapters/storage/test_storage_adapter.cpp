@@ -151,14 +151,15 @@ TEST_CASE("Saved configs round trip through reload in Python indent format", "[s
     CHECK_FALSE(fs::exists(fs::path(h.paths.config_dir) / "mapping.tmp"));
 
     h.publish(msg::ReloadConfigs{});
-    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 7; }));
+    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 8; }));
     const auto* m = h.last_loaded(msg::ConfigName::Mapping);
     REQUIRE(m);
     CHECK(m->exists);
     CHECK(m->error.empty());
     CHECK(m->data == mapping);
     for (auto name : {msg::ConfigName::CornerRecords, msg::ConfigName::BattleInputs, msg::ConfigName::SequenceButtons,
-                      msg::ConfigName::SatietySequence, msg::ConfigName::InputSettings, msg::ConfigName::Reconnect}) {
+                      msg::ConfigName::SatietySequence, msg::ConfigName::InputSettings, msg::ConfigName::Reconnect,
+                      msg::ConfigName::MobileSlots}) {
         const auto* other = h.last_loaded(name);
         REQUIRE(other);
         CHECK_FALSE(other->exists);
@@ -219,24 +220,24 @@ TEST_CASE("Satiety sequence is BOM tolerant and reloaded when it changes", "[sto
     std::ofstream(h.paths.satiety_sequence) << "\xEF\xBB\xBF[{\"wait\": 100}]";
 
     h.publish(msg::ReloadConfigs{});
-    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 7; }));
+    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 8; }));
     const auto* satiety = h.last_loaded(msg::ConfigName::SatietySequence);
     REQUIRE(satiety);
     CHECK(satiety->data == msg::Json::parse(R"([{"wait": 100}])"));
 
     std::ofstream(h.paths.satiety_sequence) << "[{\"wait\": 250}, {\"wait\": 1}]";
-    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 8; }, 3));
+    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 9; }, 3));
     CHECK(h.loaded.last().name == msg::ConfigName::SatietySequence);
     CHECK(h.loaded.last().data == msg::Json::parse(R"([{"wait": 250}, {"wait": 1}])"));
 
     std::ofstream(h.paths.satiety_sequence) << "[{broken";
-    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 9; }, 3));
+    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 10; }, 3));
     CHECK(h.loaded.last().exists);
     CHECK(h.loaded.last().data.is_null());
     CHECK_FALSE(h.loaded.last().error.empty());
 
     fs::remove(h.paths.satiety_sequence);
-    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 10; }, 3));
+    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 11; }, 3));
     CHECK_FALSE(h.loaded.last().exists);
 }
 
@@ -245,12 +246,12 @@ TEST_CASE("Satiety sequence can be saved and the change is reloaded", "[storage]
     Harness h;
     std::ofstream(h.paths.satiety_sequence) << "[{\"wait\": 100}]";
     h.publish(msg::ReloadConfigs{});
-    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 7; }));
+    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 8; }));
 
     h.publish(msg::SaveConfig{msg::ConfigName::SatietySequence, msg::Json::parse(R"([{"wait": 300}])"), 1});
     REQUIRE(pump(h.bus, [&] { return h.saved.size() == 1; }));
     CHECK(h.saved.last().ok);
-    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 8; }, 3));
+    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 9; }, 3));
     CHECK(h.loaded.last().name == msg::ConfigName::SatietySequence);
     CHECK(h.loaded.last().data == msg::Json::parse(R"([{"wait": 300}])"));
 }
@@ -509,4 +510,26 @@ TEST_CASE("Shutdown flushes queued trace entries and ignores later ones", "[stor
     h.adapter->stop();
     auto lines = lines_of(folder / "trace.jsonl");
     CHECK(lines.size() == 10);
+}
+
+// (앱으로서 설명) 휴대폰 배정을 저장하면 mobile_slots.json 에 쓰고, UI·휴대폰 패널이 받도록 다시 읽어 ConfigLoaded 로 알린다.
+//   다른 설정(전투 입력 등)은 저장한 계층이 이미 값을 가지므로 다시 알리지 않는다.
+TEST_CASE("Saving phone slots writes the file and announces the new contents", "[storage]") {
+    Harness h;
+    msg::Json slots = {{"slots", {"거상", "", "", "", ""}}};
+
+    h.publish(msg::SaveConfig{msg::ConfigName::MobileSlots, slots, 9});
+    REQUIRE(pump(h.bus, [&] { return h.saved.size() == 1 && h.loaded.size() == 1; }));
+
+    CHECK(h.saved.last().ok);
+    CHECK(fs::exists(fs::path(h.paths.config_dir) / "mobile_slots.json"));
+    const auto* loaded = h.last_loaded(msg::ConfigName::MobileSlots);
+    REQUIRE(loaded);
+    CHECK(loaded->data == slots);
+
+    // 작업 스레드는 요청 순서대로 처리하므로, 뒤의 배정 저장 알림이 오기 전에 전투 입력 알림이 없었다면 앞으로도 없다.
+    h.publish(msg::SaveConfig{msg::ConfigName::BattleInputs, msg::Json::object(), 10});
+    h.publish(msg::SaveConfig{msg::ConfigName::MobileSlots, slots, 11});
+    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 2; }));
+    CHECK(h.last_loaded(msg::ConfigName::BattleInputs) == nullptr);
 }

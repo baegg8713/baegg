@@ -900,3 +900,140 @@ TEST_CASE("the reconnect tab refuses a non numeric delay") {
     REQUIRE_FALSE(model.popups.empty());
     CHECK(model.popups.back().text == "사진 전 대기는 숫자여야 합니다.");
 }
+
+namespace {
+
+json two_buttons() {
+    return json::parse(R"([{"name": "거상", "steps": [{"keyboard": "a"}]}, {"name": "포만감", "steps": [{"keyboard": "b"}]}])");
+}
+
+}  // namespace
+
+// (앱으로서 설명) 배정 파일이 없으면 휴대폰 탭은 시퀀스 목록 앞 5개를 보이고, 그렇다고 안내한다.
+TEST_CASE("without a slot file the phone tab shows the first buttons and says so") {
+    bus::Bus bus;
+    UiModel model = make_model(bus);
+    model.apply(msg::ConfigLoaded{msg::ConfigName::SequenceButtons, true, two_buttons(), ""});
+    model.apply(msg::ConfigLoaded{msg::ConfigName::MobileSlots, false, nullptr, ""});
+
+    CHECK(model.mobile_slot_edits.names[0] == "거상");
+    CHECK(model.mobile_slot_edits.names[1] == "포만감");
+    CHECK(model.mobile_slot_edits.names[2].empty());
+    CHECK(model.mobile_slot_of(1) == 2);
+    CHECK(model.mobile_slots_text() == "아직 고른 적이 없어 시퀀스 목록 앞 5개가 차례로 보입니다.");
+}
+
+// (앱으로서 설명) 휴대폰 탭에서 고른 배정은 '저장' 때 SaveConfig(MobileSlots)로 가고, 성공 답이 오면 변경 표시가 사라진다.
+TEST_CASE("phone slot choices are saved through SaveConfig") {
+    bus::Bus bus;
+    ui::Inbox inbox(bus);
+    Recorder<msg::SaveConfig> saves(bus);
+    UiModel model = make_model(bus);
+    model.apply(msg::ConfigLoaded{msg::ConfigName::SequenceButtons, true, two_buttons(), ""});
+    model.apply(msg::ConfigLoaded{msg::ConfigName::MobileSlots, false, nullptr, ""});
+
+    model.set_mobile_slot(0, "포만감");
+    model.set_mobile_slot(1, "");
+    CHECK(model.mobile_slots_dirty);
+    model.save_mobile_slots();
+    pump(bus, inbox, model);
+
+    REQUIRE(saves.size() == 1);
+    CHECK(saves.last().name == msg::ConfigName::MobileSlots);
+    CHECK(saves.last().data == json::parse(R"({"slots": ["포만감", "", "", "", ""]})"));
+    bus.publish(msg::ConfigSaved{msg::ConfigName::MobileSlots, saves.last().request_id, true, ""});
+    bus.publish(msg::ConfigLoaded{msg::ConfigName::MobileSlots, true, saves.last().data, ""});
+    pump(bus, inbox, model);
+    CHECK_FALSE(model.mobile_slots_dirty);
+    CHECK(model.mobile_slot_of(1) == 1);
+    CHECK(model.mobile_slot_of(0) == 0);
+}
+
+// (앱으로서 설명) 시퀀스 목록에 없는 이름은 저장하지 않고 칸 번호와 함께 알린다.
+TEST_CASE("a phone slot naming a missing button is not saved") {
+    bus::Bus bus;
+    Recorder<msg::SaveConfig> saves(bus);
+    UiModel model = make_model(bus);
+    model.apply(msg::ConfigLoaded{msg::ConfigName::SequenceButtons, true, two_buttons(), ""});
+    model.apply(msg::ConfigLoaded{msg::ConfigName::MobileSlots, true,
+                                  json::parse(R"({"slots": ["", "", "지운 버튼", "", ""]})"), ""});
+
+    model.save_mobile_slots();
+    bus.dispatch();
+
+    CHECK(saves.empty());
+    REQUIRE(model.popups.size() == 1);
+    CHECK(model.popups.back().text == "3번 칸의 '지운 버튼' 버튼이 시퀀스 목록에 없습니다.");
+}
+
+// (앱으로서 설명) 휴대폰에서 배정을 바꿔 새 배정이 오면, Pi 에서 고치던 선택은 덮어쓰지 않는다.
+TEST_CASE("a slot change from the phone does not overwrite unsaved choices") {
+    bus::Bus bus;
+    UiModel model = make_model(bus);
+    model.apply(msg::ConfigLoaded{msg::ConfigName::SequenceButtons, true, two_buttons(), ""});
+    model.apply(msg::ConfigLoaded{msg::ConfigName::MobileSlots, false, nullptr, ""});
+    model.set_mobile_slot(4, "거상");
+
+    model.apply(msg::ConfigLoaded{msg::ConfigName::MobileSlots, true,
+                                  json::parse(R"({"slots": ["포만감", "", "", "", ""]})"), ""});
+
+    CHECK(model.mobile_slot_edits.names[4] == "거상");
+    model.revert_mobile_slots();
+    CHECK(model.mobile_slot_edits.names[0] == "포만감");
+    CHECK(model.mobile_slot_edits.names[4].empty());
+}
+
+// (앱으로서 설명) 다른 버튼과 같은 이름으로는 저장하지 않는다(휴대폰 배정이 이름으로 버튼을 찾기 때문).
+TEST_CASE("a button cannot take the name of another button") {
+    bus::Bus bus;
+    Recorder<msg::SaveConfig> saves(bus);
+    UiModel model = make_model(bus);
+    model.apply(msg::ConfigLoaded{msg::ConfigName::SequenceButtons, true, two_buttons(), ""});
+
+    model.edit_button(1);
+    model.button_session->name = "거상";
+    model.save_button_edit();
+    bus.dispatch();
+
+    CHECK(saves.empty());
+    CHECK(model.popups.back().text == "같은 이름의 버튼이 이미 있습니다: 거상");
+}
+
+// (앱으로서 설명) 휴대폰에 배정된 버튼의 이름을 바꾸면, 버튼 저장이 끝난 뒤 배정도 새 이름으로 옮겨 저장한다.
+TEST_CASE("renaming an assigned button moves its phone slot to the new name") {
+    bus::Bus bus;
+    ui::Inbox inbox(bus);
+    Recorder<msg::SaveConfig> saves(bus);
+    UiModel model = make_model(bus);
+    model.apply(msg::ConfigLoaded{msg::ConfigName::SequenceButtons, true, two_buttons(), ""});
+    model.apply(msg::ConfigLoaded{msg::ConfigName::MobileSlots, true,
+                                  json::parse(R"({"slots": ["", "포만감", "", "", ""]})"), ""});
+
+    model.edit_button(1);
+    model.button_session->name = "포만감 회복";
+    model.save_button_edit();
+    pump(bus, inbox, model);
+    REQUIRE(saves.size() == 1);
+    bus.publish(msg::ConfigSaved{msg::ConfigName::SequenceButtons, saves.last().request_id, true, ""});
+    pump(bus, inbox, model);
+
+    REQUIRE(saves.size() == 2);
+    CHECK(saves.last().name == msg::ConfigName::MobileSlots);
+    CHECK(saves.last().data == json::parse(R"({"slots": ["", "포만감 회복", "", "", ""]})"));
+}
+
+// (앱으로서 설명) 휴대폰 패널 상태는 그대로 받아 휴대폰 탭에 보인다.
+TEST_CASE("the phone panel status is kept for the phone tab") {
+    bus::Bus bus;
+    ui::Inbox inbox(bus);
+    UiModel model = make_model(bus);
+    msg::MobilePanelStatus status;
+    status.running = true;
+    status.address = "https://pi.example.ts.net/";
+
+    bus.publish(status);
+    pump(bus, inbox, model);
+
+    REQUIRE(model.mobile_status.has_value());
+    CHECK(model.mobile_status->address == "https://pi.example.ts.net/");
+}

@@ -107,9 +107,8 @@ App::App(bus::Bus& bus, AppOptions options, AppMode mode) : bus_(bus), options_(
         options_.root);
     screen_ = std::make_unique<adapters::ScreenAdapter>(bus_, options_.screen);
     hid_ = std::make_unique<adapters::HidAdapter>(bus_, options_.hid);
-    try {
-        mobile_ = MobilePanel::open(bus_, options_.root, options_.storage.config_dir);
-    } catch (const std::exception& e) { log(std::string("휴대폰 패널 시작 실패 · ") + e.what()); }
+    // 휴대폰 원격 패널: mobile.json 이 없거나 시작에 실패하면 nullptr 이고, 이유는 Pi 화면 '휴대폰' 탭에 보인다.
+    mobile_ = MobilePanel::open(bus_, options_.root, options_.storage.config_dir);
 }
 
 // (언어/문법 설명) 소멸자에서 stop() 을 부른다. stop() 은 여러 번 불러도 안전(stopped_ 확인)하게 만들어져 있어 명시적 stop 뒤에도 문제없다(멱등성).

@@ -76,7 +76,7 @@ figure {
   position: relative; display: grid; place-items: center; aspect-ratio: 16 / 9; margin: 0 0 12px;
   background: #090e0d; border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
 }
-figure img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+figure img { touch-action: manipulation; position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 figcaption { color: var(--muted); font-size: .9rem; padding: 0 16px; text-align: center; }
 
 /* 패널: 상태 */
@@ -139,8 +139,8 @@ figcaption { color: var(--muted); font-size: .9rem; padding: 0 16px; text-align:
   <!-- 패널 -->
   <section id="page-panel">
     <figure>
-      <img id="screen" alt="노트북 게임 화면" hidden>
-      <figcaption id="screenWaiting">게임 화면 대기 중 · 노트북 화면 송신기와 게임 창을 확인하세요</figcaption>
+      <img id="screen" alt="노트북 화면" hidden>
+      <figcaption id="screenWaiting">노트북 화면 대기 중 · 화면 송신기 연결을 확인하세요</figcaption>
     </figure>
     <div class="status">
       <div><span>단계</span><strong id="stage">-</strong></div>
@@ -151,6 +151,19 @@ figcaption { color: var(--muted); font-size: .9rem; padding: 0 16px; text-align:
       <button id="begin">버튼 입력 시작<small>자동 입력을 멈춥니다</small></button>
       <button id="end">버튼 입력 종료<small>자동 우클릭을 다시 켭니다</small></button>
     </div>
+    <div class="modes">
+      <button id="hunt-on">자동 우클릭 켜기</button>
+      <button id="hunt-off">자동 우클릭 끄기</button>
+      <button id="reconnect">재접속 루틴 실행</button>
+    </div>
+    <div class="modes">
+      <button id="right">우클릭</button><button id="left">좌클릭</button>
+    </div>
+    <form class="modes" id="typeForm">
+      <button type="submit">문자열 제출</button>
+      <input id="remoteText" aria-label="보낼 문자열" placeholder="입력할 문자열" autocomplete="off">
+    </form>
+    <div class="slots" id="remoteKeys"></div>
     <p id="slotHint" class="hint"></p>
     <div id="slots" class="slots"></div>
   </section>
@@ -176,7 +189,7 @@ figcaption { color: var(--muted); font-size: .9rem; padding: 0 16px; text-align:
       <button id="pushToggle" hidden disabled>알림 켜기</button>
       <button id="pushTest" hidden>테스트 알림 보내기</button>
     </div>
-    <p class="hint">전투 거부와 전투 진입 지연(8초)이 알림으로 옵니다. 테스트 알림은 게임 입력을 하지 않습니다.</p>
+    <p class="hint">전투 거부와 자동 사냥 중 대상 우클릭 지연(전투 대기 제외, 연속 10초)이 알림으로 옵니다. 테스트 알림은 게임 입력을 하지 않습니다.</p>
 
     <h2>이 기기</h2>
     <p class="hint">다른 사람에게 휴대폰을 넘기기 전이나 Pi 의 접속 키를 바꾼 뒤에 지웁니다.</p>
@@ -324,12 +337,17 @@ function renderPanel() {
   $('mode').textContent = s.ready ? modeText(s) + (s.busy ? ' · 실행 중' : '') : '-';
   $('alert').hidden = !s.alert;
   $('alert').textContent = s.alert ? '최근 알림' + (s.alertAt ? ' (' + s.alertAt + ')' : '') + ' · ' + s.alert : '';
+  $('hunt-on').disabled = sending || !s.ready || s.hunting;
+  $('hunt-off').disabled = sending || !s.ready;
+  $('reconnect').disabled = sending || !s.ready;
+  for (const button of document.querySelectorAll('#remoteKeys button, #typeForm button'))
+    button.disabled = sending || !s.ready;
+  for (const id of ['right', 'left']) $(id).disabled = sending || !s.ready || !touchTarget;
   $('begin').disabled = sending || !s.ready || s.manual;
   $('end').disabled = sending || !s.ready || !s.manual;
 
   if (s.buttonsError) $('slotHint').textContent = 'Pi 의 시퀀스 버튼 파일을 읽지 못했습니다 · ' + s.buttonsError;
-  else if (!s.manual) $('slotHint').textContent = '시퀀스를 누르려면 먼저 "버튼 입력 시작"을 누르세요.';
-  else if (s.busy) $('slotHint').textContent = '시퀀스 실행 중입니다. 끝나면 다시 누를 수 있습니다.';
+  else if (s.busy && !s.hunting) $('slotHint').textContent = '시퀀스 실행 중입니다. 끝나면 다시 누를 수 있습니다.';
   else $('slotHint').textContent = '누르면 그 시퀀스를 한 번 실행합니다.';
 
   const box = $('slots');
@@ -349,7 +367,7 @@ function slotButton(slot, number) {
   } else {
     title.textContent = number + '번';
     note.textContent = slot.name;
-    b.disabled = sending || !state.manual || state.busy;
+    b.disabled = sending || !state.ready || (state.busy && !state.hunting);
     b.onclick = () => command(String(number), number + '번 ' + slot.name);
   }
   b.append(title, note);
@@ -371,8 +389,58 @@ async function command(name, label) {
   }
 }
 
+for (const name of ['hunt-on', 'hunt-off', 'reconnect']) {
+  $(name).onclick = () => command(name, $(name).textContent);
+}
 $('begin').onclick = () => command('begin', '버튼 입력 시작');
 $('end').onclick = () => command('end', '버튼 입력 종료');
+
+// 영상 여백을 제외하고 탭 위치를 데스크톱 좌표로 바꾼다.
+let touchTarget = null;
+const screenImage = $('screen');
+screenImage.onclick = async event => {
+  const box = screenImage.getBoundingClientRect();
+  if (!screenImage.naturalWidth || !screenImage.naturalHeight) return;
+  const scale = Math.min(box.width / screenImage.naturalWidth, box.height / screenImage.naturalHeight);
+  const width = screenImage.naturalWidth * scale, height = screenImage.naturalHeight * scale;
+  const x = (event.clientX - box.left - (box.width - width) / 2) / width;
+  const y = (event.clientY - box.top - (box.height - height) / 2) / height;
+  if (x < 0 || x >= 1 || y < 0 || y >= 1 || sending) return;
+  const target = {x: Math.floor(1920 * x), y: Math.floor(1080 * y)};
+  if (await remoteInput({kind: 'move', ...target})) {
+    touchTarget = target;
+    renderPanel();
+  }
+};
+async function remoteInput(input) {
+  if (sending) return false;
+  sending = true;
+  renderPanel();
+  try {
+    await postJson('/input', input);
+    return true;
+  } catch (err) {
+    toast(err.message, true);
+    return false;
+  } finally {
+    sending = false;
+    renderPanel();
+  }
+}
+for (const kind of ['right', 'left']) {
+  $(kind).onclick = () => touchTarget && remoteInput({kind, ...touchTarget});
+}
+$('typeForm').onsubmit = event => {
+  event.preventDefault();
+  const text = $('remoteText').value;
+  if (text.length) remoteInput({kind: 'text', text});
+};
+for (const kind of ['esc', 'enter', 'tab', 'ctrl', 'alt', 'space']) {
+  const button = document.createElement('button');
+  button.textContent = kind.toUpperCase();
+  button.onclick = () => remoteInput({kind});
+  $('remoteKeys').append(button);
+}
 
 // ---------------------------------------------------------------- 버튼 설정 화면
 
@@ -577,7 +645,7 @@ async function frames() {
     try {
       const response = await api('/frame', {headers: {'If-None-Match': version}});
       if (response.status === 204) {
-        waiting('게임 화면 대기 중 · 노트북 화면 송신기와 게임 창을 확인하세요');
+        waiting('노트북 화면 대기 중 · 화면 송신기 연결을 확인하세요');
         continue;
       }
       const next = URL.createObjectURL(await response.blob());

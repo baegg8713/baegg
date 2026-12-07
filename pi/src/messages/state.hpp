@@ -11,7 +11,7 @@
  *   - 불변 스냅숏(immutable snapshot): 상태를 바꾸는 쪽(상태 계층)과 읽는 쪽(판단·UI)을 분리한다. 읽는 쪽은
  *     shared_ptr<const StateSnapshot> 을 들고 있으면 나중에 상태가 바뀌어도 자기가 본 시점의 값이 그대로 남는다.
  *     함수형 프로그래밍/Redux 의 "state → new state" 와 비슷한 사고방식이다.
- *   - 스냅숏에 담기 어려운 "순간적 전이"(전투 종료, 거절 14 등)는 별도 사건 메시지로 같은 입력의 StateChanged 보다 먼저 보낸다.
+ *   - 스냅숏에 담기 어려운 "순간적 전이"(전투 종료,  14 등)는 별도 사건 메시지로 같은 입력의 StateChanged 보다 먼저 보낸다.
  *
  * (언어/문법 설명)
  *   inline 함수, struct 안의 const 멤버 함수, 범위 for, 포인터 반환(nullptr = 없음), std::pair 가 쓰인다.
@@ -203,7 +203,7 @@ struct BattleEnded {
     int battle_number = 0;
 };
 
-// (앱으로서 설명) 거절 코드 14 는 서버가 자동 입력을 의심한 신호로 보고, 모든 자동 입력을 멈추고 증거 사진(logs/14/reason.png)을 남긴다.
+// (앱으로서 설명)  코드 14 는 길드,파티  공지  신호, 모든 자동 입력을 멈추고 증거 사진(logs/14/reason.png)을 남긴다.
 // BattleRejected 는 현재 세션에서 서버가 전투 거절 코드를 보냈음을 알립니다.
 // 코드 14 면 판단 계층이 모든 입력을 멈추고 사진을 요청한다.
 struct BattleRejected {

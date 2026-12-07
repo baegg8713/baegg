@@ -681,6 +681,8 @@ void draw_main_window(UiModel& model) {
         ImGui::SameLine();
         if (ImGui::Button("14번 거절 테스트")) model.test_rejection14();
         ImGui::SameLine();
+        if (ImGui::Button("셔플 시작 / 중지")) model.toggle_shuffle();
+        ImGui::SameLine();
         ImGui::PushTextWrapPos(0);
         text(model.reason_text);
         ImGui::PopTextWrapPos();

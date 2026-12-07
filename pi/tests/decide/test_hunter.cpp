@@ -4,7 +4,7 @@
 /*
  * [파일 개요] tests/decide/test_hunter.cpp
  * (앱으로서 설명) 필드 자동 사냥(Hunter)의 판단 규칙을 시험한다: 가장 가까운 같은 유형 몬스터를 우클릭,
- *   유저·교전 중·안 움직이는 대상 제외, 포만감 회복 시퀀스, 전투모드(A/F 키) 준비, 5분 정체 복구, 실패 시 사냥 끄기.
+ *   유저·교전 중·안 움직이는 대상 제외, 포만감 회복 시퀀스, 전투모드(A/F 키) 준비, 45초 정체 복구, 실패 시 사냥 끄기.
  * (개발지식을 위한 설명) HuntFixture 가 "보정 끝·BLE 연결·몬스터 2,3 과 유저 4" 장면을 만든다.
  *   흐름: f.tick(시각) → 엔진이 SubmitSequence 를 냄 → f.finish(결과) 로 HID 결과를 돌려줌 → 다음 tick 에서 결과를 반영.
  *   제출 간격 0.70~0.80초의 무작위 값은 FixedRandom 의 uniform_default(0.75)로 고정되어 결과가 늘 같다.
@@ -309,24 +309,25 @@ TEST_CASE("satiety recovery rolls once per lower band and uses the satiety json"
     CHECK(f.call(0) == satiety_file());
 }
 
-// (앱으로서 설명) 필드에서 전투 없이 5분이 지나면 Esc 두 번 뒤 포만감 시퀀스를 실행해 정체를 푼다.
-TEST_CASE("five minutes on the field runs escape twice and then the satiety sequence") {
+TEST_CASE("45 idle field seconds drain input then run enter and satiety exclusively") {
     HuntFixture f;
-    f.state.entities = {f.state.entities[0]};
-    f.publish_state();
     f.tick(10);
-    f.tick(309.99);
-    CHECK(f.calls() == 0);
-    f.tick(310);
     REQUIRE(f.calls() == 1);
-    const auto& steps = f.call(0);
-    CHECK(json(std::vector<json>(steps.begin(), steps.begin() + 4)) ==
-          json::array({json{{"keyboard", "esc"}}, json{{"wait", 2000}}, json{{"keyboard", "esc"}}, json{{"wait", 250}}}));
-    CHECK(json(std::vector<json>(steps.begin() + 4, steps.end())) == f.engine.hunter().satiety_sequence());
-    f.finish(ok_result());
-    f.tick(315);
-    f.tick(400);
+    f.tick(54.99);
+    CHECK(f.cancels.messages.empty());
+    f.tick(55);
+    REQUIRE_FALSE(f.cancels.messages.empty());
     CHECK(f.calls() == 1);
+    f.finish(result(msg::SequenceStatus::Cancelled));
+    f.tick(55.01);
+    f.tick(55.02);
+    REQUIRE(f.calls() == 2);
+    const auto enter = json::array({json{{"keyboard", "enter"}}});
+    CHECK(f.call(1) == join_steps(enter, f.engine.hunter().satiety_sequence()));
+    CHECK_FALSE(f.command(msg::RunSequence{0, enter}).ok);
+    f.finish(ok_result());
+    f.tick(56);
+    CHECK(f.command(msg::RunSequence{0, enter}).ok);
 }
 
 // (앱으로서 설명) 조건에 맞는 가장 가까운 몬스터만 클릭하고, 그 대상에 전투 신호가 걸리면 취소한다.
@@ -411,127 +412,138 @@ TEST_CASE("battle signals exclude even a recently moving monster") {
 
 namespace {
 
-msg::PortraitReading portraits_of(std::initializer_list<std::optional<double>> values) {
+msg::PortraitReading portraits_of(std::initializer_list<bool> alive) {
     msg::PortraitReading reading;
+    reading.panel_visible = true;
+    reading.brightness.fill(100);
     int slot = 0;
-    for (const auto& value : values) reading.brightness[slot++] = value;
+    for (bool value : alive) reading.brightness[slot++] = value ? 100 : 20;
     return reading;
 }
 
-const msg::PortraitReading kAllAlive = portraits_of({180, 160, 120});
+const msg::PortraitReading kAllAlive = portraits_of({});
 
-void with_baseline(Hunter& hunter) {
+void after_initial_feed(Hunter& hunter) {
     hunter.request_portraits(0);
+    hunter.initial_feed_done = true;
     hunter.portrait_baseline = kAllAlive;
 }
 
 }  // namespace
 
-// (앱으로서 설명) 기준이 없으면 포만감 시퀀스로 모두 살린 뒤, 기다렸다가 읽은 초상화를 기준으로 저장하고 사냥을 이어 간다.
-TEST_CASE("portrait check without a baseline feeds first and then stores the next reading as the baseline") {
+TEST_CASE("hidden panel retries F after one second then feeds once and records live brightness") {
     HuntFixture f;
     auto& hunter = f.engine.hunter();
     hunter.request_portraits(0);
     f.tick(1);
-    REQUIRE(f.call(0) == hunter.satiety_sequence());
-    CHECK_FALSE(hunter.awaiting_portraits(1));
-    f.finish(ok_result());
-    f.tick(1.1);
-    CHECK(hunter.baseline_fed);
-    CHECK_FALSE(hunter.awaiting_portraits(2));
-    CHECK(hunter.awaiting_portraits(2.1));
+    CHECK(f.calls() == 0);
+    const auto toggle = json::array({json{{"keyboard", "f"}}});
+    for (double t : {2.0, 4.0}) {
+        hunter.portraits = msg::PortraitReading{};
+        f.tick(t);
+        REQUIRE(f.submits.last().steps == toggle);
+        f.finish(ok_result());
+        f.tick(t + 0.1);
+        CHECK_FALSE(hunter.awaiting_portraits(t + 1.0));
+        CHECK(hunter.awaiting_portraits(t + 1.2));
+    }
     hunter.portraits = kAllAlive;
-    f.tick(2.2);
-    REQUIRE(hunter.portrait_baseline);
-    CHECK(hunter.portrait_baseline->brightness == kAllAlive.brightness);
-    CHECK_FALSE(hunter.checking_portraits);
-    CHECK(f.calls() == 1);
-    f.tick(2.3);
-    CHECK(f.call(1).back() == json{{"click", 1}});
-}
-
-// (앱으로서 설명) 초상화가 꺼져 있으면 F 를 한 번만 누르고, 그래도 안 보이면 자동 사냥을 멈춘다.
-TEST_CASE("hidden portraits toggle F once and stop the hunter when still hidden") {
-    HuntFixture f;
-    auto& hunter = f.engine.hunter();
-    hunter.request_portraits(0);
-    hunter.baseline_fed = true;
-    hunter.portraits = msg::PortraitReading{};
-    f.tick(1);
-    REQUIRE(f.call(0) == json::array({json{{"keyboard", "f"}}}));
+    f.tick(6);
+    REQUIRE(f.calls() == 3);
+    REQUIRE(f.call(2) == hunter.satiety_sequence());
     f.finish(ok_result());
-    f.tick(1.1);
-    hunter.portraits = msg::PortraitReading{};
-    f.tick(2);
-    CHECK_FALSE(hunter.enabled);
-    CHECK(f.calls() == 1);
+    f.tick(6.1);
+    CHECK_FALSE(hunter.portrait_baseline);
+    hunter.portraits = kAllAlive;
+    f.tick(7.2);
+    REQUIRE(hunter.portrait_baseline);
+    CHECK_FALSE(hunter.checking_portraits);
+    CHECK(f.calls() == 3);
 }
 
-// (앱으로서 설명) 기준이 있을 때 초상화가 안 보이는 것은 사망이 아니라서 Enter 대신 F 를 누른다.
-TEST_CASE("hidden portraits after the baseline press F instead of enter") {
+TEST_CASE("return to field waits for fresh coordinates and another second before requesting a portrait") {
     HuntFixture f;
     auto& hunter = f.engine.hunter();
-    with_baseline(hunter);
-    hunter.portraits = msg::PortraitReading{};
-    f.tick(1);
-    CHECK(f.call(0) == json::array({json{{"keyboard", "f"}}}));
+    after_initial_feed(hunter);
+    hunter.field_coordinates_after = 101;
+    f.tick(10);
+    CHECK_FALSE(hunter.awaiting_portraits(10));
+    f.state.entities[0].seen = 102;
+    f.publish_state();
+    f.tick(11);
+    CHECK_FALSE(hunter.awaiting_portraits(11.9));
+    CHECK(hunter.awaiting_portraits(12));
+    CHECK(f.calls() == 0);
 }
 
-// (앱으로서 설명) 본캐 초상화가 어두워지면 4초 기다린 뒤 Enter, 이어서 포만감 시퀀스를 보낸다.
-TEST_CASE("darkened leader portrait waits four seconds, presses enter and feeds") {
+// (앱으로서 설명) 본캐 HP 바 1/3에 빨강이 없으면 4초 기다린 뒤 Enter, 이어서 포만감 시퀀스를 보낸다.
+TEST_CASE("missing red leader HP waits four seconds, presses enter and feeds") {
     HuntFixture f;
     auto& hunter = f.engine.hunter();
-    with_baseline(hunter);
-    hunter.portraits = portraits_of({95, 160, 120});
+    after_initial_feed(hunter);
+    hunter.portraits = portraits_of({false, true, true});
     f.tick(1);
+    REQUIRE(f.calls() == 0);
+    CHECK_FALSE(hunter.awaiting_portraits(1.2));
+    REQUIRE(hunter.awaiting_portraits(1.3));
+    hunter.portraits = portraits_of({false, true, true});
+    f.tick(1.3);
     json expected = json::array({json{{"wait", 4000}}, json{{"keyboard", "enter"}}});
     expected = join_steps(expected, hunter.satiety_sequence());
     REQUIRE(f.call(0) == expected);
     f.finish(ok_result());
-    f.tick(1.1);
-    f.tick(1.2);
+    f.tick(1.4);
+    f.tick(1.5);
     CHECK(f.call(1).back() == json{{"click", 1}});
 }
 
 // (앱으로서 설명) 일반 캐릭터 초상화만 어두워지면 Enter 없이 포만감 시퀀스만 보낸다.
-TEST_CASE("darkened member portrait feeds without pressing enter") {
+TEST_CASE("missing red member HP feeds without pressing enter") {
     HuntFixture f;
     auto& hunter = f.engine.hunter();
-    with_baseline(hunter);
-    hunter.portraits = portraits_of({180, 85, 120});
+    after_initial_feed(hunter);
+    hunter.portraits = portraits_of({true, false, true});
     f.tick(1);
+    REQUIRE(f.calls() == 0);
+    CHECK_FALSE(hunter.awaiting_portraits(1.2));
+    REQUIRE(hunter.awaiting_portraits(1.3));
+    hunter.portraits = portraits_of({true, false, true});
+    f.tick(1.3);
     CHECK(f.call(0) == hunter.satiety_sequence());
 }
 
-// (앱으로서 설명) 모두 기준만큼 밝으면 아무 입력 없이 확인을 끝내고 우클릭으로 넘어간다.
-TEST_CASE("bright portraits end the check and continue clicking") {
+// (앱으로서 설명) 모두 HP 바 1/3이 빨강이면 아무 입력 없이 확인을 끝내고 우클릭으로 넘어간다.
+TEST_CASE("red HP bars end the check and continue clicking") {
     HuntFixture f;
     auto& hunter = f.engine.hunter();
-    with_baseline(hunter);
-    hunter.portraits = portraits_of({175, 165, 110});
+    after_initial_feed(hunter);
+    hunter.portraits = kAllAlive;
     f.tick(1);
     CHECK_FALSE(hunter.checking_portraits);
     REQUIRE(f.calls() == 1);
     CHECK(f.call(0).back() == json{{"click", 1}});
 }
 
-// (앱으로서 설명) 기준의 80% 아래로 떨어진 칸만 사망이고, 기준이 낮은 칸·지금 안 보이는 칸은 판정하지 않는다.
-TEST_CASE("darkened portraits compare each slot with its own baseline") {
-    const auto baseline = portraits_of({200, 100, 20, 150, std::nullopt});
-    CHECK(darkened_portraits(baseline, portraits_of({161, 79, 5, std::nullopt, 5})) == std::vector<int>{1});
-    CHECK(darkened_portraits(baseline, portraits_of({159, 80, 5, 150, 5})) == std::vector<int>{0});
-    CHECK(darkened_portraits(baseline, baseline).empty());
-}
-
-// (앱으로서 설명) 자동 사냥을 다시 켜면 이전 기준을 버리고 포만감부터 다시 시작한다.
-TEST_CASE("activation drops the portrait baseline") {
+TEST_CASE("an isolated low HP reading does not run recovery") {
     HuntFixture f;
     auto& hunter = f.engine.hunter();
-    with_baseline(hunter);
-    hunter.baseline_fed = true;
+    after_initial_feed(hunter);
+    hunter.portraits = portraits_of({true, false, true});
+    f.tick(1);
+    REQUIRE(f.calls() == 0);
+    hunter.portraits = portraits_of({true, true, false});
+    f.tick(1.3);
+    CHECK_FALSE(hunter.checking_portraits);
+    REQUIRE(f.calls() == 1);
+    CHECK(f.call(0).back() == json{{"click", 1}});
+}
+
+TEST_CASE("activation schedules the initial feed again") {
+    HuntFixture f;
+    auto& hunter = f.engine.hunter();
+    after_initial_feed(hunter);
     hunter.activate(0);
-    CHECK_FALSE(hunter.portrait_baseline);
-    CHECK_FALSE(hunter.baseline_fed);
+    CHECK_FALSE(hunter.initial_feed_done);
 }
 
 // (앱으로서 설명) 사냥 우클릭이 실행 중일 때 수동 시퀀스는 거부되지 않고, 우클릭만 취소한 뒤 그 결과가 오자마자 실행된다.
@@ -584,7 +596,7 @@ TEST_CASE("hunter uses the edited combat setup sequence from input settings") {
     auto& hunter = f.engine.hunter();
     f.engine.input_settings().sequences[common::InputKind::CombatSetup] = json::array({json{{"keyboard", "g"}}});
     hunter.request_portraits(0);
-    hunter.baseline_fed = true;
+    hunter.initial_feed_done = true;
     hunter.portraits = msg::PortraitReading{};
 
     f.tick(1);

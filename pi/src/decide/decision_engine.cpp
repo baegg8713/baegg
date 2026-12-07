@@ -162,8 +162,14 @@ DecisionEngine::DecisionEngine(bus::Bus& bus, std::shared_ptr<Random> random)
     bus_.subscribe<msg::StateChanged>([this](const msg::StateChanged& m) { on_state_changed(m); });
     bus_.subscribe<msg::CharacterOrMapChanged>([this](const msg::CharacterOrMapChanged& m) { on_character_or_map_changed(m); });
     bus_.subscribe<msg::BattleEnded>([this](const msg::BattleEnded& m) { deferred_.push_back(m); });  // (개발지식을 위한 설명) 바로 처리하지 않고 deferred_ 에 쌓는다. variant 로 암시적 변환되어 들어간다.
-    bus_.subscribe<msg::BattleRejected>([this](const msg::BattleRejected& m) { deferred_.push_back(m); });
+    bus_.subscribe<msg::BattleRejected>([this](const msg::BattleRejected& m) {
+        if (m.code == 14 && rejection_shuffle_branch_) return;
+        if (m.code == 14) bus_.publish(msg::SaveRecentPackets{});
+        deferred_.push_back(m);
+    });
     bus_.subscribe<msg::RejectionNoticeSeen>([this](const msg::RejectionNoticeSeen& m) { deferred_.push_back(m); });
+    bus_.subscribe<msg::ToggleShuffle>([this](const msg::ToggleShuffle&) { toggle_shuffle(); });
+    bus_.subscribe<msg::ShuffleFinished>([this](const msg::ShuffleFinished& m) { finish_shuffle_tracking(m); });
     bus_.subscribe<msg::FrameReading>([this](const msg::FrameReading& m) { on_frame_reading(m); });
     bus_.subscribe<msg::FeedStatus>([this](const msg::FeedStatus& m) { on_feed_status(m); });
     bus_.subscribe<msg::SequenceFinished>([this](const msg::SequenceFinished& m) { on_sequence_finished(m); });
@@ -189,6 +195,7 @@ DecisionEngine::DecisionEngine(bus::Bus& bus, std::shared_ptr<Random> random)
     bus_.subscribe<msg::MobileCommand>([this](const msg::MobileCommand& m) {
         reply(m.request_id, [&]() -> std::string {
             if (closing_) throw DecisionError("앱 종료 중입니다.");
+            if (shuffle_phase_ != ShufflePhase::Idle) throw DecisionError("셔플 처리 중입니다.");
             using Action = msg::MobileCommand::Action;
             if (m.action == Action::Begin) {
                 if (!mobile_manual_) {
@@ -201,6 +208,19 @@ DecisionEngine::DecisionEngine(bus::Bus& bus, std::shared_ptr<Random> random)
                     }
                     log("휴대폰 버튼 입력 시작 · 자동 입력 중지");
                 }
+            } else if (m.action == Action::HuntOn) {
+                if (!hunter_.enabled) start_hunting(hunter_.min_satiety);
+                mobile_manual_ = false;
+            } else if (m.action == Action::HuntOff) {
+                hunt_manually_stopped_ = true;
+                login_hunt_pending_ = resume_hunting_after_rejection_ = false;
+                hunter_.stop();
+            } else if (m.action == Action::Reconnect) {
+                if (reconnect_phase_ != ReconnectPhase::Idle) throw DecisionError("재접속 진행 중입니다.");
+                if (rejection_workflow_active_ || arbiter_.manual_running())
+                    throw DecisionError("현재 입력 처리가 끝난 뒤 실행하세요.");
+                start_reconnect();
+                mobile_manual_ = hunt_manually_stopped_ = login_hunt_pending_ = false;
             } else if (m.action == Action::End) {
                 if (mobile_manual_) {
                     stop_inputs_from_ui();
@@ -211,8 +231,7 @@ DecisionEngine::DecisionEngine(bus::Bus& bus, std::shared_ptr<Random> random)
                     log("휴대폰 버튼 입력 종료 · 자동 우클릭 활성화");
                 }
             } else {
-                if (!mobile_manual_) throw DecisionError("먼저 버튼 입력을 시작하세요.");
-                run_sequence(m.steps, common::InputKind::Manual);
+                run_sequence(m.steps, common::InputKind::Manual, true);
             }
             return {};
         });
@@ -233,7 +252,7 @@ DecisionEngine::DecisionEngine(bus::Bus& bus, std::shared_ptr<Random> random)
     });
     bus_.subscribe<msg::TestRejection14>([this](const msg::TestRejection14& m) {
         reply(m.request_id, [&] {
-            if (closing_ || rejection_workflow_active_) throw DecisionError("거절 처리를 시작할 수 없습니다.");
+            if (shuffle_phase_ != ShufflePhase::Idle || closing_ || rejection_workflow_active_) throw DecisionError("거절 처리를 시작할 수 없습니다.");
             log("14번 거절 테스트 · 로컬 이벤트");
             handle_rejected(msg::BattleRejected{14, now_wall(), now_mono()});
             return std::string();
@@ -328,7 +347,7 @@ DecisionEngine::DecisionEngine(bus::Bus& bus, std::shared_ptr<Random> random)
     });
     bus_.subscribe<msg::RunSequence>([this](const msg::RunSequence& m) {
         reply(m.request_id, [&] {
-            run_sequence(m.steps, common::InputKind::Manual);
+            run_sequence(m.steps, common::InputKind::Manual, true);
             return std::string();
         });
     });
@@ -452,9 +471,9 @@ void DecisionEngine::on_state_changed(const msg::StateChanged& message) {
     if (!message.snapshot) return;
     const auto previous = snapshot_;  // (언어/문법 설명) const auto previous = snapshot_; shared_ptr 복사(참조 카운트 +1)로 이전 스냅숏을 비교용으로 잡아 둔다.
     snapshot_ = message.snapshot;
-    if (snapshot_->battle || previous->session != snapshot_->session ||
+    if (snapshot_->battle || snapshot_->waiting_since || previous->session != snapshot_->session ||
         previous->player != snapshot_->player || previous->capture_epoch != snapshot_->capture_epoch) {
-        battle_expected_since_.reset();
+        field_without_click_since_.reset();
         battle_delay_reported_ = false;
     }
     if (hunter_.enabled && ((previous->checking_whisper && !snapshot_->checking_whisper) ||
@@ -472,7 +491,7 @@ void DecisionEngine::on_state_changed(const msg::StateChanged& message) {
         reconnect_due_ = now_mono() + reconnect_settings_.interval_seconds;
         login_hunt_pending_ = true;
         login_tab_pending_ = true;
-        hunter_.reset_portrait_baseline();
+        hunter_.reset_portrait_setup();
         hunter_.last_clicked_type.reset();
         log("게임 접속 · 전투 집계 시작");
     }
@@ -486,6 +505,7 @@ void DecisionEngine::on_state_changed(const msg::StateChanged& message) {
             log("캡처 종료");
         }
     } else if (cause.source == msg::StateCause::Source::Connection && snapshot_->connection_closed) {
+        if (!previous->connection_closed) bus_.publish(msg::SaveRecentPackets{});
         if (reconnect_phase_ == ReconnectPhase::Idle) stop_inputs_from_ui();
         cancel_corner();
         log("게임 TCP 연결 종료");
@@ -516,7 +536,7 @@ void DecisionEngine::on_character_or_map_changed(const msg::CharacterOrMapChange
  *   std::get_if<T>(&variant): 지금 담긴 타입이 T 면 그 포인터, 아니면 nullptr. if 의 초기화문에서 선언과 검사를 함께 한다.
  */
 void DecisionEngine::flush_deferred() {
-    if (deferred_.empty()) return;
+    if (shuffle_phase_ != ShufflePhase::Idle || deferred_.empty()) return;
     auto events = std::move(deferred_);
     deferred_.clear();
     // Python apply_record 순서: 거절 14 → 0x30DE 기록 → 종료 판정.
@@ -560,6 +580,19 @@ void DecisionEngine::on_reason_frame_processed(const msg::ReasonFrameProcessed& 
         finish_rejection_workflow("전투 거절 14 처리 실패 · " + result.error);
         return;
     }
+    if (result.start_shuffle) {
+        rejection_recording_ = result.recording_id;
+        rejection_record_until_ = now_mono() + kRejectionRecordSeconds;
+        VideoInput recording;
+        recording.recording = rejection_recording_;
+        recording.record_until = rejection_record_until_;
+        if (auto policy = video_.update(recording)) bus_.publish(*policy);
+        log("14번 공지 · 20 FPS로 18초 저장 · logs/video_rx/rejection_" +
+            std::to_string(result.recording_id));
+        rejection_shuffle_branch_ = true;
+        if (shuffle_phase_ == ShufflePhase::Idle) start_shuffle();
+        return;
+    }
     if (!result.error.empty()) log("전투 거절 14 사진 후처리 경고 · " + result.error);
     log("전투 거절 14 사진·후처리·공지글 준비 완료 · 게임 공지 준비");
     // 저장 adapter 가 사진 저장, 사진 후처리, 카페 공지글 스크립트를 순서대로 마친 뒤 이 메시지를 보낸다.
@@ -594,7 +627,8 @@ void DecisionEngine::advance_rejection_workflow() {
         return;
     }
 
-    if (!rejection_postprocess_ready_ || rejection_notification_id_) return;
+    if (rejection_notification_id_) return;
+    if (!rejection_postprocess_ready_) return;
     rejection_postprocess_ready_ = false;
 
     try {
@@ -610,7 +644,7 @@ void DecisionEngine::advance_rejection_workflow() {
         const auto id = request_input(common::InputKind::RejectionNotice, steps, jitter);
         if (!id) throw DecisionError("다른 시퀀스 실행 중입니다.");
         rejection_notification_id_ = *id;
-        log("전투 거절 14 공지 시퀀스 실행 시작");
+        log("14번 공지 시퀀스 실행 시작");
     } catch (const std::exception& error) {
         finish_rejection_workflow(std::string("공지 시퀀스 준비 실패 · ") + error.what());
     }
@@ -618,6 +652,7 @@ void DecisionEngine::advance_rejection_workflow() {
 
 void DecisionEngine::finish_rejection_workflow(const std::string& result) {
     const bool resume = resume_hunting_after_rejection_;
+    rejection_shuffle_branch_ = false;
     rejection_workflow_active_ = false;
     rejection_capture_move_due_ = false;
     rejection_postprocess_ready_ = false;
@@ -636,25 +671,20 @@ void DecisionEngine::finish_rejection_workflow(const std::string& result) {
     }
 }
 
-// (앱으로서 설명) C2S 0x30DE(전투 불가 공지) 를 보면 20초 동안 20 FPS 로 화면을 요청해 영상으로 저장하게 한다(logs/video_rx/rejection_<ID>/). 기록 ID 는 지금 시각(ns).
+// 0x30DE는 알림과 로그만 남긴다.
 void DecisionEngine::handle_rejection_notice(const msg::RejectionNoticeSeen& message) {
     bus_.publish(msg::RejectionAlarm{"0x30DE 전투 거부(" + std::to_string(message.first) + "," + std::to_string(message.second) + ")"});
     battle_delay_reported_ = true;
     log("0x30DE [전투 거부(" + std::to_string(message.first) + "," + std::to_string(message.second) + ")]");
-    // 진행 중인 구간에 온 신호는 같은 기록에 포함한다.
-    const double now = now_mono();
-    if (!rejection_recording_ || now >= rejection_record_until_) {
-        rejection_recording_ = tick_.now_wall_ns;
-        rejection_record_until_ = now + kRejectionRecordSeconds;
-        log("전투 불가 패킷 · " + std::to_string(kRejectionRecordFps) + " FPS로 " +
-            std::to_string(static_cast<int>(kRejectionRecordSeconds)) + "초 저장 · logs/video_rx/rejection_" +
-            std::to_string(*rejection_recording_));
-    }
+
 }
 
 // (앱으로서 설명) 전투 종료 판정 로그를 남기고, 지금 진단 기록 중인 전투면 trace.jsonl 에 battle_end_packet 을 기록한다.
 void DecisionEngine::handle_battle_ended(const msg::BattleEnded& message) {
-    if (hunter_.enabled) hunter_.request_portraits(now_mono());
+    if (hunter_.enabled) {
+        hunter_.request_portraits(now_mono());
+        hunter_.field_coordinates_after = message.packet_time;
+    }
     char opcode[16] = "";  // (언어/문법 설명) char 배열을 snprintf 로 채우는 C 스타일 서식. sizeof opcode 는 배열 크기(16)로, 넘침을 막는다. %04X 는 4자리 대문자 16진수.
     if (message.opcode) std::snprintf(opcode, sizeof opcode, "0x%04X", *message.opcode);
     const std::string evidence = message.opcode ? std::string(opcode) : message.source;
@@ -706,6 +736,13 @@ void DecisionEngine::on_frame_reading(const msg::FrameReading& reading) {
 
 // (앱으로서 설명) 노트북 화면 송신기 연결 상태 변화. 연결이 끊기면 지난 판독 결과를 버려 오래된 화면으로 판단하지 않게 한다.
 void DecisionEngine::on_feed_status(const msg::FeedStatus& status) {
+    if (status.connection < feed_connection_) return;
+    feed_connected_ = status.connected;
+    if (!feed_connected_) {
+        if (shuffle_phase_ == ShufflePhase::Stopping) end_shuffle("셔플 중지");
+        else if (shuffle_phase_ == ShufflePhase::Tracking || shuffle_phase_ == ShufflePhase::Draining)
+            fail_shuffle("노트북 화면 연결 끊김");
+    }
     feed_status_ = status.text;
     feed_connection_ = std::max(feed_connection_, status.connection);
     // 연결이 끊기면 오래된 화면으로 판단을 계속하지 않게 이전 결과를 버린다.
@@ -728,6 +765,7 @@ void DecisionEngine::on_sequence_finished(const msg::SequenceFinished& finished)
     if (arbiter_.active && arbiter_.active->id == finished.id) {
         // HID 가 비었다. 앞 입력의 취소를 기다리던 선점 입력이 있으면 바로 이어서 낸다(오래 기다렸으면 버린다).
         arbiter_.active.reset();
+        idle_cancel_id_.reset();
         if (arbiter_.pending) {
             if (now_mono() - arbiter_.pending->queued_at > kPendingInputMaxSeconds) {
                 drop_pending("선점 입력 대기 시간 초과");
@@ -749,9 +787,17 @@ void DecisionEngine::on_sequence_finished(const msg::SequenceFinished& finished)
         }
     }
     arbiter_.deliver(finished.id, finished.result);
-    if (hunter_.deliver(finished.id, finished.result) && hunter_.target_id && finished.result.ok() &&
-        !battle_expected_since_ && !snapshot_->battle && hunter_.enabled) {
-        battle_expected_since_ = now_mono();
+    if (shuffle_phase_ == ShufflePhase::Result && finished.id == shuffle_input_id_) {
+        shuffle_input_id_ = 0;
+        if (finished.result.ok() || shuffle_cancelled_) {
+            end_shuffle(finished.result.ok() ? "셔플 결과 시퀀스 완료" : "셔플 결과 시퀀스 중지");
+        } else {
+            fail_shuffle("결과 시퀀스 실패 · " + std::string(msg::status_text(finished.result.status)));
+        }
+    }
+    if (hunter_.deliver(finished.id, finished.result) && hunter_.target_id && finished.result.ok()) {
+        field_without_click_since_.reset();
+        battle_delay_reported_ = false;
     }
     if (finished.id == reconnect_id_ &&
         (reconnect_phase_ == ReconnectPhase::Logout || reconnect_phase_ == ReconnectPhase::Login)) {
@@ -781,9 +827,10 @@ void DecisionEngine::on_sequence_finished(const msg::SequenceFinished& finished)
         }
     }
     if (rejection_notification_id_ && finished.id == *rejection_notification_id_) {
+        const std::string label = "전투 거절 14 공지";
         const std::string result = finished.result.ok()
-                                       ? "전투 거절 14 공지 완료"
-                                       : "전투 거절 14 공지 실패 · " +
+                                       ? label + " 완료"
+                                       : label + " 실패 · " +
                                              (finished.result.error.empty() ? std::string(msg::status_text(finished.result.status))
                                                                             : finished.result.error);
         finish_rejection_workflow(result);
@@ -938,6 +985,7 @@ void DecisionEngine::save_corner_records() {
  *   Hunter 를 켠다. 거절 14 로 멈춘 상태였다면 여기서 풀고 상태 계층에 AcknowledgeRejection 을 보낸다.
  */
 void DecisionEngine::start_hunting(int min_satiety) {
+    if (shuffle_phase_ != ShufflePhase::Idle) throw DecisionError("셔플 처리 중입니다.");
     if (reconnect_phase_ != ReconnectPhase::Idle) throw DecisionError("재접속 진행 중입니다.");
     if (rejection_workflow_active_) throw DecisionError("전투 거절 14 사진·공지 처리가 끝날 때까지 기다리세요.");
     if (closing_ || !snapshot_->capturing) throw DecisionError("캡처를 먼저 시작하세요.");
@@ -974,9 +1022,10 @@ void DecisionEngine::stop_inputs() {
 }
 
 void DecisionEngine::stop_inputs_from_ui() {
-    stop_reconnect("입력 중단");
-    // 거절 처리 도중 사용자가 직접 정지했다면 처리 완료 뒤 자동으로 다시 켜지 않는다.
     resume_hunting_after_rejection_ = false;
+    stop_shuffle();
+    stop_reconnect("입력 중단");
+
     stop_inputs();
     hunting_reason_ = "입력 중단";
 }
@@ -1018,6 +1067,7 @@ void DecisionEngine::finish_login_session() {
  *   → finish_corner(도착 좌표 저장) 를 여러 번 → apply_corner(기록들로 ScreenMapping 계산·저장). 자세한 수학은 corner_calibration.cpp.
  */
 void DecisionEngine::start_corner() {
+    if (shuffle_phase_ != ShufflePhase::Idle) throw DecisionError("셔플 처리 중입니다.");
     if (!snapshot_->capturing) throw DecisionError("실시간 캡처를 먼저 시작하세요.");
     if (arbiter_.manual_running()) throw DecisionError("시퀀스를 먼저 중단하세요.");
     const auto* own = snapshot_->own();
@@ -1033,18 +1083,21 @@ void DecisionEngine::finish_corner() {
 }
 
 void DecisionEngine::apply_corner() {
+    if (shuffle_phase_ != ShufflePhase::Idle) throw DecisionError("셔플 처리 중입니다.");
     stop_inputs();
     corner_.apply(mapping_);
     save_mapping();
 }
 
 void DecisionEngine::set_click_offset(double offset) {
+    if (shuffle_phase_ != ShufflePhase::Idle) throw DecisionError("셔플 처리 중입니다.");
     stop_inputs();
     mapping_.y_offset = offset;
     save_mapping();
 }
 
 void DecisionEngine::reset_mapping() {
+    if (shuffle_phase_ != ShufflePhase::Idle) throw DecisionError("셔플 처리 중입니다.");
     corner_.cancel();
     stop_inputs();
     mapping_ = ScreenMapping{};
@@ -1073,7 +1126,7 @@ void DecisionEngine::preview_target(std::uint16_t ident) {
  *   InputArbiter::check_run 으로 지금 실행해도 되는지·시퀀스가 유효한지 확인 → 새 id → SubmitSequence 발행 → manual 칸 차지.
  * (개발지식을 위한 설명) 단일 진입점(single entry point): 입력 제출 조건 검사를 한 곳에 모아 우회 경로가 생기지 않게 한다.
  */
-std::int64_t DecisionEngine::run_sequence(const json& steps, common::InputKind kind) {
+std::int64_t DecisionEngine::run_sequence(const json& steps, common::InputKind kind, bool allow_during_hunt) {
     if (reconnect_phase_ != ReconnectPhase::Idle)
         throw DecisionError("재접속 진행 중입니다.");
     const bool battle = owner_of(kind) == msg::InputOwner::Battle;
@@ -1081,7 +1134,7 @@ std::int64_t DecisionEngine::run_sequence(const json& steps, common::InputKind k
     conditions.closing = closing_;
     conditions.rejection_paused = rejection_paused_;
     conditions.corner_active = corner_.active();
-    conditions.hunter_enabled = hunter_.enabled;
+    conditions.hunter_enabled = hunter_.enabled && !allow_during_hunt;
     conditions.ble = ble_;
     conditions.world_battle = snapshot_->battle;
     const bool jitter = arbiter_.check_run(conditions, steps, battle);
@@ -1092,6 +1145,9 @@ std::int64_t DecisionEngine::run_sequence(const json& steps, common::InputKind k
 }
 
 std::optional<std::int64_t> DecisionEngine::request_input(common::InputKind kind, const json& steps, bool jitter) {
+    if (shuffle_phase_ != ShufflePhase::Idle) return std::nullopt;
+    if (arbiter_.active && (arbiter_.active->kind == common::InputKind::IdleRecovery ||
+                            arbiter_.active->id == idle_cancel_id_)) return std::nullopt;
     const int priority = input_settings_.priority(kind);
     const Admission admission = arbiter_.admit(priority);
     if (admission == Admission::Rejected) return std::nullopt;
@@ -1136,6 +1192,89 @@ void DecisionEngine::cancel_input(std::int64_t id) {
     else if (arbiter_.pending && arbiter_.pending->id == id) drop_pending("실행 전 취소");
 }
 
+void DecisionEngine::toggle_shuffle() {
+    if (closing_) return;
+    if (shuffle_phase_ != ShufflePhase::Idle && shuffle_phase_ != ShufflePhase::Failed) {
+        if (shuffle_phase_ == ShufflePhase::Result) log("셔플 결과 시퀀스 실행 중");
+        else stop_shuffle();
+        return;
+    }
+    if (!feed_connected_) { log("셔플 · 노트북 화면을 먼저 연결하세요"); return; }
+    start_shuffle();
+}
+
+void DecisionEngine::start_shuffle() {
+    if (!feed_connected_) { fail_shuffle("노트북 화면 연결 끊김"); return; }
+    ++shuffle_round_;
+    shuffle_cancelled_ = false;
+    shuffle_phase_ = ShufflePhase::Draining;
+    cancel_all_inputs();
+    log("셔플 · 다른 입력 일시 정지");
+    start_shuffle_when_ready();
+}
+
+void DecisionEngine::start_shuffle_when_ready() {
+    if (shuffle_phase_ != ShufflePhase::Draining || arbiter_.active) return;
+    shuffle_phase_ = ShufflePhase::Tracking;
+    bus_.publish(msg::ShuffleControl{shuffle_round_, true});
+}
+
+void DecisionEngine::stop_shuffle() {
+    switch (shuffle_phase_) {
+    case ShufflePhase::Tracking:
+        shuffle_phase_ = ShufflePhase::Stopping;
+        bus_.publish(msg::ShuffleControl{shuffle_round_, false});
+        break;
+    case ShufflePhase::Result:
+        shuffle_cancelled_ = true;
+        cancel_input(shuffle_input_id_);
+        break;
+    case ShufflePhase::Draining:
+    case ShufflePhase::Failed:
+        end_shuffle("셔플 중지");
+        break;
+    default:
+        break;
+    }
+}
+
+void DecisionEngine::end_shuffle(const std::string& message) {
+    shuffle_phase_ = ShufflePhase::Idle;
+    if (rejection_shuffle_branch_) finish_rejection_workflow(message);
+    else log(message);
+}
+
+void DecisionEngine::fail_shuffle(const std::string& error) {
+    shuffle_phase_ = ShufflePhase::Failed;
+    log("셔플 실패 · " + error + " · 입력 정지 유지 · 셔플 버튼으로 재시도");
+}
+
+void DecisionEngine::finish_shuffle_tracking(const msg::ShuffleFinished& result) {
+    if (result.round != shuffle_round_) return;
+    if (shuffle_phase_ == ShufflePhase::Stopping) {
+        end_shuffle("셔플 중지");
+        return;
+    }
+    if (shuffle_phase_ != ShufflePhase::Tracking) return;
+    if (result.answer < 1 || result.answer > 5) { fail_shuffle(result.error); return; }
+    const std::string file = "result" + std::to_string(result.answer) + ".json";
+    try {
+        if (!read_sequence_) throw DecisionError("시퀀스 파일 읽기 미설정");
+        const auto steps = read_sequence_(common::resolve_reconnect_path(reconnect_base_, file));
+        RunConditions conditions;
+        conditions.ble = ble_;
+        conditions.world_battle = snapshot_->battle;
+        const bool jitter = arbiter_.check_run(conditions, steps, false);
+        shuffle_input_id_ = arbiter_.next_id();
+        shuffle_phase_ = ShufflePhase::Result;
+        submit_input({shuffle_input_id_, msg::InputOwner::Manual, common::InputKind::Manual,
+                      input_settings_.priority(common::InputKind::Manual), steps, jitter, now_mono()});
+        log("셔플 결과 " + std::to_string(result.answer) + "번 · " + file + " 실행");
+    } catch (const std::exception& error) {
+        fail_shuffle(file + " · " + error.what());
+    }
+}
+
 void DecisionEngine::cancel_all_inputs() {
     drop_pending("실행 전 취소");
     if (arbiter_.active) bus_.publish(msg::CancelSequence{arbiter_.active->id});
@@ -1151,6 +1290,14 @@ void DecisionEngine::cancel_all_inputs() {
  */
 void DecisionEngine::on_tick(const msg::Tick& tick) {
     tick_ = tick;
+    if (shuffle_phase_ != ShufflePhase::Idle) {
+        start_shuffle_when_ready();
+        if (!last_view_mono_ || now_mono() - *last_view_mono_ >= 0.1) {
+            last_view_mono_ = now_mono();
+            publish_view();
+        }
+        return;
+    }
     flush_deferred();
     while (!reason_frame_deadlines_.empty() && reason_frame_deadlines_.front() <= tick.now_mono) {
         reason_frame_deadlines_.pop_front();
@@ -1205,7 +1352,7 @@ void DecisionEngine::apply_reconnect_settings(common::ReconnectSettings settings
 }
 
 std::string DecisionEngine::reconnect_status() const {
-    if (!reconnect_settings_.enabled) return "재접속 꺼짐";
+    if (!reconnect_settings_.enabled && reconnect_phase_ == ReconnectPhase::Idle) return "재접속 꺼짐";
     switch (reconnect_phase_) {
         case ReconnectPhase::Idle: {
             if (!login_started_) return "재접속 · 게임 접속 대기";
@@ -1228,6 +1375,15 @@ void DecisionEngine::stop_reconnect(const std::string& reason) {
     login_hunt_pending_ = false;
     reconnect_due_ = now_mono() + reconnect_settings_.interval_seconds;
     log("재접속 중단 · " + reason);
+}
+
+void DecisionEngine::start_reconnect() {
+    if (!read_sequence_) throw DecisionError("재접속 시퀀스를 읽을 수 없습니다.");
+    const auto steps = read_sequence_(reconnect_paths()[0]);
+    reconnect_id_ = run_sequence(steps, common::InputKind::Reconnect, true);
+    hunter_.stop();
+    reconnect_phase_ = ReconnectPhase::Logout;
+    log("재접속 시퀀스 1 시작");
 }
 
 void DecisionEngine::advance_reconnect() {
@@ -1258,10 +1414,7 @@ void DecisionEngine::advance_reconnect() {
         } else if (reconnect_phase_ == ReconnectPhase::Idle && login_started_ && hunter_.enabled &&
                    snapshot_->field_confirmed && !snapshot_->battle && !snapshot_->waiting_since &&
                    !snapshot_->dead && !snapshot_->checking_whisper && now_mono() >= reconnect_due_) {
-            hunter_.stop();
-            reconnect_id_ = run_sequence(read(0), common::InputKind::Reconnect);
-            reconnect_phase_ = ReconnectPhase::Logout;
-            log("재접속 시퀀스 1 시작");
+            start_reconnect();
         } else return;
     } catch (const std::exception& error) {
         reconnect_due_ = now_mono() + reconnect_settings_.interval_seconds;
@@ -1272,19 +1425,31 @@ void DecisionEngine::advance_reconnect() {
 
 void DecisionEngine::advance() {
     if (!snapshot_->capturing || snapshot_->connection_closed || snapshot_->battle || mobile_manual_ ||
-        (!snapshot_->waiting_since && !hunter_.enabled)) {
-        battle_expected_since_.reset();
+        snapshot_->waiting_since || !hunter_.enabled || !snapshot_->field_confirmed || !snapshot_->player ||
+        snapshot_->dead || snapshot_->checking_whisper || now_mono() < snapshot_->ended_until_mono) {
+        field_without_click_since_.reset();
         battle_delay_reported_ = false;
-    } else if (snapshot_->waiting_since || battle_expected_since_) {
-        if (!battle_expected_since_) battle_expected_since_ = now_mono();
-        if (!battle_delay_reported_ && now_mono() - *battle_expected_since_ >= 8) {
+    } else {
+        if (!field_without_click_since_) field_without_click_since_ = now_mono();
+        if (!battle_delay_reported_ && now_mono() - *field_without_click_since_ >= 10) {
             battle_delay_reported_ = true;
-            const std::string detail = "교전 시도 후 8초간 전투 진입 미확인";
+            const std::string detail = "자동 사냥 중 10초간 대상 우클릭 없음";
             log(detail);
             bus_.publish(msg::RejectionAlarm{detail});
         }
     }
-    advance_reconnect();
+    const bool recovery_due = !hunter_.checking_portraits && !closing_ && !mobile_manual_ && !rejection_paused_ &&
+        reconnect_phase_ == ReconnectPhase::Idle && ble_.absolute_mouse && ble_.keyboard &&
+        hunter_.idle_recovery_due(*snapshot_, now_mono());
+    const bool recovering = arbiter_.active && arbiter_.active->kind == common::InputKind::IdleRecovery;
+    if (recovery_due && arbiter_.active && !recovering) {
+        if (idle_cancel_id_ != arbiter_.active->id) {
+            idle_cancel_id_ = arbiter_.active->id;
+            cancel_all_inputs();
+        }
+        return;  // HID 취소·키 해제 완료 뒤 복구 입력을 제출한다.
+    }
+    if (!recovery_due && !recovering) advance_reconnect();
     if (login_hunt_pending_ && !hunt_manually_stopped_ && !closing_ && !rejection_workflow_active_ &&
         reconnect_phase_ == ReconnectPhase::Idle && snapshot_->field_confirmed && !snapshot_->battle &&
         snapshot_->capturing && !snapshot_->connection_closed && !corner_.active() &&
@@ -1599,6 +1764,14 @@ void DecisionEngine::publish_view() {
     msg::UiView view;
     view.stage = shown_.text();
     view.reason = shown_.reason;
+    switch (shuffle_phase_) {
+    case ShufflePhase::Draining: view.reason = "셔플 · 기존 입력 종료 대기"; break;
+    case ShufflePhase::Tracking: view.reason = "셔플 추적 중 · 다른 입력 정지"; break;
+    case ShufflePhase::Stopping: view.reason = "셔플 중지 중"; break;
+    case ShufflePhase::Result: view.reason = "셔플 결과 시퀀스 실행 중"; break;
+    case ShufflePhase::Failed: view.reason = "셔플 실패 · 입력 정지 · 셔플 버튼으로 재시도"; break;
+    case ShufflePhase::Idle: break;
+    }
     view.battle_detail = battle_detail_;
     view.rejection_tag = rejection_notice_tag(state, now_mono());
     view.feed_status = feed_status_;

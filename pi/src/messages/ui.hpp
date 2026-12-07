@@ -71,7 +71,7 @@ struct StopInputs { std::uint64_t request_id = 0; };
 struct TestRejection14 { std::uint64_t request_id = 0; };
 struct RejectionAlarm { std::string text; };
 struct MobileCommand {
-    enum class Action { Begin, End, Sequence };
+    enum class Action { Begin, End, Sequence, HuntOn, HuntOff, Reconnect };
     std::uint64_t request_id;
     Action action;
     Json steps;

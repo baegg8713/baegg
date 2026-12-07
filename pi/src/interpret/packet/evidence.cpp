@@ -92,22 +92,20 @@ void PacketEvidence::observe_server(ByteView raw, Json& decoded, double stamp, s
                 request_delay_ms, decoded.value("values_raw", Json::array())};
             last_battle_request_.reset();
         }
-    } else if (kind == "short_battle_response" && decoded.value("code_raw", Json()) == 14 && event && seq &&
-               *seq == event->end_seq && stamp - event->stamp >= 0 && stamp - event->stamp <= 0.1) {
-        double response_delay_ms = py_round1((stamp - event->stamp) * 1000);
+    } else if (kind == "short_battle_response" && decoded.value("code_raw", Json()) == 14) {
         decoded["kind"] = "battle_rejection_response";
         decoded["battle_state"] = "rejected";
-        decoded["rejection_reason_candidate"] = "field_event_0x3239";
-        decoded["event_opcode"] = "0x3239";
-        decoded["event_values_raw"] = event->values_raw;
-        decoded["battle_request_to_event_ms"] = event->request_delay_ms;
-        decoded["event_to_response_ms"] = response_delay_ms;
         battle_state_ = "rejected";
-        last_battle_rejection_ = Json{{"time", stamp},
-                                     {"response_code", decoded["code_raw"]},
-                                     {"event_values_raw", event->values_raw},
-                                     {"battle_request_to_event_ms", event->request_delay_ms},
-                                     {"event_to_response_ms", response_delay_ms}};
+        Json details = {{"time", stamp}, {"response_code", 14}};
+        if (event && seq && *seq == event->end_seq && stamp - event->stamp >= 0 && stamp - event->stamp <= 0.1) {
+            const double delay_ms = py_round1((stamp - event->stamp) * 1000);
+            decoded["rejection_reason_candidate"] = "field_event_0x3239";
+            decoded["event_opcode"] = "0x3239";
+            decoded["event_values_raw"] = details["event_values_raw"] = event->values_raw;
+            decoded["battle_request_to_event_ms"] = details["battle_request_to_event_ms"] = event->request_delay_ms;
+            decoded["event_to_response_ms"] = details["event_to_response_ms"] = delay_ms;
+        }
+        last_battle_rejection_ = std::move(details);
         battle_.reset();
         counting_attacks_ = false;
         last_battle_request_.reset();

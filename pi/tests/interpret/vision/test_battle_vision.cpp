@@ -266,18 +266,22 @@ TEST_CASE("one full horizontal or vertical viewport edge identifies a unique map
     CHECK_FALSE(vision::observe_camera(roi).center);
 }
 
-TEST_CASE("field portrait strip reports per-slot brightness only for visible slots") {
-    auto frame = blank_frame();
-    auto read = [&] { return *vision::classify_decoded(frame, msg::ReadingMode::Portraits).portraits; };
-    CHECK_FALSE(read().visible());
-    // 본캐 칸(0번, 80×30, 아래 테두리 y=36)은 밝게, 2번째 칸(68×25, 아래 테두리 y=75)은 어둡게 그린다.
-    cv::rectangle(frame, cv::Rect(164, 6, 80, 30), cv::Scalar::all(200), cv::FILLED);
-    cv::rectangle(frame, cv::Rect(164, 50, 68, 25), cv::Scalar::all(100), cv::FILLED);
-    const auto reading = read();
-    CHECK(reading.visible());
-    REQUIRE(reading.brightness[0]);
-    CHECK(*reading.brightness[0] == Catch::Approx(200).margin(1));
-    REQUIRE(reading.brightness[1]);
-    CHECK(*reading.brightness[1] == Catch::Approx(100).margin(1));
-    CHECK_FALSE(reading.brightness[2]);
+TEST_CASE("portrait panel visibility and face brightness match field reference photos") {
+    const auto read = [](const std::string& name) {
+        auto frame = cv::imread(std::string(PI_SOURCE_DIR) + "/../F_image/" + name);
+        REQUIRE_FALSE(frame.empty());
+        return vision::classify_decoded(frame, msg::ReadingMode::Portraits).portraits.value();
+    };
+    CHECK_FALSE(read("비활성화.png").visible());
+    const auto baseline = read("활성화1.jpg");
+    REQUIRE(baseline.visible());
+    for (int n = 2; n <= 5; ++n) {
+        const auto current = read("활성화" + std::to_string(n) + ".jpg");
+        REQUIRE(current.visible());
+        for (int slot = 0; slot < msg::kPortraitSlots; ++slot)
+            CHECK(current.brightness[slot] > baseline.brightness[slot] * 0.9);
+    }
+    const auto dim = read("활성화_사망.png");
+    CHECK(dim.visible());
+    CHECK(dim.brightness[0] < baseline.brightness[0] * 0.6);
 }

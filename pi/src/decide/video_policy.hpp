@@ -26,10 +26,10 @@
 
 namespace pi::decide {
 
-// kRejectionRecordFps·kRejectionRecordSeconds 는 전투 불가 신호(C2S 0x30DE) 뒤 영상 저장 요청 속도와 기간입니다.
+// kRejectionRecordFps·kRejectionRecordSeconds 는 14번 공지의 어두운 픽셀 판정 뒤 영상 저장 요청 속도와 기간입니다.
 // 노트북 송신 기록과 Pi 수신 기록을 같은 구간으로 대조하려고 고정값으로 둔다.
 inline constexpr int kRejectionRecordFps = 20;
-inline constexpr double kRejectionRecordSeconds = 20;
+inline constexpr double kRejectionRecordSeconds = 18;
 
 // video_mode_known 은 UI 영상 모드 문자열이 알려진 값('자동'·'20 FPS'·'사진 한 장'·'무시')인지입니다.
 // 모르는 모드로 요청 속도를 정하지 않으려고 명령 단계에서 거른다.
@@ -38,7 +38,7 @@ bool video_mode_known(const std::string& mode);
 /*
  * (앱으로서 설명) 판단 엔진(DecisionEngine::advance_video)이 매 Tick 채워 넘기는 현재 상황입니다.
  *   mode 는 UI 의 영상 모드 선택('자동'/'20 FPS'/'사진 한 장'/'무시'), shot 은 '사진 한 장' 버튼을 누른 횟수,
- *   recording 은 전투 불가 기록 ID(0x30DE 뒤 20초 동안 있음)입니다.
+ *   recording 은 전투 불가 기록 ID(14번 공지의 어두운 픽셀 판정 뒤 18초 동안 있음)입니다.
  * (개발지식을 위한 설명) 매개변수가 많은 함수 대신 입력을 struct 하나로 묶으면(Parameter Object) 호출부에서
  *   필드 이름으로 채우게 되어 순서 실수를 막고, 테스트에서 일부만 바꿔 쓰기 쉽습니다.
  */

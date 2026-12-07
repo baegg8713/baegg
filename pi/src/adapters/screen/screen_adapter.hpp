@@ -56,6 +56,7 @@ namespace pi::adapters {
 struct ScreenOptions {
     std::string host = "10.42.1.1";
     std::uint16_t port = 9001;
+    std::string shuffle_script = "../shuffle_live.py";
 };
 
 // (언어/문법 설명) screen_detail 네임스페이스: 이 adapter 의 내부 상수지만 테스트가 볼 수 있게 헤더에 둔다.
@@ -188,6 +189,7 @@ private:
     std::string status_text_;
     std::uint64_t status_connection_ = 0;
 
+    std::optional<msg::ShuffleControl> shuffle_command_;  // protected by mutex_
     std::atomic<bool> cursor_connected_{false};
     std::int64_t frame_id_ = 0;          // 누적 요청 번호(소켓 스레드만 쓴다)
     msg::Bytes preview_;                 // 아직 보내지 않은 최신 미리보기

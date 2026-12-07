@@ -44,6 +44,8 @@ struct LogLine {
 struct ReasonFrameProcessed {
     bool ok = false;
     std::string error;
+    bool start_shuffle = false;
+    std::int64_t recording_id = 0;
 };
 
 struct HuntingSessionEnded {

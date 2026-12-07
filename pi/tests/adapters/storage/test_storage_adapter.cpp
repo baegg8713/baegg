@@ -80,9 +80,9 @@ std::vector<std::string> lines_of(const fs::path& path) {
     return lines;
 }
 
-Bytes real_jpeg() {
+Bytes real_jpeg(int brightness = 101) {
     // (언어/문법 설명) cv::Mat(행, 열, CV_8UC3, 색) 은 8비트 3채널(BGR) 이미지를 만든다. imencode 로 메모리 안에서 JPEG 로 인코딩한다.
-    cv::Mat image(8, 12, CV_8UC3, cv::Scalar(10, 200, 30));
+    cv::Mat image(8, 12, CV_8UC3, cv::Scalar::all(brightness));
     std::vector<std::uint8_t> out;
     cv::imencode(".jpg", image, out);
     return out;
@@ -395,6 +395,20 @@ TEST_CASE("Sha256 matches hashlib", "[storage]") {
 }
 
 // (앱으로서 설명) 거절 14 원인 사진을 PNG 로 저장하고 후처리 프로세스를 실행한다.
+TEST_CASE("Notice pixel at the inclusive threshold selects shuffle", "[storage]") {
+    Harness h;
+    msg::FrameReceived frame;
+    frame.reason = true;
+    frame.jpeg = msg::make_bytes(real_jpeg(100));
+    h.publish(frame);
+    REQUIRE(pump(h.bus, [&] { return h.reason_results.size() == 1; }));
+    CHECK(h.reason_results.last().start_shuffle);
+    const auto first = fs::path(h.paths.log_dir) / "video_rx/rejection_0/00000000_0.jpg";
+    REQUIRE(pump(h.bus, [&] { return fs::exists(first.parent_path() / "frames.jsonl"); }));
+    CHECK(slurp(first) == std::string(frame.jpeg->begin(), frame.jpeg->end()));
+    CHECK(h.has_log("거절 분기 픽셀 (5,1) = 100 · 셔플"));
+}
+
 TEST_CASE("Reason frame is saved as PNG and the post process runs", "[storage]") {
     Harness h;
     msg::FrameReceived frame;
@@ -407,6 +421,7 @@ TEST_CASE("Reason frame is saved as PNG and the post process runs", "[storage]")
     fs::path png = fs::path(h.paths.log_dir) / "14" / "reason.png";
     CHECK(h.has_log("전투 거절 14 사진 저장 · " + png.string()));
     cv::Mat image = cv::imread(png.string());
+    CHECK(h.has_log("거절 분기 픽셀 (5,1) = 101 · 공지"));
     CHECK(image.cols == 12);
     CHECK(image.rows == 8);
     CHECK_FALSE(fs::exists(fs::path(h.paths.log_dir) / "14" / "reason.tmp"));

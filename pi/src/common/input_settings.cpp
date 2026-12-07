@@ -39,13 +39,11 @@ json default_input_steps(InputKind kind) {
             return json::array({json{{"goto", kTargetPoint}}, json{{"wait", 80}}, json{{"click", 1}}});
         case InputKind::CombatMode: return json::array({json{{"keyboard", "a"}}});
         case InputKind::CombatSetup: return json::array({json{{"keyboard", "f"}}});
-        case InputKind::IdleRecovery:
-            return json::array({json{{"keyboard", "esc"}}, json{{"wait", 2000}}, json{{"keyboard", "esc"}},
-                                json{{"wait", 250}}});
         case InputKind::LeaderRevive: return json::array({json{{"wait", 4000}}, json{{"keyboard", "enter"}}});
         case InputKind::RejectionMove:
             return json::array({json{{"goto", {{"x", 1400}, {"y", 200}}}}, json{{"wait", 100}}});
         case InputKind::LoginTab: return json::array({json{{"keyboard", "tab"}}});
+        case InputKind::IdleRecovery:
         case InputKind::Satiety:
         case InputKind::PortraitBaseline:
         case InputKind::MemberRevive:
@@ -117,6 +115,7 @@ InputSettings InputSettings::from_json(const json& data) {
         if (!sequences.is_object()) throw std::invalid_argument("sequences 는 객체여야 합니다.");
         for (const auto& [key, value] : sequences.items()) {
             const InputKind kind = kind_by_key(key);
+            if (kind == InputKind::IdleRecovery) continue;  // 이전 버전의 Esc 복구 설정
             validate_input_steps(kind, value);
             settings.sequences[kind] = value;
         }

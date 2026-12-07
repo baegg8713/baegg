@@ -106,7 +106,10 @@ def main():
     p.add_argument('--width', type=int, default=1280, help='0 = original width')
     p.add_argument('--quality', type=int, default=80)
     p.add_argument('--window', default='Gersang')
-    p.add_argument('--desktop', action='store_true')
+    scope = p.add_mutually_exclusive_group()
+    scope.add_argument('--desktop', dest='desktop', action='store_true', help='Send the entire primary display (default)')
+    scope.add_argument('--window-only', dest='desktop', action='store_false', help='Crop to the game client')
+    p.set_defaults(desktop=True)
     p.add_argument('--test', action='store_true', help='Synthetic moving pattern (no DXcam needed)')
     a = p.parse_args()
     if not 1 <= a.fps <= 60 or not 1 <= a.quality <= 100 or a.width < 0:

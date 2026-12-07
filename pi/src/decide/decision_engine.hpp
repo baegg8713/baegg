@@ -172,7 +172,7 @@ private:
     void cancel_corner();
     // run_sequence 는 검사(check_run)를 거쳐 수동 칸의 입력을 요청하고 제출 id 를 돌려줍니다.
     // 낮은 우선순위 입력이 실행 중이면 그것을 취소하고 이어서 실행하고, 같거나 높은 입력이 있으면 DecisionError 다.
-    std::int64_t run_sequence(const nlohmann::json& steps, common::InputKind kind);
+    std::int64_t run_sequence(const nlohmann::json& steps, common::InputKind kind, bool allow_during_hunt = false);
     // request_input 은 우선순위에 따라 입력을 바로 제출하거나, 낮은 입력을 취소한 뒤 실행하도록 대기 칸에 둡니다.
     // HID 는 한 번에 하나만 실행하고 실행 중 제출은 busy 로 버려지므로, 겹침을 엔진에서 미리 풀어 높은 입력이 무시되지 않게 한다.
     // 받으면 제출 id, 받을 수 없으면(같거나 높은 입력이 있음) 비어 있다. 사냥이 아닌 입력은 수동 칸에도 기록한다.
@@ -245,6 +245,20 @@ private:
     common::InputSettings input_settings_ = common::InputSettings::defaults();
     Hunter hunter_;
     InputArbiter arbiter_;
+    std::optional<std::int64_t> idle_cancel_id_;
+    enum class ShufflePhase { Idle, Draining, Tracking, Stopping, Result, Failed };
+    ShufflePhase shuffle_phase_ = ShufflePhase::Idle;
+    std::int64_t shuffle_round_ = 0;
+    std::int64_t shuffle_input_id_ = 0;
+    bool feed_connected_ = false;
+    bool shuffle_cancelled_ = false;
+    void toggle_shuffle();
+    void start_shuffle();
+    void start_shuffle_when_ready();
+    void end_shuffle(const std::string& message);
+    void stop_shuffle();
+    void finish_shuffle_tracking(const msg::ShuffleFinished& result);
+    void fail_shuffle(const std::string& error);
     VideoPolicy video_;
     BattleTraceRecorder trace_;
     std::unique_ptr<BattleCamera> battle_camera_;
@@ -257,7 +271,7 @@ private:
     bool hunt_manually_stopped_ = false;
     bool mobile_manual_ = false;
     double mobile_view_until_ = 0;
-    std::optional<double> battle_expected_since_;
+    std::optional<double> field_without_click_since_;
     bool battle_delay_reported_ = false;
     bool login_hunt_pending_ = false;
     bool login_tab_pending_ = false;
@@ -285,6 +299,7 @@ private:
     void apply_reconnect_settings(common::ReconnectSettings settings);
     // reconnect_status 는 상단·재접속 탭에 보일 재접속 상태 문구입니다.
     std::string reconnect_status() const;
+    void start_reconnect();
     void advance_reconnect();
     void stop_reconnect(const std::string& reason);
     std::deque<double> reason_frame_deadlines_;
@@ -300,6 +315,7 @@ private:
     std::optional<std::int64_t> rejection_notification_id_;
     std::optional<BattleKey> battle_handled_;
     std::optional<std::int64_t> rejection_recording_;
+    bool rejection_shuffle_branch_ = false;
     double rejection_record_until_ = 0;
     std::optional<std::string> pattern_;
     BattleKey pattern_key_;

@@ -34,6 +34,10 @@
 
 namespace pi::msg {
 
+struct ToggleShuffle {};
+struct ShuffleControl { std::int64_t round; bool start; };
+struct ShuffleFinished { std::int64_t round; int answer; std::string error; };
+
 /*
  * (앱으로서 설명)
  *   None=판독 안 함(사진만), Pattern=전투 시작 배치(내 부대·적 부대 방향) 읽기, Camera=미니맵+체력바(조준용),
@@ -192,17 +196,11 @@ enum class RetreatOverlay { Unknown, Menu, Dialog, NoOverlay };
 // 거상 부대가 본캐 1 + 용병 11 까지라 12칸을 고정 위치로 본다.
 inline constexpr int kPortraitSlots = 12;
 
-// PortraitReading 은 초상화 판독 결과로, 칸마다 가운데 사각형의 회색조 평균 밝기(0~255)입니다. 칸이 보이지 않으면 비어 있습니다.
-// 죽은 캐릭터의 초상화는 약 절반 밝기로 어두워지는데 초상화마다 원래 밝기가 달라, 판단 계층이 칸별 기준값과 비교한다.
+// 활성 패널에서 측정한 12칸 얼굴 내부의 평균 밝기 (0..255).
 struct PortraitReading {
-    std::array<std::optional<double>, kPortraitSlots> brightness;
-    // visible 은 보이는 칸이 하나라도 있는지입니다.
-    // 초상화 패널이 꺼져 있으면 모든 칸이 비므로, F 로 켤지 정하는 기준이다.
-    bool visible() const {
-        for (const auto& slot : brightness)
-            if (slot) return true;
-        return false;
-    }
+    bool panel_visible = false;
+    std::array<double, kPortraitSlots> brightness{};
+    bool visible() const { return panel_visible; }
 };
 
 /*

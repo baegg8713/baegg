@@ -314,7 +314,7 @@ include 규칙(`tools/check_layers.cmake`, ctest `architecture_layers`): 각 디
 | `satiety_candidate` | S2C 0x1772 | 포만감 |
 | `map_transition_candidate` | S2C 0x0709 / 0x0407 | 맵 변경 |
 | `character_selection_candidate` | S2C 0x753A | 캐릭터 선택 화면 |
-| `battle_rejection_notice_candidate` | C2S 0x30DE | 전투 불가 영상 기록 |
+| `battle_rejection_notice_candidate` | C2S 0x30DE | 전투 불가 알림 |
 | `battle_rejection_response` | (교차 확인) | 거절 14 처리 |
 | `entity_id_candidate` | — | 유저-몬스터 교전 짝 |
 
@@ -462,7 +462,7 @@ A·F·정체 복구 앞부분·본캐 사망 회복 앞부분·우클릭 형태�
   2. 이동이 끝나면 `RequestReasonFrame` 을 보낸다. 화면 adapter 는 다음 요청을 이 사진으로 쓰고, 저장 adapter 가 `logs/14/reason.png` 에 원자적으로 저장한 뒤 자기 스레드에서 사진 후처리(`reason_command`, 60초 넘으면 프로세스 그룹을 SIGKILL)와 공지글 스크립트(`notice_command`, 제한 없음)를 실행하고 `ReasonFrameProcessed` 로 알린다.
   3. `RejectionNotice`(`notification_sequence`: `/home/pi/stprocess/결과.txt` 첫 줄을 `keyboard_string` `us` 로 입력)를 낸다.
   - 끝나거나 어느 단계든 실패하면 `finish_rejection_workflow` 가 차단을 풀고 `AcknowledgeRejection` 으로 상태 계층의 거부 표시도 푼 뒤, 거절 전에 사냥 중이었으면 사냥을 다시 켠다. 처리 중에는 `start_hunting` 이 거부된다.
-- C2S 0x30DE(`RejectionNoticeSeen`): 기록 ID(그때의 `now_wall_ns`)를 정하고 20초 동안 `FramePolicy.recording` 을 실어 20 FPS 로 요청한다. 화면 adapter 는 송신기가 `R` 을 지원하면 `R`+ID 로 노트북도 같은 프레임을 저장하게 하고, 저장 adapter 는 기록 구간 프레임을 `logs/video_rx/rejection_<ID>/` 에 쓴다.
+- 14번 공지 픽셀의 그레이스케일 값이 100 이하이면 판정 JPEG의 수신 시각(ns)을 기록 ID로 사용한다. 판정 JPEG를 먼저 보관하고 셔플과 동시에 18초 동안 `FramePolicy.recording` 을 실어 20 FPS 로 요청한다. 화면 adapter 는 송신기가 `R` 을 지원하면 `R`+ID 로 노트북도 같은 프레임을 저장하게 하고, 저장 adapter 는 기록 구간 프레임을 `logs/video_rx/rejection_<ID>/` 에 쓴다.
 
 ### 9.5 영상 요청 정책 (`decide/video_policy.cpp`)
 
@@ -476,7 +476,7 @@ A·F·정체 복구 앞부분·본캐 사망 회복 앞부분·우클릭 형태�
 | 전투: 배치 확정 뒤 | 10 | Camera(미니맵 + 체력바) |
 | 전투: 퇴각 중 | 10 | Retreat(미니맵 + 퇴각 창) |
 | 전투 밖: 초상화 확인 중(`Hunter::awaiting_portraits`) | 2 | Portraits(12칸 밝기) |
-| 0x30DE 뒤 20초 | 20(우선) | 위와 같음 |
+| 14번 공지 픽셀 100 이하 판정 뒤 18초 | 20(우선) | 위와 같음 |
 | 휴대폰 패널이 보는 중 | 최소 20 | 위와 같음 |
 
 영상 모드는 `SetVideoMode` 로 바꾸게 되어 있지만 지금 UI 에는 모드 선택이 없어 항상 `자동` 이다.

@@ -10,6 +10,7 @@
 #include "interpret/vision/frame_analysis.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>  // (언어/문법 설명) 정수용 std::abs
@@ -126,15 +127,6 @@ constexpr double kPortraitEdgeMin = 18;
 // 칸 간격이 소수라 반올림 위치를 한 곳에서만 계산해 테두리 검사와 색 사각형이 같은 칸을 보게 한다.
 int portrait_bottom(int slot) { return cvRound(kPortraitFirstBottom + slot * kPortraitPitch); }
 
-// portrait_center 는 slot 번째 초상화의 가운데 사각형(가로·세로 절반, 넓이 1/4)입니다.
-// 가장자리의 테두리·배경·HP바가 섞이지 않고 얼굴 그림만 보도록 가운데만 쓴다. 본캐(0번) 칸은 80×30, 나머지는 68×25 다.
-cv::Rect portrait_center(int slot) {
-    const int width = slot == 0 ? 80 : 68;
-    const int height = slot == 0 ? 30 : 25;
-    const int top = portrait_bottom(slot) - height;
-    return {kPortraitLeft + width / 4, top + height / 4, width / 2, height / 2};
-}
-
 // portrait_visible 은 slot 번째 칸의 아래 테두리가 보이는지 돌려줍니다.
 // 어두워진(사망) 초상화도 테두리는 남아, 칸이 있는지는 밝기가 아니라 테두리 대비로 정한다.
 bool portrait_visible(const cv::Mat& view, int slot) {
@@ -147,21 +139,21 @@ bool portrait_visible(const cv::Mat& view, int slot) {
     return edge >= kPortraitEdgeMin;
 }
 
-// brightness 는 사각형의 회색조(BGR → Y) 평균 밝기입니다.
-// 죽은 캐릭터의 초상화는 대화상자와 별개로 초상화만 어두워진다(F_image 활성화 → 활성화_사망 칸별 0.52~0.66배,
-// 같은 화면의 상단 메뉴는 0.98배). 그래서 생사를 밝기로 가린다.
-double brightness(const cv::Mat& view, const cv::Rect& rect) {
-    cv::Mat gray;
-    cv::cvtColor(view(rect), gray, cv::COLOR_BGR2GRAY);
-    return cv::mean(gray)[0];
-}
-
-// read_portraits 는 12칸 각각의 보임 여부와 가운데 사각형 밝기를 읽습니다.
-// 산·죽음 판정은 칸별 기준값이 있어야 하므로 여기서는 재기만 하고 판단 계층(Hunter)이 비교한다.
+// 여러 슬롯의 같은 위치에서 반복되는 테두리 대비로 패널을 확인한다.
 msg::PortraitReading read_portraits(const cv::Mat& view) {
     msg::PortraitReading reading;
-    for (int slot = 0; slot < msg::kPortraitSlots; ++slot)
-        if (portrait_visible(view, slot)) reading.brightness[slot] = brightness(view, portrait_center(slot));
+    int edges = 0;
+    for (int slot = 0; slot < msg::kPortraitSlots; ++slot) {
+        if (portrait_visible(view, slot)) ++edges;
+    }
+    reading.panel_visible = edges >= msg::kPortraitSlots / 2;
+    if (!reading.panel_visible) return reading;
+    for (int slot = 0; slot < msg::kPortraitSlots; ++slot) {
+        const int bar_width = slot == 0 ? 80 : 68;
+        const cv::Rect face(kPortraitLeft + 7, portrait_bottom(slot) - 22, bar_width - 14, 18);
+        const cv::Scalar bgr = cv::mean(view(face));
+        reading.brightness[slot] = 0.114 * bgr[0] + 0.587 * bgr[1] + 0.299 * bgr[2];
+    }
     return reading;
 }
 
@@ -238,7 +230,7 @@ FrameAnalysis classify_decoded(const cv::Mat& frame, msg::ReadingMode mode) {
     if (mode == msg::ReadingMode::Portraits && !frame.empty()) {
         cv::Mat view;
         if (is_frame_size(frame)) view = frame;
-        else if (std::abs(double(frame.cols)/frame.rows - 16.0/9.0) < 0.01)
+        else if (frame.type() == CV_8UC3 && std::abs(double(frame.cols)/frame.rows - 16.0/9.0) < 0.01)
             cv::resize(frame, view, cv::Size(1280,720), 0, 0, cv::INTER_AREA);
         else { result.detail = kResolutionReason; return result; }
         result.portraits = read_portraits(view);

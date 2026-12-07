@@ -29,6 +29,37 @@ void calibrate(EngineFixture& f) {
 
 }  // namespace
 
+TEST_CASE("shuffle owns HID until its matching result sequence finishes") {
+    EngineFixture f;
+    bus::Recorder<msg::ShuffleControl> controls{f.bus};
+    f.hid(true, true, true);
+    const json keys = json::array({json{{"keyboard", "i"}}});
+    std::string file;
+    f.engine.set_reconnect_reader([&](const std::string& path) { file = path; return keys; }, "pi");
+    f.bus.publish(msg::FeedStatus{true, "connected", 1});
+    REQUIRE(f.command(msg::RunSequence{0, keys}).ok);
+    f.bus.publish(msg::ToggleShuffle{});
+    f.tick(1);
+    CHECK(controls.messages.empty());
+    REQUIRE_FALSE(f.cancels.messages.empty());
+    f.finish(result(msg::SequenceStatus::Cancelled));
+    f.tick(2);
+    REQUIRE(controls.last().start);
+    const auto round = controls.last().round;
+    CHECK_FALSE(f.command(msg::RunSequence{0, keys}).ok);
+    f.bus.publish(msg::ShuffleFinished{round + 1, 1, ""});
+    f.tick(3);
+    CHECK(f.submits.messages.size() == 1);
+    f.bus.publish(msg::ShuffleFinished{round, 4, ""});
+    f.tick(4);
+    REQUIRE(file.ends_with("result4.json"));
+    REQUIRE(f.submits.messages.size() == 2);
+    CHECK_FALSE(f.command(msg::RunSequence{0, keys}).ok);
+    f.finish(ok_result());
+    f.tick(5);
+    CHECK(f.command(msg::RunSequence{0, keys}).ok);
+}
+
 // (앱으로서 설명) 사냥 시작은 Python 판과 같은 순서로 전제 조건(캡처·BLE·보정 등)을 확인하고 같은 문구로 거부한다.
 TEST_CASE("start hunting checks its preconditions in the Python order with the same messages") {
     EngineFixture f;

@@ -37,6 +37,8 @@
 #include <ctime>
 #include <stdexcept>
 
+#include <opencv2/imgproc.hpp>
+#include "common/screen_geometry.hpp"
 #include <opencv2/imgcodecs.hpp>  // (개발지식을 위한 설명) OpenCV 이미지 인코딩·디코딩 모듈
 
 #include "adapters/storage/file_util.hpp"
@@ -459,7 +461,7 @@ void StorageAdapter::on_trace_close(const msg::TraceClose& request) { trace_dirs
 // (Python archive_received_frame: 파일명에 노트북 시퀀스·송신 시각을 넣어 노트북 쪽 기록과 1:1 대조한다).
 /*
  * (앱으로서 설명) 화면 adapter 가 보낸 모든 FrameReceived 가 여기 오지만 대부분은 바로 return 된다.
- *   보관 대상은 둘뿐: (1) 거절 14 증거 사진, (2) C2S 0x30DE(전투 불가 알림) 뒤 20초 기록 구간의 프레임.
+ *   보관 대상은 둘뿐: (1) 거절 14 증거 사진, (2) 14번 공지의 어두운 픽셀 판정 뒤 18초 기록 구간의 프레임.
  * (언어/문법 설명) 삼항으로 JSON null 만들기: nlohmann::ordered_json() 기본 생성은 null 값이다.
  *   std::llround 는 가장 가까운 정수(long long)로 반올림한다.
  */
@@ -472,7 +474,7 @@ void StorageAdapter::on_frame(const msg::FrameReceived& frame) {
             if (reason_queue_.size() >= kReasonQueueLimit) {
                 dropped = true;
             } else {
-                reason_queue_.push_back([this, jpeg = frame.jpeg] { process_reason(jpeg); });
+                reason_queue_.push_back([this, frame] { process_reason(frame); });
             }
         }
         if (dropped) {
@@ -482,7 +484,10 @@ void StorageAdapter::on_frame(const msg::FrameReceived& frame) {
         }
         return;
     }
-    if (!frame.recording) return;
+    if (frame.recording) archive_frame(frame);
+}
+
+void StorageAdapter::archive_frame(const msg::FrameReceived& frame) {
     const auto& timing = frame.timing;
     char name[96];
     // (개발지식을 위한 설명) %08lld: 8자리 0 채움이라 파일 이름순 정렬이 시퀀스 순서와 같다.
@@ -570,7 +575,8 @@ void StorageAdapter::reason_work() {
  *   - argv 는 C 식 "char* 배열 + 끝 nullptr" 이어야 해 vector<char*> 를 만들고 .data() 로 넘긴다.
  *   - while (...) { } 의 빈 본문: EINTR 이면 다시 waitpid 를 부르는 것만 반복한다.
  */
-void StorageAdapter::process_reason(const msg::Bytes& jpeg) {
+void StorageAdapter::process_reason(msg::FrameReceived photo) {
+    const auto& jpeg = photo.jpeg;
     auto finished = [this](bool ok, std::string error = {}) {
         bus_.publish(msg::ReasonFrameProcessed{ok, std::move(error)});
     };
@@ -579,14 +585,28 @@ void StorageAdapter::process_reason(const msg::Bytes& jpeg) {
         cv::Mat encoded(1, static_cast<int>(jpeg->size()), CV_8U, const_cast<std::uint8_t*>(jpeg->data()));
         cv::Mat frame = cv::imdecode(encoded, cv::IMREAD_COLOR);
         if (frame.empty()) throw std::runtime_error("JPEG 해석 실패");
+        const int x = 890 * frame.cols / common::kDesktopFrameWidth;
+        const int y = 250 * frame.rows / common::kDesktopFrameHeight;
+        cv::Mat gray;
+        cv::cvtColor(frame(cv::Rect(x, y, 1, 1)), gray, cv::COLOR_BGR2GRAY);
+        const int value = gray.at<std::uint8_t>(0, 0);
+        const bool start_shuffle = value <= 100;
+        log("거절 분기 픽셀 (" + std::to_string(x) + "," + std::to_string(y) + ") = " +
+            std::to_string(value) + (start_shuffle ? " · 셔플" : " · 공지"));
+        if (start_shuffle) {
+            photo.recording = photo.timing.received_wall_ns;
+            bus_.publish(msg::ReasonFrameProcessed{true, {}, true, *photo.recording});
+            archive_frame(photo);
+        }
         std::vector<std::uint8_t> png;
         if (!cv::imencode(".png", frame, png)) throw std::runtime_error("PNG 저장 형식 변환 실패");
         storage_detail::write_atomic(path, std::string(png.begin(), png.end()));
         log("전투 거절 14 사진 저장 · " + path);
+        if (start_shuffle) return;
     } catch (const std::exception& error) {
         // 사진 저장에 실패하면 이전 사진으로 후처리하지 않도록 여기서 끝낸다.
         log(std::string("전투 거절 14 사진 저장 실패 · ") + error.what());
-        finished(false, std::string("사진 저장 실패 · ") + error.what());
+        if (!photo.recording) finished(false, std::string("사진 저장 실패 · ") + error.what());
         return;
     }
     finish_reason_commands(path);

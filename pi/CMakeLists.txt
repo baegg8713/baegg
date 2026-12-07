@@ -115,7 +115,7 @@ pi_layer(pi_decide decide pi_bus pi_messages pi_common)
 # 외부 경계(adapter). 서로 링크하지 않는다.
 pi_layer(pi_adapter_capture adapters/capture pi_bus pi_messages pi_common PkgConfig::PCAP Threads::Threads)
 
-pi_layer(pi_adapter_screen adapters/screen pi_bus pi_messages pi_common Threads::Threads)
+pi_layer(pi_adapter_screen adapters/screen pi_bus pi_messages pi_common PkgConfig::OPENCV Threads::Threads)
 
 pi_layer(pi_adapter_hid adapters/hid pi_bus pi_messages pi_common PkgConfig::GIO Threads::Threads)
 

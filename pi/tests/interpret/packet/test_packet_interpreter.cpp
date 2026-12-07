@@ -207,6 +207,17 @@ TEST_CASE("PacketInterpreter does not interpret a live stream whose SYN was miss
 }
 
 // (앱으로서 설명) "전투 요청 → 0.1초 안의 0x3239 → 바로 이어지는 0x03F0 코드 14" 를 묶어 거절 14 사건으로 만든다(PacketEvidence 교차 확인).
+TEST_CASE("Short response 14 following 0x30DF triggers the rejection photo") {
+    Fixture f;
+    f.start();
+    f.handshake();
+    f.bus.publish(f.link.make(true, 0x18, s2c(0x30DF, {0x96, 2, 0xc8, 0xcd, 0, 5, 0x14, 0}), 101, 11));
+    f.bus.publish(f.link.make(true, 0x18, s2c(0x03F0, {14, 0, 0, 0}), 101, 11));
+    f.bus.dispatch();
+    REQUIRE(f.events.size() == 2);
+    CHECK(std::get<msg::BattleRejectionResponse>(f.events.messages[1].decoded).code_raw == 14);
+}
+
 TEST_CASE("PacketInterpreter turns a field event followed by response 14 into a battle rejection") {
     Fixture f;
     f.start();

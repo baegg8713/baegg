@@ -454,6 +454,8 @@ void UiModel::toggle_hunt() {
     });
 }
 
+void UiModel::toggle_shuffle() { bus_.publish(msg::ToggleShuffle{}); }
+
 void UiModel::test_rejection14() { send(msg::TestRejection14{}); }
 
 void UiModel::stop_inputs() {

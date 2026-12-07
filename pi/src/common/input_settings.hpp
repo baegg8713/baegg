@@ -1,7 +1,7 @@
 /*
  * [파일 개요: common/input_settings.hpp]
  * (앱으로서 설명) 입력 설정(input_settings.json): HID 로 나가는 입력 종류마다의 우선순위(1~8, 퇴각은 9 고정)와,
- *   코드에 있던 짧은 시퀀스(A·F·Tab·5분 복구 앞부분·본캐 사망 회복 앞부분·거절 14 커서 이동·사냥 우클릭 형태)를 담는다.
+ *   코드에 있던 짧은 시퀀스(A·F·Tab·45초 복구 앞부분·본캐 사망 회복 앞부분·거절 14 커서 이동·사냥 우클릭 형태)를 담는다.
  *   UI 의 '입력 설정' 탭이 이 값을 고치고, 판단 계층이 받아 바로 쓴다(재시작 없이 반영).
  * (개발지식을 위한 설명) UI 와 판단 계층이 서로의 헤더를 include 할 수 없어(계층 규칙), 목록·기본값·검사를 common 에 한 벌만 둔다.
  */
@@ -24,8 +24,8 @@ enum class InputKind {
     CombatMode,        // 전투모드 A
     CombatSetup,       // 초상화 켜기 F
     Satiety,           // 포만감 회복(포만감 낮음)
-    IdleRecovery,      // 5분 정체 복구(앞부분 + 포만감)
-    PortraitBaseline,  // 초상화 기준 전 포만감
+    IdleRecovery,      // 45초 정체 복구(앞부분 + 포만감)
+    PortraitBaseline,  // 초상화 활성 확인 후 최초 포만감
     LeaderRevive,      // 본캐 사망 회복(앞부분 + 포만감)
     MemberRevive,      // 일반 캐릭터 사망 회복(포만감)
     Manual,            // 수동 실행(시퀀스 탭·휴대폰·미리보기)
@@ -69,8 +69,8 @@ inline constexpr std::array<InputKindInfo, 15> kInputKinds = {{
     {InputKind::CombatMode, "combat_mode", "전투모드 A", 1, SequenceSource::Settings, ""},
     {InputKind::CombatSetup, "combat_setup", "초상화 켜기 F", 1, SequenceSource::Settings, ""},
     {InputKind::Satiety, "satiety", "포만감 회복", 1, SequenceSource::SatietyFile, "포만감.json"},
-    {InputKind::IdleRecovery, "idle_recovery", "5분 정체 복구", 1, SequenceSource::Settings, "이 시퀀스 뒤에 포만감.json"},
-    {InputKind::PortraitBaseline, "portrait_baseline", "초상화 기준 전 포만감", 1, SequenceSource::Generated, "포만감.json 사용"},
+    {InputKind::IdleRecovery, "idle_recovery", "45초 정체 복구", 1, SequenceSource::Generated, "Enter → 포만감.json"},
+    {InputKind::PortraitBaseline, "portrait_baseline", "초상화 활성 확인 후 최초 포만감", 1, SequenceSource::Generated, "포만감.json 사용"},
     {InputKind::LeaderRevive, "leader_revive", "본캐 사망 회복", 1, SequenceSource::Settings, "이 시퀀스 뒤에 포만감.json"},
     {InputKind::MemberRevive, "member_revive", "일반 캐릭터 사망 회복", 1, SequenceSource::Generated, "포만감.json 사용"},
     {InputKind::Manual, "manual", "수동 실행", 3, SequenceSource::Generated, "시퀀스 탭·휴대폰에서 실행한 시퀀스"},

@@ -170,7 +170,7 @@ private:
         });
         bus_.subscribe<msg::FrameReceived>([this](const msg::FrameReceived& f) {
             std::lock_guard lock(mutex_);
-            jpeg_ = f.game_visible ? f.jpeg : nullptr;
+            jpeg_ = f.jpeg;  // 바탕화면(DNON)도 휴대폰에서 볼 수 있다.
             frame_time_ = Clock::now();
             ++frame_;
             wake_.notify_all();
@@ -314,9 +314,35 @@ private:
             if (!authorized(req, res)) return;
             serve_frame(req, res);
         });
-        server_.Post(R"(/control/(begin|end|[1-5]))", [this](const httplib::Request& req, httplib::Response& res) {
+        server_.Post(R"(/control/(begin|end|hunt-on|hunt-off|reconnect|[1-5]))", [this](const httplib::Request& req, httplib::Response& res) {
             if (!authorized(req, res)) return;
             control(req.matches[1].str(), res);
+        });
+        server_.Post("/input", [this](const httplib::Request& req, httplib::Response& res) {
+            if (!authorized(req, res)) return;
+            if (req.body.size() > 16384) return fail(res, 413, "입력이 너무 깁니다.");
+            Json steps = Json::array();
+            try {
+                const auto input = Json::parse(req.body);
+                const auto kind = input.at("kind").get<std::string>();
+                if (kind == "move" || kind == "left" || kind == "right") {
+                    steps.push_back({{"goto", {{"x", input.at("x")}, {"y", input.at("y")}}}});
+                    if (kind != "move") {
+                        steps.push_back({{"wait", 30}});
+                        steps.push_back({{"click", kind == "right" ? 1 : 2}});
+                    }
+                } else if (kind == "text") {
+                    steps.push_back({{"keyboard_string", {{"text", input.at("text")}, {"layout", "ko_2set"}, {"interval_ms", 30}}}});
+                } else if (kind == "esc" || kind == "enter" || kind == "tab" || kind == "ctrl" ||
+                           kind == "alt" || kind == "space") {
+                    steps.push_back({{"keyboard", kind}});
+                } else return fail(res, 400, "알 수 없는 입력입니다.");
+            } catch (const Json::exception&) {
+                return fail(res, 400, "입력 형식이 올바르지 않습니다.");
+            }
+            respond(res, ask([&](std::uint64_t id) {
+                bus_.publish(msg::MobileCommand{id, msg::MobileCommand::Action::Sequence, std::move(steps)});
+            }));
         });
         server_.Post("/slots", [this](const httplib::Request& req, httplib::Response& res) {
             if (!authorized(req, res)) return;
@@ -393,6 +419,12 @@ private:
             action = Action::Begin;
         } else if (button == "end") {
             action = Action::End;
+        } else if (button == "hunt-on") {
+            action = Action::HuntOn;
+        } else if (button == "hunt-off") {
+            action = Action::HuntOff;
+        } else if (button == "reconnect") {
+            action = Action::Reconnect;
         } else {
             const auto slot = static_cast<std::size_t>(button[0] - '1');
             std::lock_guard lock(mutex_);

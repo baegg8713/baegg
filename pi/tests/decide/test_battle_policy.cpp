@@ -3,7 +3,7 @@
 /*
  * [파일 개요] tests/decide/test_battle_policy.cpp
  * (앱으로서 설명) 전투 정책: 전투 진입 후 16초 절대 제한, 부대 수가 맞지 않을 때의 퇴각(Esc), 퇴각 실패 재시도,
- *   전투 불가 공지(0x30DE) 뒤 20초 녹화, 거절 14 를 받으면 모든 자동 입력을 멈추는 안전장치를 시험한다.
+ *   전투 불가 공지(0x30DE) 뒤 18초 녹화, 거절 14 를 받으면 모든 자동 입력을 멈추는 안전장치를 시험한다.
  * (개발지식을 위한 설명) EngineFixture 를 상속한 PolicyFixture 로 "전투 중" 출발 상태를 만든다. 시간은 f.tick(초)로 흘리고
  *   경계값(115.99 → 116) 바로 앞뒤를 찍어 타이머가 정확히 언제 걸리는지 확인한다. 화면 판독 결과는 FrameReading 을
  *   직접 만들어 넣는다(실제 OpenCV 판독 없이).
@@ -116,28 +116,12 @@ TEST_CASE("an earlier retreat failure is retried when the absolute limit arrives
     CHECK(plan->retreat_at_limit);
 }
 
-// (앱으로서 설명) 전투 불가 공지를 보면 20초 동안 20 FPS 로 영상을 기록하고, 공지가 또 와도 기록을 새로 시작하지 않는다.
-TEST_CASE("rejection notice requests a single twenty second recording") {
+TEST_CASE("0x30DE reports the notice without starting a recording") {
     PolicyFixture f;
-    REQUIRE(f.command(msg::SetVideoMode{0, "무시", 0}).ok);
     f.bus.publish(msg::RejectionNoticeSeen{4, 0, 1000});
     f.tick(101);
-    const msg::FramePolicy request = f.engine.frame_policy();
-    CHECK(request.rate == 20);
-    CHECK(request.record_until_mono == 121);
-    REQUIRE(request.recording);
-    CHECK(*request.recording == static_cast<std::int64_t>(100 * 1e9));
-    CHECK(f.logged("전투 불가 패킷 · 20 FPS로 20초 저장"));
-    CHECK(f.logged("0x30DE [전투 거부(4,0)]"));
-    f.bus.publish(msg::RejectionNoticeSeen{3, 1, 1001});
-    f.tick(120.9);
-    CHECK(f.logged("0x30DE [전투 거부(3,1)]"));
-    CHECK(f.engine.frame_policy().policy_id == request.policy_id);
-    CHECK(f.engine.frame_policy().recording == request.recording);
-    CHECK(f.engine.frame_policy().record_until_mono == 121);
-    f.tick(121);
     CHECK_FALSE(f.engine.frame_policy().recording);
-    CHECK(f.logged("전투 불가 영상 저장 요청 종료"));
+    CHECK(f.logged("0x30DE [전투 거부(4,0)]"));
 }
 
 // (앱으로서 설명) 거절 14 처리가 실패해도 이전에 켜져 있던 자동 사냥을 복원한다.
@@ -223,22 +207,32 @@ TEST_CASE("mobile manual mode owns input across battles until explicitly release
     CHECK_FALSE(f.command(msg::MobileCommand{0, Action::Sequence, sequence}).ok);
 }
 
-TEST_CASE("mobile viewing lease and delayed battle alarm expire independently") {
+TEST_CASE("field click alarm requires ten consecutive seconds outside battle wait") {
     EngineFixture f;
     bus::Recorder<msg::RejectionAlarm> alarms{f.bus};
     f.command(msg::SetVideoMode{0,"무시",0});
-    f.state.waiting_since = 10;
-    f.publish_state();
+    f.engine.hunter().activate(10);
     f.tick(10);
     f.bus.publish(msg::MobileViewing{});
     f.tick(10.1);
     REQUIRE(f.engine.frame_policy().rate >= 20);
-    f.tick(17.9);
+    f.tick(13);
+    f.state.waiting_since = 13;
+    f.publish_state();
+    f.tick(18);
     CHECK(f.engine.frame_policy().rate == 0);
     REQUIRE(alarms.empty());
-    f.tick(18);
-    f.tick(20);
+    f.tick(30);
+    REQUIRE(alarms.empty());
+    f.state.waiting_since.reset();
+    f.publish_state();
+    f.tick(30);
+    f.tick(39.9);
+    REQUIRE(alarms.empty());
+    f.tick(40);
     REQUIRE(alarms.size() == 1);
+    f.tick(50);
+    CHECK(alarms.size() == 1);
 }
 
 TEST_CASE("one login sends Tab once and counts only its confirmed retreats") {
@@ -375,6 +369,43 @@ TEST_CASE("local rejection test starts the photo workflow and emits a separate a
     f.bus.publish(msg::RejectionNoticeSeen{3, 1, 101.2});
     f.publish_state();
     CHECK(alarms.size() == 2);
+}
+
+TEST_CASE("a dark notice 14 photo starts shuffle and waits for its result sequence") {
+    EngineFixture f;
+    f.hid(true, true, true);
+    bus::Recorder<msg::ShuffleControl> controls{f.bus};
+    f.bus.publish(msg::FeedStatus{true, "connected", 1});
+    const auto steps = json::array({json{{"keyboard", "5"}}});
+    f.engine.set_reconnect_reader([&](const std::string& path) {
+        CHECK(path.ends_with("result3.json"));
+        return steps;
+    }, ".");
+    f.tick(100);
+    f.bus.publish(msg::BattleRejected{14, 100, 100});
+    f.tick(101.1);
+    f.finish(ok_result());
+    f.bus.publish(msg::ReasonFrameProcessed{true, {}, true, 123});
+    f.bus.dispatch();
+    CHECK(f.engine.frame_policy().recording == 123);
+    CHECK(f.engine.frame_policy().rate == 20);
+    CHECK(f.engine.frame_policy().record_until_mono == 101.1 + 18);
+    REQUIRE(controls.size() == 1);
+    f.tick(101.2);
+    REQUIRE(controls.size() == 1);
+    CHECK(controls.last().start);
+    CHECK(f.engine.rejection_paused());
+    const auto before = f.submits.size();
+    f.bus.publish(msg::BattleRejected{14, 101.3, 101.3});
+    f.bus.publish(msg::ShuffleFinished{controls.last().round, 3, ""});
+    f.tick(101.4);
+    REQUIRE(f.submits.size() == before + 1);
+    CHECK(f.submits.last().steps == steps);
+    CHECK_FALSE(f.command(msg::RunSequence{0, steps}).ok);
+    f.finish(ok_result());
+    f.tick(102);
+    CHECK_FALSE(f.engine.rejection_paused());
+    CHECK(controls.size() == 1);
 }
 
 namespace {

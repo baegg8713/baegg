@@ -39,6 +39,7 @@
 #include <vector>
 
 #include "messages/storage.hpp"
+#include "adapters/screen/shuffle_process.hpp"
 
 namespace pi::adapters {
 
@@ -163,6 +164,11 @@ std::uint32_t get_be32(const std::uint8_t* p) {
  *   소켓 API 가 C 식 "구조체 상속 흉내" 를 쓰기 때문에 필요하다.
  */
 ScreenAdapter::ScreenAdapter(bus::Bus& bus, ScreenOptions options) : bus_(bus), options_(std::move(options)) {
+    bus_.subscribe<msg::ShuffleControl>([this](const msg::ShuffleControl& command) {
+        std::lock_guard lock(mutex_);
+        if (cursor_connected_) shuffle_command_ = command;
+        else bus_.publish(msg::ShuffleFinished{command.round, 0, "노트북 화면 연결 끊김"});
+    });
     bus_.subscribe<msg::FramePolicy>([this](const msg::FramePolicy& m) { on_policy(m); });
     bus_.subscribe<msg::RequestReasonFrame>([this](const msg::RequestReasonFrame& m) { on_reason(m); });
     bus_.subscribe<msg::RequestReconnectFrame>([this](const msg::RequestReconnectFrame& m) {
@@ -391,6 +397,7 @@ void ScreenAdapter::listen_loop() {
             // 이전 연결의 프레임이 새 연결과 섞이지 않게 세대를 올린다(Python disconnected).
             std::lock_guard lock(mutex_);
             ++connection_;
+            shuffle_command_.reset();
         }
         if (!error.empty() && !stopping_) bus_.publish(msg::LogLine{"노트북 화면 연결 끊김 · " + error, "screen"});
         set_status(false, "노트북 연결 대기");
@@ -504,6 +511,10 @@ void ScreenAdapter::cursor_deadlines() {
  */
 void ScreenAdapter::serve(int fd) {
     send_all(fd, {'P'}, kFrameTimeoutS);  // (앱으로서 설명) 인사 바이트 'P'. 송신기가 Pi 와 연결됐음을 안다
+    std::int64_t shuffle_round = 0;
+    ShuffleProcess shuffle;
+    double normal_due = 0;
+    std::optional<std::uint64_t> normal_token;
     cursor_connected_ = true;
     std::uint64_t connection = 0;
     {
@@ -530,13 +541,37 @@ void ScreenAdapter::serve(int fd) {
             }
             if (check) check_cursor(fd, check, desktop_control);
         }
+        std::optional<msg::ShuffleControl> shuffle_request;
+        {
+            std::lock_guard lock(mutex_);
+            shuffle_request.swap(shuffle_command_);
+        }
+        if (shuffle_request) {
+            shuffle.stop();
+            shuffle_round = shuffle_request->round;
+            if (!shuffle_request->start) {
+                bus_.publish(msg::ShuffleFinished{shuffle_round, 0, "셔플 중지"});
+            } else {
+                try {
+                    shuffle.start(options_.shuffle_script);
+                    bus_.publish(msg::LogLine{"셔플 추적 시작", "screen"});
+                } catch (const std::exception& error) {
+                    bus_.publish(msg::ShuffleFinished{shuffle_round, 0, error.what()});
+                }
+            }
+        }
+        if (auto result = shuffle.poll_result())
+            bus_.publish(msg::ShuffleFinished{shuffle_round, *result, *result ? "" : "Python 결과를 확인하세요"});
         Request request = current_request();
         const auto& policy = request.policy;
         int rate = negotiated ? policy.rate : (policy.rate ? policy.rate : 1);
         // 기록 구간이 끝났는데 판단 계층이 아직 조건을 안 바꿨으면, 기록용 FPS 대신 전투 판독(10 FPS) 또는 쉼으로 내린다.
         if (negotiated && policy.recording && mono() >= policy.record_until_mono)
             rate = policy.mode != msg::ReadingMode::None ? 10 : 0;
-        if (rate == 0 || (rate == 1 && once == request.token)) {
+        const int normal_rate = rate;
+        const bool normal_enabled = rate > 0 && (rate != 1 || once != request.token);
+        if (shuffle.running()) rate = std::max(rate, 20);
+        if (!shuffle.running() && !normal_enabled) {
             // 요청하지 않는 동안 송신기가 보내는 것은 없어야 한다. 읽을 것이 생기면 끊김(EOF)이거나 프로토콜 위반이다.
             if (wait_fd(fd, POLLIN, 0.025)) throw ConnectionLost("Unexpected stream or disconnect");
             continue;
@@ -547,6 +582,8 @@ void ScreenAdapter::serve(int fd) {
         if (request.token != current_request().token) continue;
         double scheduled_at = due != 0 ? due : mono();
         double requested_at = mono();
+        const bool deliver_normal = normal_enabled &&
+            (normal_rate == rate || normal_token != request.token || requested_at + 0.002 >= normal_due);
         ++frame_id_;
         // 한 장 요청(rate 1)은 10 FPS 간격으로 잡는다.
         double interval = 1.0 / (rate == 1 ? 10 : rate);
@@ -580,8 +617,19 @@ void ScreenAdapter::serve(int fd) {
             jpeg = msg::make_bytes(read_exact(fd, size, kFrameTimeoutS));
             detail = magic == "DNON" ? "거상 창 없음" : "화면 수신 중";
             // 본문이 온 경우에만 한 장 요청이 채워진 것으로 본다. NONE/FAIL 이면 다음 주기에 다시 요청한다.
-            once = request.token;
+            if (deliver_normal) once = request.token;
         }
+        if (shuffle.running() && jpeg) {
+            try {
+                shuffle.offer(jpeg);
+            } catch (const std::exception& error) {
+                shuffle.stop();
+                bus_.publish(msg::ShuffleFinished{shuffle_round, 0, error.what()});
+            }
+        }
+        if (!deliver_normal) continue;
+        normal_token = request.token;
+        normal_due = requested_at + 1.0 / std::max(1, normal_rate);
         msg::FrameReceived frame;
         frame.policy_id = policy.policy_id;    // (앱으로서 설명) 어떤 요청 조건으로 받은 프레임인지(판독·판단이 낡은 것을 거른다)
         frame.connection = connection;
@@ -595,7 +643,7 @@ void ScreenAdapter::serve(int fd) {
         timing.sequence = static_cast<std::int64_t>(sequence);
         timing.sender_ns = static_cast<std::int64_t>(sender_ns);
         timing.bytes = size;
-        timing.expected_fps = rate;
+        timing.expected_fps = normal_rate;
         timing.scheduled_at = scheduled_at;
         timing.received_at = mono();
         timing.request_wall_ns = request_wall_ns;

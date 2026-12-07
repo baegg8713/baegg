@@ -46,6 +46,7 @@ AppOptions options_for_root(const std::string& root) {
     const fs::path base(root);
     AppOptions options;
     options.root = root;
+    options.screen.shuffle_script = (base / ".." / "shuffle_live.py").string();
     options.lookup_path = (base / "gersang_lookup.json").string();
     options.storage.log_dir = (base / "logs").string();
     options.storage.satiety_sequence = (base / "포만감.json").string();

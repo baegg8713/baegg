@@ -22,8 +22,8 @@ namespace pi::ui {
 inline constexpr std::pair<int, int> kInwardPoint3 = {760, 540};  // (앱으로서 설명) 화면 중앙(960,540)에서 왼쪽으로 200px. 실제 전투에선 내 부대 방향에 따라 바뀌는 'inward' 지점의 대표값.
 
 // kBattleTargetsShown 은 편집기에 보이는 대상 수입니다.
-// 설정에는 대상 3개가 있어야 하지만 판단이 상대 두 부대 전투만 진행하므로 앞의 2개만 화면에 내놓는다(Python 과 같다).
-inline constexpr int kBattleTargetsShown = 2;
+// 상대 세 부대의 거리와 시간을 각각 편집한다.
+inline constexpr int kBattleTargetsShown = 3;
 
 // validate_battle_inputs 는 전투 입력 설정 전체를 실행 형태로 조립해 검사합니다. 실패하면 예외(한국어 메시지 또는 시퀀스 오류).
 // 시퀀스 단독이 아니라 공격+조준 이동·공격+복귀를 결합한 결과를 검사해야 실행 때 처음 실패하는 일이 없다.

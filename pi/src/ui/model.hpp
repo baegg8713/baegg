@@ -212,8 +212,8 @@ public:
 
     // ---------------------------------------------------------------- 전투 탭
 
-    // save_battle_numbers 는 '거리·시간 저장' 입니다: 앞 두 대상의 거리·시간과 퇴각 간격을 정수로 읽어 SaveBattleInputs.
-    // 사본을 고쳐 화면 쪽 검사를 먼저 하고 보내므로, 실패해도 받은 설정(battle_data)은 그대로다. 세 번째 대상은 기존 값을 둔다.
+    // save_battle_numbers 는 '거리·시간 저장' 입니다: 세 대상의 거리·시간과 퇴각 간격을 정수로 읽어 SaveBattleInputs.
+    // 사본을 고쳐 화면 쪽 검사를 먼저 하고 보내므로, 실패해도 받은 설정(battle_data)은 그대로다.
     // (앱으로서 설명) 전투 탭: 전투 중 화면을 판독(미니맵·체력바)해 적 부대를 조준·공격·퇴각하는 자동 입력(decide/battle_camera.cpp)의 설정을 고친다.
     void save_battle_numbers();
     // open_battle_edit 는 전투 시퀀스 편집 창을 엽니다. pointer 예: "/start", "/targets/0/attack", "/retreat/open".

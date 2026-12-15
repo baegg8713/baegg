@@ -152,16 +152,16 @@ TEST_CASE("Center overlay suppresses health bar aim") {
     CHECK(scene.bars.empty());
 }
 
-// (앱으로서 설명) 정상 전투는 "나 + 상대 두 부대" 뿐이다. 그 외 개수는 예외 패턴으로 보고 판단 계층이 퇴각한다.
-TEST_CASE("Opening patterns allow only me and two other groups") {
+// (앱으로서 설명) 정상 전투는 "나 + 상대 두세 부대" 뿐이다. 그 외 개수는 예외 패턴으로 보고 판단 계층이 퇴각한다.
+TEST_CASE("Opening patterns allow me and two or three other groups") {
     // Python 은 판독 함수를 patch 했다. C++ 는 상대 묶음 수가 다른 실제 프레임을 그려 같은 문구를 확인한다.
     // (언어/문법 설명) 범위 기반 for 에 임시 벡터를 바로 넣어 여러 입력 사례를 돈다(간단한 표 테스트).
     for (const auto& others : std::vector<std::vector<int>>{{}, {3}, {3, 6}, {3, 6, 9}}) {
         INFO("others " << others.size());
         const auto result = vision::classify_battle_frame(jpeg(opening_frame(others)), msg::ReadingMode::Pattern);
-        if (others.size() == 2) {
+        if (others.size() >= 2) {
             REQUIRE(result.pattern.has_value());
-            CHECK(result.pattern->others == std::vector<int>{3, 6});
+            CHECK(result.pattern->others == others);
         } else {
             CHECK_FALSE(result.pattern.has_value());
             const std::string expected = "아군 포함 " + std::to_string(others.size() + 1) + "부대 감지";
@@ -203,6 +203,7 @@ TEST_CASE("Pattern numbers follow the sorted allowed placements") {
     CHECK(vision::pattern_number(6, {3, 9}) == 4);
     CHECK(vision::pattern_number(12, {3, 6}) == 10);
     CHECK(vision::pattern_number(12, {6, 9}) == 12);
+    CHECK(vision::pattern_number(12, {3, 6, 9}) == 16);
     CHECK(vision::pattern_number(12, {3, 12}) == 0);
     CHECK(vision::pattern_number(12, {3}) == 0);
     CHECK(vision::pattern_number(12, {6, 3}) == 0);

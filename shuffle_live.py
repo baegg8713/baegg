@@ -1,5 +1,8 @@
 """One-game 418x317 BGR tracker. push(frame, timestamp_seconds=None) -> None or slot 1..5.
 
+The answer is always the best estimate. tracker.fallback is True when it is a guess
+(an unexplained vacancy, no exchange seen, or a near-tie between pairings).
+
 Run: python shuffle_live.py --source 0 --fps 20
 For the Pi live stream: --source - reads pre-cropped 418x317 BGR frames from stdin.
 For a larger capture: --crop X Y WIDTH HEIGHT (then resized to 418x317).
@@ -99,12 +102,8 @@ class Silhouettes:
         mask = foreground(frame)
         dt = distance(mask)
         m = self.margin
-        # A pale trail can still occupy the entire head footprint for one frame.
-        # Use the contrast of the opaque heads at calibration for slot contacts.
         core = distance((frame.min(axis=2) < self.core_limit).astype(np.uint8))
-        contact = np.array(
-            [core[y - m : y + m + 1, x - m : x + m + 1].max() for x, y in self.slots]
-        )
+        contact = np.array([core[y - m : y + m + 1, x - m : x + m + 1].max() for x, y in self.slots])
         peaks = (dt >= cv2.dilate(dt, self.peak_kernel)) & (dt >= self.radius * 0.32)
         n, _, _, centers = cv2.connectedComponentsWithStats(peaks.astype(np.uint8))
         order = sorted(centers[1:n], key=lambda p: -dt[round(p[1]), round(p[0])])
@@ -116,20 +115,13 @@ class Silhouettes:
         return contact / self.radius, np.array([p for p, _ in heads]).reshape(-1, 2), mask
 
 
-@dataclass(eq=False)
-class Vacancy:
-    slot: int
-    start: int  # last sampled slot contact
-    end: int = -1  # first sampled return contact
-
-
 def fit_leg(start, end, samples, pitch):
     """Fit a parabolic spatial arc to head observations, allowing missed silhouettes."""
     ts = np.array([s[1] for s in samples])
     u = (ts - ts[0]) / (ts[-1] - ts[0])
     # Test both constant horizontal speed and easing along the same spatial parabola.
     progress = np.array([u, (1 - np.cos(np.pi * u)) / 2])
-    h = np.arange(0.35, SIZE[1] / pitch + 0.5, 0.12)
+    h = np.arange(0.15, SIZE[1] / pitch + 0.5, 0.12)
     heights = np.r_[-h, h] * pitch
     g = progress[:, None, :]
     x = start[0] + (end[0] - start[0]) * g
@@ -148,6 +140,16 @@ def fit_leg(start, end, samples, pitch):
     mean = np.average(scores, weights=w, axis=1)
     best = int(mean.argmax())
     return float(mean[best]), curves[best]
+
+
+
+
+@dataclass(eq=False)
+class Vacancy:
+    slot: int
+    start: int  # last sampled slot contact before the slot emptied
+    left: int  # last frame its occupant sat squarely on the slot: the departure
+    end: int = -1  # first sampled contact after it (-1 while still empty)
 
 
 def forecast(history, origin, dest, t, fallback):
@@ -170,256 +172,257 @@ def forecast(history, origin, dest, t, fallback):
     return fallback
 
 
-class MovingPair:
-    """Provisional reciprocal tracks. Never assign the same head to both characters."""
-
-    def __init__(self, a, b, slots, times, pitch):
-        self.seats = (a, b)
-        self.origins = slots[[a.slot, b.slot]]
-        self.history = [[(times[v.start], p)] for v, p in zip(self.seats, self.origins)]
-        self.positions = self.origins.astype(float)
-        self.mid_seen = [False, False]
-        self.pitch = pitch
-
-    def update(self, frame, t, heads):
-        choices = [None, None]
-        for i in (0, 1):
-            src, dst = self.seats[i], self.seats[1 - i]
-            origin, goal = self.origins[i], self.origins[1 - i]
-            if dst.end >= 0 and frame >= dst.end:
-                self.positions[i] = goal
-                self.history[i].clear()
-                continue
-            if frame <= src.start:
-                continue
-            self.positions[i] = forecast(self.history[i], origin, goal, t, self.positions[i])
-            if not len(heads):
-                continue
-            dx = goal[0] - origin[0]
-            progress = (heads[:, 0] - origin[0]) / dx
-            dist = np.linalg.norm(heads - self.positions[i], axis=1)
-            dist[(progress < -0.18) | (progress > 1.18)] = np.inf
-            k = int(dist.argmin())
-            if dist[k] < self.pitch and np.linalg.norm(heads[k] - origin) > 0.14 * self.pitch:
-                choices[i] = k
-        if choices[0] == choices[1]:
-            return  # merged silhouette or neither visible: keep the predictions
-        for i, k in enumerate(choices):
-            if k is None:
-                continue
-            pos = heads[k]
-            origin, goal = self.origins[i], self.origins[1 - i]
-            u = (pos[0] - origin[0]) / (goal[0] - origin[0])
-            self.mid_seen[i] |= 0.2 < u < 0.8 and abs(pos[1] - origin[1]) > 0.20 * self.pitch
-            self.history[i].append((t, pos))
-            self.history[i] = self.history[i][-4:]
-            self.positions[i] = pos
-
-
-def leg_positions(curve, samples, pitch, shared):
-    """Use observations when distinguishable. Bridge overlaps from the last observed motion."""
+def leg_positions(curve, samples, pitch):
+    """Per-frame path of one leg for display: observed head when close, else the fitted arc."""
     history, result = [], []
     for i, (frame, t, heads) in enumerate(samples):
         model = curve[i]
-        nearby = heads[np.linalg.norm(heads - model, axis=1) < 0.48 * pitch]
-        observed = len(nearby) > 0 and not shared[i]
+        nearby = heads[np.linalg.norm(heads - model, axis=1) < 0.48 * pitch] if len(heads) else heads
         if i in (0, len(samples) - 1):
             pos, kind = model, "slot"
-        elif observed:
+        elif len(nearby):
             pos = nearby[np.argmin(np.linalg.norm(nearby - model, axis=1))]
             kind = "observed"
         else:
-            pos, kind = model, "predicted"
-            pos = forecast(history, curve[0], curve[-1], t, model)
+            pos, kind = forecast(history, curve[0], curve[-1], t, model), "predicted"
         if kind != "predicted":
             history.append((t, pos))
         result.append((frame, round(float(pos[0]), 1), round(float(pos[1]), 1), kind))
     return result
 
 
-def pair_fit(a, b, samples, slots, pitch):
-    # A vacant slot marks departure of its occupant and arrival of its partner.
-    def leg(src, dst):
-        segment = [s for s in samples if src.start <= s[0] <= dst.end]
-        if len(segment) < 3:
-            return None
-        fit = fit_leg(slots[src.slot], slots[dst.slot], segment, pitch)
-        if fit is None:
-            return None
-        score, path = fit
-        return score, path, segment
-
-    ab, ba = leg(a, b), leg(b, a)
-    if ab is None or ba is None:
-        return None
-    mid = (slots[a.slot, 0] + slots[b.slot, 0]) / 2
-    # Check two distinguishable moving silhouettes through the middle of this pair.
-    # Use distinct observations; a single blob cannot corroborate both directions.
-    mid_support = []
-    for _, path, observations in (ab, ba):
-        support = []
-        for point, (_, _, heads) in zip(path, observations):
-            if abs(point[0] - mid) <= 0.32 * abs(slots[a.slot, 0] - slots[b.slot, 0]):
-                support.append(
-                    bool(len(heads) and np.linalg.norm(heads - point, axis=1).min() < 0.50 * pitch)
-                )
-        if not any(support):
-            return None
-        mid_support.append(np.mean(support))
-    separated = False
-    maps = [{s[0]: i for i, s in enumerate(z[2])} for z in (ab, ba)]
-    shared = [np.zeros(len(z[1]), bool) for z in (ab, ba)]
-    for f in maps[0].keys() & maps[1].keys():
-        i, j = maps[0][f], maps[1][f]
-        p, q = ab[1][i], ba[1][j]
-        heads = ab[2][i][2]
-        if not len(heads):
-            continue
-        dp, dq = np.linalg.norm(heads - p, axis=1), np.linalg.norm(heads - q, axis=1)
-        if dp.argmin() == dq.argmin() and min(dp.min(), dq.min()) < 0.5 * pitch:
-            shared[0][i] = shared[1][j] = True
-        if 0 < i < len(ab[1]) - 1 and 0 < j < len(ba[1]) - 1:
-            separate = (dp[:, None] < 0.50 * pitch) & (dq[None, :] < 0.50 * pitch)
-            np.fill_diagonal(separate, False)
-            separated |= bool(separate.any())
-    # A very fast leg may already have landed when the slower one emerges from
-    # their overlap. Require both the landed silhouette and its airborne partner.
-    for leg, partner in ((ab, ba), (ba, ab)):
-        landed = partner[1][-1]
-        for point, (f, _, heads) in zip(leg[1][1:-1], leg[2][1:-1]):
-            if separated or f <= partner[2][-1][0] or not len(heads):
-                continue
-            d0 = np.linalg.norm(heads - landed, axis=1)
-            d1 = np.linalg.norm(heads - point, axis=1)
-            separated = (
-                d0.min() < 0.25 * pitch and d1.min() < 0.4 * pitch and d0.argmin() != d1.argmin()
-            )
-    if not separated or min(ab[0], ba[0]) < 0.23:
-        return None
-    score = (ab[0] + ba[0]) / 2 + 0.30 * min(mid_support)
-    paths = [leg_positions(z[1], z[2], pitch, sh) for z, sh in zip((ab, ba), shared)]
-    return float(score), paths
-
-
-def compatible_pairs(group, matches):
-    # Evaluate disjoint pairings jointly when four slots depart together.
-    options = []
-
-    def choose(rest, pairs, value):
-        if not rest:
-            options.append((value, pairs))
-            return
-        a, *others = rest
-        choose(others, pairs, value)
-        for b in others:
-            key = (a, b) if (a, b) in matches else (b, a)
-            if key in matches:
-                choose(
-                    [c for c in others if c is not b],
-                    pairs + [key],
-                    value + matches[key][0],
-                )
-
-    choose(group, [], 0.0)
-    options.sort(key=lambda option: -option[0])
-    best_score, pairs = options[0]
-    for value, alternative in options[1:]:
-        if best_score - value >= 0.06:
-            break
-        pairs = [pair for pair in pairs if pair in alternative]
-    return pairs
-
-
 class ShuffleTracker:
-    """Call once per frame. The result is emitted exactly once; done stays terminal."""
+    """Call push() once per frame. The result is emitted exactly once; done stays terminal.
 
-    def __init__(self, fps=20.0, on_exchange=None):
+    Every move is a pair exchange, so each exchange empties two slots at about the same
+    time and refills each with the other's character. The tracker records the empty
+    periods of every slot (vacancies), and when a cluster of overlapping vacancies has
+    ended it chooses the pairing that best explains them: partners leave together and
+    each leg follows a vertical parabola between the two fixed slots. A vacancy that
+    hides an immediate re-departure (land and leave between two frames) is split later.
+    """
+
+    ENTER, EXIT = 0.28, 0.55  # slot contact / head radius: below ENTER empties, EXIT refills
+    PAIR_WINDOW = 0.6  # partners' detected departures differ by at most this (s)
+    SEATED = 0.8  # contact of a character standing still on its slot
+    LEAVE_S = 0.6  # longest a departure is allowed to take before the slot reads empty
+    MIN_MOVE = 0.12  # no exchange is faster; one-frame dips are pale colours or occlusion
+    SHORT = 0.35  # shorter vacancies may be occlusion or a pale frame: free to ignore
+    MISS = 0.6  # cost of leaving a long vacancy unexplained
+    SPLIT_COST = 0.25  # one more exchange than a merge explains the same vacancies with
+    SURE_MARGIN = 0.2  # pairing score gap below which the answer is reported as a guess
+    HISTORY_S = 30.0  # seconds of head observations kept for late re-fits
+    BASE = 0.5  # a pair must beat this (fit + timing) to be worth more than nothing
+
+    def __init__(self, fps=20.0, on_exchange=None, quiet_s=1.0):
         if not np.isfinite(fps) or fps <= 0:
             raise ValueError("fps must be positive")
-        self.fps, self.on_exchange = fps, on_exchange
+        self.fps, self.on_exchange, self.quiet_s = fps, on_exchange, quiet_s
         self.state = "wait_medal"
         self.frame = -1
         self.now = None
         self.slots = None
         self.target = None
-        self.active = {}
-        self.closed = []
-        self.hypotheses = {}
+        self.active = {}  # slot -> open Vacancy
+        self.seated = {}  # slot -> last frame with a character squarely on it
+        self.pending = []  # closed vacancies not yet explained
+        self.leftover = []  # long vacancies no pair explained (retried as splits)
+        self.margins = []  # per solved cluster: best pairing score minus the runner-up
+        self.pairs = []  # explained exchanges: dict with the two (vacancy, lo, hi) spans
         self.samples = []
+        self.times = {}
         self.events = []
         self.unresolved = []
         self.medal_run = 0
         self.quiet_since = None
-        self.still_mask = None
+        self.still_gray = None
         self.fallback = False
+        self.answer = None
+
+    # ---- time helpers -------------------------------------------------------------
+    def _t(self, frame):
+        return self.times[frame] if frame >= 0 else self.now
+
+    def _span(self, v):
+        return self.times[v.left], (self._t(v.end) if v.end >= 0 else self.now)
+
+    def _length(self, v):
+        """Seconds the slot was seen empty. A dropped frame does not lengthen a one-frame dip."""
+        last = v.end - 1 if v.end >= 0 else self.frame
+        return self._t(last) - self.times[v.start + 1] + self.frame_dt
 
     def _compatible(self, a, b):
         if a.slot == b.slot:
             return False
-        ta, tb = self.times[a.start], self.times[b.start]
-        ea = self.times[a.end] if a.end >= 0 else self.now
-        eb = self.times[b.end] if b.end >= 0 else self.now
-        intersection = min(ea, eb) - max(ta, tb)
-        return intersection > 0 and abs(ta - tb) <= max(0.12, 0.40 * min(ea - ta, eb - tb))
+        (ta, ea), (tb, eb) = self._span(a), self._span(b)
+        if min(ea, eb) <= max(ta, tb) or min(self._length(a), self._length(b)) < self.MIN_MOVE:
+            return False
+        return abs(ta - tb) <= self.PAIR_WINDOW
 
-    def _advance_pairs(self):
-        for a, b in combinations([*self.active.values(), *self.closed], 2):
-            key = frozenset((a, b))
-            pair = self.hypotheses.get(key)
-            if pair is None:
-                if not self._compatible(a, b):
-                    continue
-                pair = MovingPair(a, b, self.slots, self.times, self.pitch)
-                self.hypotheses[key] = pair
-                for sample in self.samples:
-                    if sample[0] >= min(a.start, b.start):
-                        pair.update(*sample)
-            else:
-                pair.update(*self.samples[-1])
+    # ---- evidence -------------------------------------------------------------------
+    def _leg(self, src, dst, lo, hi):
+        segment = [s for s in self.samples if lo <= s[0] <= hi]
+        fit = fit_leg(self.slots[src], self.slots[dst], segment, self.pitch) if len(segment) >= 3 else None
+        if fit is None:  # too fast to observe: neither for nor against
+            return 0.3, None, segment
+        return fit[0], fit[1], segment
 
-    def _resolve(self):
-        remaining = list(self.closed) + list(self.active.values())
-        while remaining:
-            group = [remaining.pop(0)]
-            for a in group:
-                for b in remaining[:]:
-                    if self._compatible(a, b):
-                        group.append(b)
-                        remaining.remove(b)
-            if any(a.end < 0 for a in group):
+    def _weight(self, a, a_lo, a_hi, b, b_lo, b_hi):
+        """Score of 'slot a and slot b exchanged' over the given frame spans."""
+        la = self._leg(a.slot, b.slot, a_lo, b_hi)
+        lb = self._leg(b.slot, a.slot, b_lo, a_hi)
+        dt = abs(self.times[a_lo] - self.times[b_lo])
+        fit = 0.5 * (la[0] + lb[0]) + 0.5 * min(la[0], lb[0])
+        return fit + 0.3 * np.exp(-((dt / 0.25) ** 2)) - self.BASE, (la, lb)
+
+    def _miss(self, v):
+        return self.MISS if self._length(v) >= self.SHORT else 0.0
+
+    # ---- resolution -----------------------------------------------------------------
+    def _components(self, episodes):
+        comps = []
+        for v in episodes:
+            linked = [c for c in comps if any(self._compatible(v, w) for w in c)]
+            merged = [v]
+            for c in linked:
+                merged += c
+                comps.remove(c)
+            comps.append(merged)
+        return comps
+
+    def _ready(self):
+        episodes = self.pending + list(self.active.values())
+        for comp in self._components(episodes):
+            if any(v.end < 0 for v in comp):
                 continue
-            matches = {}
-            for a, b in combinations(group, 2):
-                if self._compatible(a, b):
-                    fit = pair_fit(a, b, self.samples, self.slots, self.pitch)
-                    if fit is not None:
-                        live = self.hypotheses[frozenset((a, b))]
-                        score, paths = fit
-                        matches[a, b] = (score + 0.04 * all(live.mid_seen), paths)
-            pairs = compatible_pairs(group, matches)
-            for a, b in pairs:
-                _score, paths = matches[a, b]
-                start, end = min(a.start, b.start), max(a.end, b.end)
-                ev = {
-                    "slots": [a.slot + 1, b.slot + 1],
-                    "start_frame": start,
-                    "end_frame": end,
-                    "start_s": round(self.times[start], 3),
-                    "first_vacant_s": round(self.times[start + 1], 3),
-                    "end_s": round(self.times[end], 3),
-                }
-                self.events.append(ev)
-                if self.on_exchange:
-                    self.on_exchange(ev, paths)
-            used = {v for pair in pairs for v in pair}
-            for a in group:
-                if a not in used and a.end - a.start >= 3:
-                    self.unresolved.append(
-                        {"slot": a.slot + 1, "start_frame": a.start, "end_frame": a.end}
-                    )
-                self.closed.remove(a)
-            self.hypotheses = {k: v for k, v in self.hypotheses.items() if k.isdisjoint(group)}
+            if self.now - max(self.times[v.left] for v in comp) < self.PAIR_WINDOW:
+                continue
+            self._solve(comp)
+            for v in comp:
+                self.pending.remove(v)
+            self._retry_leftovers()
 
+    def _solve(self, comp):
+        comp = sorted(comp, key=lambda v: v.left)
+        cand = {}
+        for a, b in combinations(comp, 2):
+            if self._compatible(a, b):
+                cand[a, b] = self._weight(a, a.left, a.end, b, b.left, b.end)
+        # A vacancy no pair can take is just left out; this keeps the search small.
+        free = [v for v in comp if not any(v in k for k in cand)]
+        comp = [v for v in comp if v not in free]
+        best = [-np.inf, []]
+        values = []
+
+        def search(rest, chosen, value):
+            if not rest:
+                values.append(value)
+                if value > best[0]:
+                    best[:] = [value, chosen]
+                return
+            a, others = rest[0], rest[1:]
+            search(others, chosen, value - self._miss(a))
+            for b in others:
+                if (a, b) in cand:
+                    search([c for c in others if c is not b], chosen + [(a, b)], value + cand[a, b][0])
+
+        search(comp, [], 0.0)
+        comp += free
+        values.sort(reverse=True)
+        # How much the chosen pairing beat the runner-up: a small gap is a guess.
+        if len(values) > 1 and any(cand):
+            self.margins.append(round(float(values[0] - values[1]), 3))
+        used = set()
+        for a, b in best[1]:
+            used |= {a, b}
+            self._add_pair((a, a.left, a.end), (b, b.left, b.end), *cand[a, b])
+        self.leftover += [v for v in comp if v not in used and self._miss(v) > 0]
+
+    def _retry_leftovers(self):
+        """Explain a long vacancy that no pair took, by revising an accepted exchange.
+
+        - split: a vacancy hiding 'land, then leave at once' covers two exchanges of one
+          slot. The second starts with the leftover's departure.
+        - merge: a flyer grazing an empty slot cut its vacancy in two. The leftover is the
+          tail of an accepted exchange's vacancy at the same slot.
+        The best revision is kept when it beats leaving the vacancy unexplained."""
+        open_ = [*self.active.values(), *self.pending]
+        for c in sorted(self.leftover, key=lambda v: v.left):
+            if any(v.left < c.left for v in open_):
+                continue  # a vacancy still open may be the one hiding the re-departure
+            tc = self.times[c.left]
+            best = None
+            for pair in self.pairs:
+                for k in (0, 1):
+                    e, lo, hi = pair["spans"][k]
+                    f, f_lo, f_hi = pair["spans"][1 - k]
+                    if self.samples[0][0] > lo:
+                        continue
+                    if e.slot == c.slot:
+                        if not (0 <= c.start - hi <= 2 and tc - self.times[hi] <= 0.25):
+                            continue
+                        merged = self._weight(e, lo, c.end, f, f_lo, f_hi)
+                        option = ("merge", merged[0] - pair["weight"], pair, k, merged, None)
+                    else:
+                        if not self.times[lo] + 0.2 < tc < self.times[hi] - 0.2:
+                            continue
+                        first = self._weight(e, lo, c.left, f, f_lo, f_hi)
+                        if first[0] < pair["weight"] - 0.15:
+                            continue  # a real hidden landing fits the shortened exchange as well
+                        second = self._weight(e, c.left, hi, c, c.left, c.end)
+                        gain = first[0] + second[0] - pair["weight"] - self.SPLIT_COST
+                        option = ("split", gain, pair, k, first, second)
+                    if option[1] > -self._miss(c) and (best is None or option[1] > best[1]):
+                        best = option
+            if best is None:
+                continue
+            kind, _, pair, k, first, second = best
+            e, lo, hi = pair["spans"][k]
+            self.leftover.remove(c)
+            self.pairs.remove(pair)
+            self.events.remove(pair["event"])
+            spans = list(pair["spans"])
+            spans[k] = (e, lo, c.end if kind == "merge" else c.left)
+            self._add_pair(spans[0], spans[1], *(first if k == 0 else self._swap(first)))
+            if kind == "split":
+                self._add_pair((e, c.left, hi), (c, c.left, c.end), *second, split=True)
+
+    @staticmethod
+    def _swap(weighted):
+        weight, (la, lb) = weighted
+        return weight, (lb, la)
+
+    def _add_pair(self, sa, sb, weight, legs, split=False):
+        (a, a_lo, a_hi), (b, b_lo, b_hi) = sa, sb
+        start, end = min(a_lo, b_lo), max(a_hi, b_hi)
+        ev = {
+            "slots": [a.slot + 1, b.slot + 1],
+            "start_frame": start,
+            "end_frame": end,
+            "start_s": round(self.times[start], 3),
+            "end_s": round(self.times[end], 3),
+            "score": round(float(weight + self.BASE), 3),
+        }
+        if split:
+            ev["split"] = True
+        paths = [
+            leg_positions(curve, seg, self.pitch) if curve is not None else []
+            for _, curve, seg in legs
+        ]
+        self.events.append(ev)
+        self.pairs.append({"spans": [sa, sb], "event": ev, "weight": weight, "paths": paths})
+        if self.on_exchange:
+            self.on_exchange(ev, paths)
+
+    def order(self):
+        """Character index (0..4 = starting slot) now in each slot, from confirmed exchanges."""
+        order = list(range(5))
+        for e in sorted(self.events, key=lambda e: (e["start_frame"], e["end_frame"])):
+            a, b = (s - 1 for s in e["slots"])
+            order[a], order[b] = order[b], order[a]
+        return order
+
+    # ---- frame input ----------------------------------------------------------------
     def push(self, frame, timestamp=None):
         if self.state == "done":
             return None
@@ -457,46 +460,65 @@ class ShuffleTracker:
         strength, heads, mask = self.detector.observe(frame)
         self.samples.append((self.frame, t, heads))
         self.times[self.frame] = t
+        gaps = np.diff([s[1] for s in self.samples[-30:]])
+        self.frame_dt = float(np.median(gaps)) if len(gaps) else 1 / self.fps
         for slot, v in enumerate(strength):
+            if v >= self.SEATED:
+                self.seated[slot] = self.frame
             if slot in self.active:
-                if v >= 0.34:
+                # One frame is enough: an immediate re-departure may touch the slot only
+                # once. A flyer grazing an empty slot is repaired later (merge).
+                if v >= self.EXIT:
                     episode = self.active.pop(slot)
                     episode.end = self.frame
-                    if episode.end - episode.start >= 2:
-                        self.closed.append(episode)
-            elif v < 0.28:
-                self.active[slot] = Vacancy(slot, self.frame - 1)
-        self._advance_pairs()
-        if self.closed:
-            self._resolve()
+                    self.seated[slot] = self.frame  # never date a departure before this arrival
+                    self.pending.append(episode)
+            elif v < self.ENTER:
+                # Leaving takes a while to clear the slot's centre; date it from the last
+                # frame the occupant sat squarely, within a bounded look-back.
+                lookback = self.frame - 1
+                while (
+                    lookback - 1 > self.seated.get(slot, -1)
+                    and lookback - 1 in self.times
+                    and t - self.times[lookback - 1] <= self.LEAVE_S
+                ):
+                    lookback -= 1
+                left = max(self.seated.get(slot, -1), lookback, min(self.times))
+                self.active[slot] = Vacancy(slot, self.frame - 1, min(left, self.frame - 1))
+        self._ready()
         if self.active and self.state == "wait_motion":
             self.state = "tracking"
-        # Old observations never enter the next arc fit. Keep at most the still-open
-        # episodes, their potential mates and one contact frame for a fresh departure.
-        oldest = min((e.start for e in [*self.active.values(), *self.closed]), default=self.frame)
-        while self.samples and self.samples[0][0] < oldest:
-            del self.times[self.samples[0][0]]
+        # Head lists are small. Keep enough history to re-fit a split exchange later.
+        while self.samples and self.samples[0][1] < t - self.HISTORY_S:
             self.samples.pop(0)
         if self.state != "tracking":
             return None
+        # Quiet means no pixel changed by much: compression noise at silhouette edges stays
+        # small, while moving or recoloured characters (colours cycle while shuffling) do not.
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         if (
-            self.still_mask is None
-            or np.count_nonzero(mask != self.still_mask) > 0.32 * self.detector.radius**2
+            self.still_gray is None
+            or np.count_nonzero(cv2.absdiff(gray, self.still_gray) > 48) > 0.32 * self.detector.radius**2
         ):
-            self.still_mask = mask
+            self.still_gray = gray
             self.quiet_since = t
-        if t - self.quiet_since < 1.0 or not len(heads):
+        if t - self.quiet_since < self.quiet_s or self.active or self.pending:
             return None
-        order = list(range(1, 6))
-        for e in sorted(self.events, key=lambda e: e["start_frame"]):
-            a, b = (s - 1 for s in e["slots"])
-            order[a], order[b] = order[b], order[a]
-        self.fallback = bool(self.unresolved or self.active or self.closed or not self.events)
+        return self._finish()
+
+    def _finish(self):
+        self._retry_leftovers()
+        self.unresolved = [
+            {"slot": v.slot + 1, "start_frame": v.start, "end_frame": v.end} for v in self.leftover
+        ]
+        # Low confidence: an unexplained vacancy, nothing seen, or a near-tie pairing.
+        self.fallback = bool(
+            self.unresolved or not self.events or min(self.margins, default=1) < self.SURE_MARGIN
+        )
         self.state = "done"
         self.samples.clear()
-        self.times.clear()
-        self.hypotheses.clear()
-        return 4 if self.fallback else order.index(self.target + 1) + 1
+        self.answer = self.order().index(self.target) + 1
+        return self.answer
 
 
 def read_frames(source, fps, request_game_size=False):
@@ -523,9 +545,10 @@ def read_frames(source, fps, request_game_size=False):
                     ts = rec["sender_ns"]
                     if first is None:
                         first = ts
-                    im = cv2.imread(str(path / rec["image"]))
+                    file = path / rec["image"]
+                    im = cv2.imread(str(file)) if file.exists() else None
                     if im is None:
-                        raise ValueError(f"cannot read {rec['image']}")
+                        continue  # a frame lost in transfer is a dropped frame, not an error
                     yield (ts - first) / 1e9, im
         else:
             names = sorted(
@@ -592,10 +615,17 @@ def main():
         for timestamp, im in stream:
             answer = tracker.push(crop_game(im, crop), timestamp)
             if answer is not None:
-                print(answer, flush=True)
+                if a.source == "-":
+                    # The Pi receiver expects exactly one ASCII digit and one LF byte.
+                    sys.stdout.buffer.write(f"{answer}\n".encode("ascii"))
+                    sys.stdout.buffer.flush()
+                else:
+                    print(answer, flush=True)
                 break
     finally:
         stream.close()
+    if a.source == "-" and answer is None:
+        p.exit(1, "Pi input ended before a shuffle result was available.\n")
     if a.report:
         a.report.write_text(
             json.dumps(
@@ -603,6 +633,7 @@ def main():
                     "start_slot": None if tracker.target is None else tracker.target + 1,
                     "answer": answer,
                     "fallback": tracker.fallback,
+                    "min_margin": min(tracker.margins, default=None),
                     "state": tracker.state,
                     "events": sorted(tracker.events, key=lambda e: e["start_frame"]),
                     "unresolved": tracker.unresolved,

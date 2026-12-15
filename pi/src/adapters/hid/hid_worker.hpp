@@ -57,6 +57,7 @@ struct HidJob {
     bool jitter = true;
     std::uint64_t seed = 0;
     bool verify_cursor = false;
+    bool confirm_final_goto = false;
 };
 
 // HidWorker 는 시퀀스 하나를 전용 스레드에서 순서대로 실행하는 실행기입니다.

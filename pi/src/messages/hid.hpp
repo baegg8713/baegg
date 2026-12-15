@@ -53,6 +53,7 @@ struct SubmitSequence {
     InputOwner owner = InputOwner::Manual;
     Json steps;
     bool jitter = true;
+    bool confirm_final_goto = false;
 };
 
 // CancelSequence 는 실행 중인 시퀀스를 취소합니다. 결과는 cancelled 로 따로 온다.

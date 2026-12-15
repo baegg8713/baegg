@@ -76,10 +76,24 @@ TEST_CASE("sixteen second limit starts at battle entry and preempts even a pendi
     CHECK_FALSE(plan->attack_pending);
 }
 
-// (앱으로서 설명) 판독한 적 부대 수가 3이 아니면("3부대 조건") 전투 시퀀스를 시작하지 않고 바로 퇴각한다.
+TEST_CASE("three enemy groups are kept in the battle plan") {
+    PolicyFixture f;
+    f.tick(100.05);
+    msg::FrameReading reading;
+    reading.pattern = msg::PatternReading{"16번", 12, {3, 6, 9}, {P(117, 31)}, false};
+    reading.camera = msg::CameraReading{P(117, 31), {}};
+    reading.requested_at = 100.04;
+    f.frame(reading);
+    f.tick(100.1);
+    REQUIRE(f.engine.battle_camera());
+    REQUIRE(f.engine.battle_camera()->groups);
+    CHECK(*f.engine.battle_camera()->groups == std::vector<int>{3, 9, 6});
+    CHECK_FALSE(f.engine.battle_camera()->timeout_reason);
+}
+
 TEST_CASE("bad group count sends escape before starting the battle sequence") {
     // (개발지식을 위한 설명) 반복문 안에서 fixture 를 매번 새로 만들어 같은 시나리오를 입력만 바꿔 되풀이한다(간단한 표 테스트).
-    for (const std::vector<int>& groups : {std::vector<int>{}, std::vector<int>{3}, std::vector<int>{3, 6, 9}}) {
+    for (const std::vector<int>& groups : {std::vector<int>{}, std::vector<int>{3}, std::vector<int>{3, 6, 9, 12}}) {
         PolicyFixture f;
         f.tick(100.05);
         msg::FrameReading reading;
@@ -151,7 +165,7 @@ TEST_CASE("rejection 14 pauses automation and restores it after processing") {
     f.finish(ok_result());
     CHECK(f.reason_requests.size() == 1);
     CHECK(f.logged("1초 뒤 커서를 (1400, 200)으로 이동하고 사진과 공지 처리를 시작합니다."));
-    CHECK(f.logged("사진 촬영 전 커서 이동 완료 · (1400, 200) · 사진 요청"));
+    CHECK(f.logged("사진 촬영 전 커서 위치 확인 완료 · 사진 요청"));
     const auto refused = f.command(msg::RunSequence{0, json::array({json{{"keyboard", "e"}}})});
     CHECK_FALSE(refused.ok);
     CHECK(refused.error == "게임에서 직접 확인한 뒤 자동 우클릭을 다시 켜세요.");
@@ -207,7 +221,7 @@ TEST_CASE("mobile manual mode owns input across battles until explicitly release
     CHECK_FALSE(f.command(msg::MobileCommand{0, Action::Sequence, sequence}).ok);
 }
 
-TEST_CASE("field click alarm requires ten consecutive seconds outside battle wait") {
+TEST_CASE("field battle alarm requires twenty consecutive seconds outside battle wait") {
     EngineFixture f;
     bus::Recorder<msg::RejectionAlarm> alarms{f.bus};
     f.command(msg::SetVideoMode{0,"무시",0});
@@ -227,11 +241,11 @@ TEST_CASE("field click alarm requires ten consecutive seconds outside battle wai
     f.state.waiting_since.reset();
     f.publish_state();
     f.tick(30);
-    f.tick(39.9);
+    f.tick(49.9);
     REQUIRE(alarms.empty());
-    f.tick(40);
-    REQUIRE(alarms.size() == 1);
     f.tick(50);
+    REQUIRE(alarms.size() == 1);
+    f.tick(60);
     CHECK(alarms.size() == 1);
 }
 

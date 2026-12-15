@@ -615,7 +615,6 @@ void UiModel::save_battle_numbers() {
     if (!battle_data) return;
     try {
         Json data = *battle_data;
-        // 화면에 있는 2개만 고치고, 세 번째 대상 값은 기존 값을 그대로 둔다.
         Json& targets = data["targets"];
         for (std::size_t i = 0; i < battle_targets.size() && targets.is_array() && i < targets.size(); i++) {
             targets[i]["lead_px"] = python_int(battle_targets[i].lead_px);

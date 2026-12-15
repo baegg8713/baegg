@@ -68,6 +68,36 @@ def mask_digest(mask):
     return [int(len(xs)), int(np.sum(ys.astype(np.int64) * mask.shape[1] + xs))]
 
 
+def apply_current_opening_policy(result):
+    """Adapt the legacy two-opponent oracle using its measured clusters and camera points."""
+    opening = result['analyze']
+    reason = opening['reason']
+    if not reason:
+        return
+    reading = result['classify']['pattern']
+    if reason == '아군 포함 4부대 감지 · 3부대 필요':
+        me, others = opening['me'], opening['others']
+        opening.update(valid=True, reason='', output=f"me: {me}, other: {','.join(map(str, others))}")
+        camera = result['camera_dim']
+        groups = camera['groups'].copy()
+        for x, y, _ in opening['clusters']:
+            direction = minimap.direction_at(x, y)
+            if direction in others:
+                groups.setdefault(str(direction), [[x, y]])
+        reading['camera'] = dict(camera, groups=groups)
+        allies = groups.get(str(me))
+        if allies:
+            number = 13 + (3, 6, 9, 12).index(me)
+            text = f"{number}번 · 내 위치 {me}시 / 상대 {'·'.join(map(str, others))}시"
+            reading.update(detail='미니맵 판독 완료', pattern=dict(text=text, me=me, others=others, allies=allies))
+        else:
+            reading['detail'] = '전투 패턴 확인 · 내 부대 점 검출 대기'
+    else:
+        updated = reason.replace('3부대 필요', '상대 2~3부대 필요').replace('중복되어 3부대 배치를', '중복되어 배치를')
+        opening['reason'] = updated
+        reading['detail'] = reading['detail'].replace(reason, updated)
+
+
 def expected(jpeg):
     """jpeg 한 장의 기대값 묶음을 만든다. 해상도가 맞지 않으면 classify 결과만 둔다."""
     result = {'classify': {mode: classify_json(jpeg, mode) for mode in ('pattern', 'camera', 'retreat')}}
@@ -88,6 +118,7 @@ def expected(jpeg):
     result['camera_dim'] = camera_json(minimap.observe_camera(roi, dim_directions=minimap.SLOT_ORDER))
     result['scene'] = scene_json(observe_battle_scene(frame))
     result['retreat'] = RETREAT[detect_retreat_overlay(frame)]
+    apply_current_opening_policy(result)
     return result
 
 

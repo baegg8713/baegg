@@ -138,7 +138,7 @@ struct Harness {
 TEST_CASE("Initial pattern requires two consecutive matching results") {
     Harness h;
     h.bus.publish(policy(1, msg::ReadingMode::Pattern));
-    const auto invalid = opening_jpeg({3, 6, 9});
+    const auto invalid = opening_jpeg({3});
     const auto valid = opening_jpeg({3, 6});
     int stamp = 0;
     // (언어/문법 설명) 구조적 바인딩으로 pair 의 두 값을 jpeg·confirmed 로 받는다. 벡터 리터럴 자체가 입력 표 역할을 한다.
@@ -165,21 +165,21 @@ TEST_CASE("Initial pattern requires two consecutive matching results") {
 TEST_CASE("Exception placement confirmed twice becomes an exception pattern without other groups") {
     Harness h;
     h.bus.publish(policy(1, msg::ReadingMode::Pattern));
-    const auto invalid = opening_jpeg({3, 6, 9});
+    const auto invalid = opening_jpeg({3});
     h.bus.publish(frame(1, 1, invalid, 1));
     REQUIRE(h.wait_analyzed(1));
     CHECK_FALSE(h.last_analyzed().pattern.has_value());
-    CHECK(h.last_analyzed().detail == "예외 패턴 · 아군 포함 4부대 감지 · 3부대 필요 · 다음 프레임 확인");
+    CHECK(h.last_analyzed().detail == "예외 패턴 · 아군 포함 2부대 감지 · 상대 2~3부대 필요 · 다음 프레임 확인");
     h.bus.publish(frame(1, 1, invalid, 2));
     REQUIRE(h.wait_analyzed(2));
     const auto& reading = h.last_analyzed();
     REQUIRE(reading.pattern.has_value());
     CHECK(reading.pattern->exception);
-    CHECK(reading.pattern->text == "예외 패턴 · 아군 포함 4부대 감지 · 3부대 필요");
+    CHECK(reading.pattern->text == "예외 패턴 · 아군 포함 2부대 감지 · 상대 2~3부대 필요");
     CHECK(reading.pattern->me == 12);
     CHECK(reading.pattern->others.empty());
     CHECK(reading.pattern->allies.empty());
-    CHECK(reading.detail == "예외 패턴 · 아군 포함 4부대 감지 · 3부대 필요");
+    CHECK(reading.detail == "예외 패턴 · 아군 포함 2부대 감지 · 상대 2~3부대 필요");
 }
 
 // (앱으로서 설명) 요청 조건(policy_id)이 바뀌면 이전 조건에서 본 첫 프레임은 연속 확인에 쓰지 않는다.

@@ -142,6 +142,9 @@ figcaption { color: var(--muted); font-size: .9rem; padding: 0 16px; text-align:
       <img id="screen" alt="노트북 화면" hidden>
       <figcaption id="screenWaiting">노트북 화면 대기 중 · 화면 송신기 연결을 확인하세요</figcaption>
     </figure>
+    <div class="modes">
+      <button id="left">좌클릭</button><button id="right">우클릭</button>
+    </div>
     <div class="status">
       <div><span>단계</span><strong id="stage">-</strong></div>
       <div><span>입력</span><strong id="mode">-</strong></div>
@@ -155,9 +158,6 @@ figcaption { color: var(--muted); font-size: .9rem; padding: 0 16px; text-align:
       <button id="hunt-on">자동 우클릭 켜기</button>
       <button id="hunt-off">자동 우클릭 끄기</button>
       <button id="reconnect">재접속 루틴 실행</button>
-    </div>
-    <div class="modes">
-      <button id="right">우클릭</button><button id="left">좌클릭</button>
     </div>
     <form class="modes" id="typeForm">
       <button type="submit">문자열 제출</button>
@@ -189,7 +189,7 @@ figcaption { color: var(--muted); font-size: .9rem; padding: 0 16px; text-align:
       <button id="pushToggle" hidden disabled>알림 켜기</button>
       <button id="pushTest" hidden>테스트 알림 보내기</button>
     </div>
-    <p class="hint">전투 거부와 자동 사냥 중 대상 우클릭 지연(전투 대기 제외, 연속 10초)이 알림으로 옵니다. 테스트 알림은 게임 입력을 하지 않습니다.</p>
+    <p class="hint">전투 거부와 자동 사냥 중 일반 필드에서 연속 20초간 전투 없음(전투 대기 제외)이 알림으로 옵니다. 테스트 알림은 게임 입력을 하지 않습니다.</p>
 
     <h2>이 기기</h2>
     <p class="hint">다른 사람에게 휴대폰을 넘기기 전이나 Pi 의 접속 키를 바꾼 뒤에 지웁니다.</p>

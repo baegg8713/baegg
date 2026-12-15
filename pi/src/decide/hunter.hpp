@@ -2,7 +2,7 @@
  * [파일 개요: decide/hunter.hpp]
  * (앱으로서 설명) 이 앱의 대표 기능인 "일반 필드 자동 사냥"의 두뇌입니다. 판단 엔진(DecisionEngine)이 Tick(10ms)마다
  *   Hunter::tick 을 부르고, Hunter 는 상태 스냅숏을 보고 HID 입력을 최대 한 건 제출합니다. 우선순위:
- *   (1) 45초간 전투가 없으면 정체 복구(Enter → 포만감 시퀀스)
+ *   (1) 20초간 전투가 없으면 정체 복구(Enter → 포만감 시퀀스)
  *   (2) 포만감이 낮으면 확률 추첨 후 포만감 회복 시퀀스(포만감.json)
  *   (3) 전투모드 준비: 전투모드 패킷이 안 오면 A(3초 간격), 확인되면 F 한 번
  *   (4) 가장 가까운 같은 유형 몬스터를 우클릭(0.9~1.1초 간격) → 서버가 전투로 전환 → 전투는 BattleCamera 담당.
@@ -12,7 +12,7 @@
  *   (3) 시계 두 개: now(epoch 초, 패킷 시각과 비교)와 monotonic(steady 초, 시스템 시계 변경에 영향받지 않는 간격 측정).
  * (언어/문법 설명) 참조 멤버(InputPort& port_), 중첩 enum class, optional 멤버를 많이 씁니다.
  */
-// 일반 필드 자동 사냥 정책입니다: 전투모드 준비, 포만감 회복, 45초 정체 복구, 가장 가까운 몬스터 우클릭.
+// 일반 필드 자동 사냥 정책입니다: 전투모드 준비, 포만감 회복, 20초 정체 복구, 가장 가까운 몬스터 우클릭.
 // 원본: legacy/pi_app/hunting.py(Hunter). 버스를 모르고 InputPort 로만 입력을 낸다.
 // 시간: now 는 epoch 초(패킷 시각과 비교), monotonic 은 steady 초(간격·타이머).
 #pragma once
@@ -36,9 +36,9 @@
 
 namespace pi::decide {
 
-// kFieldIdleSeconds 는 일반 필드에서 전투 없이 이 시간(초, 45초)이 지나면 복구 시퀀스를 실행하는 기준입니다.
+// kFieldIdleSeconds 는 일반 필드에서 전투 없이 이 시간(초, 20초)이 지나면 복구 시퀀스를 실행하는 기준입니다.
 // 사냥이 어떤 이유로든 막혔을 때 사람 개입 없이 다시 움직이게 하려는 장치다.
-inline constexpr double kFieldIdleSeconds = 45;
+inline constexpr double kFieldIdleSeconds = 20;
 // kModeRetrySeconds 는 전투모드 패킷을 받기 전 A 키를 다시 누르는 최소 간격(초)입니다.
 // A 는 전투모드를 켜고 끄는 키로 보여, 패킷 확인 전에 연타하면 켰다 껐다를 반복할 수 있다.
 inline constexpr double kModeRetrySeconds = 3;
@@ -49,7 +49,7 @@ inline constexpr double kClickJitterSeconds = .1;
 
 // 최초 포만감 회복 뒤 HP 바 갱신을 기다리는 시간(초).
 inline constexpr double kPortraitSettleSeconds = 1.0;
-// A·F·45초 복구 앞부분·본캐 사망 회복 앞부분·우클릭 형태는 입력 설정(common::InputSettings)에서 읽는다.
+// A·F·20초 복구 앞부분·본캐 사망 회복 앞부분·우클릭 형태는 입력 설정(common::InputSettings)에서 읽는다.
 // 기본값과 그 이유는 common/input_settings.cpp 의 default_input_steps 에 있다.
 
 // notification_sequence 는 거절 14 공지 입력 시퀀스입니다(결과.txt 의 첫 줄을 채팅창에 입력).
@@ -74,7 +74,7 @@ struct CharacterKey {
 
 /*
  * (앱으로서 설명) 진행 중인 제출이 우클릭이 아닌 "준비·회복" 입력일 때 그 종류. Mode=A(전투모드 토글), Prepare=F,
- *   Feed=포만감 회복, Recovery=45초 정체 복구. 결과를 거둘 때 종류별 후속 처리(예: F 성공이면 prepared_epoch 기록)를 합니다.
+ *   Feed=포만감 회복, Recovery=20초 정체 복구. 결과를 거둘 때 종류별 후속 처리(예: F 성공이면 prepared_epoch 기록)를 합니다.
  * (언어/문법 설명) struct 안에 enum class Kind 를 정의하면서 동시에 멤버 kind 를 선언하고 기본값 Kind::Mode 를 준 형태입니다.
  */
 // FieldAction 은 진행 중 제출의 종류입니다(Python field_action, 우클릭이면 None).
@@ -88,7 +88,7 @@ struct FieldAction {
  * (앱으로서 설명) 필드 자동 사냥의 상태 기계. 주요 상태:
  *   enabled(사용자가 자동 우클릭을 켰는지), future_id_/future_result_(진행 중 제출과 그 결과),
  *   target_id/target_type(지금 우클릭 중인 몬스터), last_clicked_type(유형 기준: 처음 누른 몬스터와 같은 종류만 노림),
- *   field_idle_since(45초 정체 타이머), prepared_epoch(F 를 보낸 전투모드 세대), satiety_chance(이미 추첨한 포만감 구간),
+ *   field_idle_since(20초 정체 타이머), prepared_epoch(F 를 보낸 전투모드 세대), satiety_chance(이미 추첨한 포만감 구간),
  *   reason(지금 무엇을 기다리는지 - UI 에 표시).
  * (개발지식을 위한 설명) "한 번에 하나만": HID 는 시퀀스를 하나씩만 실행하므로(busy) Hunter 도 제출 하나만 추적합니다.
  *   큐를 만들지 않아 오래된 입력이 늦게 실행되는 일이 없습니다(실시간 제어에서 중요한 설계).
@@ -104,7 +104,7 @@ public:
     Hunter(InputPort& port, Random& random, const common::InputSettings& inputs);  // (언어/문법 설명) 참조 인자: 호출자가 가진 객체를 빌려 쓴다. Hunter 보다 그 객체들이 오래 살아야 한다(엔진이 보장).
 
     // tick 은 지난 제출 결과를 거두고 필드 조건을 확인한 뒤 필요한 입력 하나를 제출합니다.
-    // 한 틱에 최대 한 건만 제출하고, 우선순위는 45초 복구 → 포만감 → 전투모드 준비 → 우클릭이다.
+    // 한 틱에 최대 한 건만 제출하고, 우선순위는 20초 복구 → 포만감 → 전투모드 준비 → 우클릭이다.
     // 반환은 로그로 남길 문구(없으면 비어 있음)이고, 지금 대기 사유는 항상 reason 에 남는다. 오류는 예외(호출자가 입력을 멈춘다).
     std::optional<std::string> tick(const msg::StateSnapshot& state, const ScreenMapping& mapping,
                                     const HidReadiness& status, double now, double monotonic);

@@ -161,6 +161,7 @@ void HidAdapter::on_submit(const msg::SubmitSequence& message) {
         std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch())
             .count());
     job.verify_cursor = options_.verify_cursor;
+    job.confirm_final_goto = message.confirm_final_goto;
     if (!worker_->submit(std::move(job)))  // (앱으로서 설명) 실행 중이면 submit 이 false → 즉시 busy 결과. 판단 계층은 busy 를 받고 다음 Tick 에 다시 판단한다.
         bus_.publish(finished(message, msg::SequenceStatus::Busy, total, "another sequence is running"));
 }
@@ -251,9 +252,7 @@ void HidAdapter::start_service() {
             if (options_.simulate) transport = std::make_unique<SimulatedTransport>();
             else transport = make_bluez_transport(options_.adapter, options_.device_name,
                                                   [this](std::string line) { log(std::move(line)); });  // (언어/문법 설명) 람다를 LogFn(std::function)으로 넘긴다. Bluez 의 GLib 스레드에서 불려도 log() 는 publish 만 하므로 안전하다.
-            HidWorker::CursorCheckFn on_cursor_check;
-            if (options_.verify_cursor)
-                on_cursor_check = [this](msg::CursorCheckRequest request) { bus_.publish(std::move(request)); };
+            HidWorker::CursorCheckFn on_cursor_check = [this](msg::CursorCheckRequest request) { bus_.publish(std::move(request)); };
             // (개발지식을 위한 설명) HidWorker 생성자는 실행 스레드의 CPU 고정이 끝날 때까지 기다리고, 실패하면 예외 → 아래 catch → last_error_.
             auto worker = std::make_unique<HidWorker>(
                 *transport, resolve_cpu(options_),

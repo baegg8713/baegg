@@ -4,7 +4,7 @@
 /*
  * [파일 개요] tests/decide/test_hunter.cpp
  * (앱으로서 설명) 필드 자동 사냥(Hunter)의 판단 규칙을 시험한다: 가장 가까운 같은 유형 몬스터를 우클릭,
- *   유저·교전 중·안 움직이는 대상 제외, 포만감 회복 시퀀스, 전투모드(A/F 키) 준비, 45초 정체 복구, 실패 시 사냥 끄기.
+ *   유저·교전 중·안 움직이는 대상 제외, 포만감 회복 시퀀스, 전투모드(A/F 키) 준비, 20초 정체 복구, 실패 시 사냥 끄기.
  * (개발지식을 위한 설명) HuntFixture 가 "보정 끝·BLE 연결·몬스터 2,3 과 유저 4" 장면을 만든다.
  *   흐름: f.tick(시각) → 엔진이 SubmitSequence 를 냄 → f.finish(결과) 로 HID 결과를 돌려줌 → 다음 tick 에서 결과를 반영.
  *   제출 간격 0.70~0.80초의 무작위 값은 FixedRandom 의 uniform_default(0.75)로 고정되어 결과가 늘 같다.
@@ -293,9 +293,9 @@ TEST_CASE("explicitly disabled combat mode never clicks and retries a at the ret
 TEST_CASE("satiety recovery rolls once per lower band and uses the satiety json") {
     HuntFixture f;
     f.state.entities = {f.state.entities[0]};
-    f.random->randoms = {.5, .79};
+    f.random->randoms = {.75, .89};
     int stamp = 0;
-    for (int satiety : {2001, 2000, 1900, 1000, 999, 500, 499, 450}) {
+    for (int satiety : {2001, 2000, 1501, 1500, 1001, 1000, 999}) {
         ++stamp;
         f.state.satiety = satiety;
         f.publish_state();
@@ -309,24 +309,24 @@ TEST_CASE("satiety recovery rolls once per lower band and uses the satiety json"
     CHECK(f.call(0) == satiety_file());
 }
 
-TEST_CASE("45 idle field seconds drain input then run enter and satiety exclusively") {
+TEST_CASE("20 idle field seconds drain input then run enter and satiety exclusively") {
     HuntFixture f;
     f.tick(10);
     REQUIRE(f.calls() == 1);
-    f.tick(54.99);
+    f.tick(29.99);
     CHECK(f.cancels.messages.empty());
-    f.tick(55);
+    f.tick(30);
     REQUIRE_FALSE(f.cancels.messages.empty());
     CHECK(f.calls() == 1);
     f.finish(result(msg::SequenceStatus::Cancelled));
-    f.tick(55.01);
-    f.tick(55.02);
+    f.tick(30.01);
+    f.tick(30.02);
     REQUIRE(f.calls() == 2);
     const auto enter = json::array({json{{"keyboard", "enter"}}});
     CHECK(f.call(1) == join_steps(enter, f.engine.hunter().satiety_sequence()));
     CHECK_FALSE(f.command(msg::RunSequence{0, enter}).ok);
     f.finish(ok_result());
-    f.tick(56);
+    f.tick(31);
     CHECK(f.command(msg::RunSequence{0, enter}).ok);
 }
 

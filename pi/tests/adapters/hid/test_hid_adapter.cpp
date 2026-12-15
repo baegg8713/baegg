@@ -165,6 +165,21 @@ TEST_CASE("click and key wait for the desktop cursor confirmation") {
 }
 
 // (앱으로서 설명) 커서를 확인하지 못하면 그 뒤의 누름을 보내지 않는다(엉뚱한 곳 클릭 방지).
+TEST_CASE("notice photo move waits for the last configured goto even without a click") {
+    for (bool confirmed : {false, true}) {
+        Fixture f;
+        f.start();
+        const auto steps = msg::Json::parse(R"([{"goto":{"x":1200,"y":300}},{"wait":1}])");
+        f.bus.publish(msg::SubmitSequence{15, msg::InputOwner::Manual, steps, false, true});
+        REQUIRE(pump(f.bus, [&] { return !f.checks.empty(); }));
+        const auto request = f.checks.last();
+        CHECK(request.target == msg::PointI{1200, 300});
+        CHECK(f.result_for(15) == nullptr);
+        f.bus.publish(msg::CursorCheckResult{15, request.step, confirmed, std::nullopt, "fixture"});
+        CHECK(f.wait_result(15).ok() == confirmed);
+    }
+}
+
 TEST_CASE("an unconfirmed cursor never sends the dependent input") {
     Fixture f(true);
     f.start();

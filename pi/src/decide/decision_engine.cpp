@@ -473,7 +473,7 @@ void DecisionEngine::on_state_changed(const msg::StateChanged& message) {
     snapshot_ = message.snapshot;
     if (snapshot_->battle || snapshot_->waiting_since || previous->session != snapshot_->session ||
         previous->player != snapshot_->player || previous->capture_epoch != snapshot_->capture_epoch) {
-        field_without_click_since_.reset();
+        field_without_battle_since_.reset();
         battle_delay_reported_ = false;
     }
     if (hunter_.enabled && ((previous->checking_whisper && !snapshot_->checking_whisper) ||
@@ -795,10 +795,7 @@ void DecisionEngine::on_sequence_finished(const msg::SequenceFinished& finished)
             fail_shuffle("결과 시퀀스 실패 · " + std::string(msg::status_text(finished.result.status)));
         }
     }
-    if (hunter_.deliver(finished.id, finished.result) && hunter_.target_id && finished.result.ok()) {
-        field_without_click_since_.reset();
-        battle_delay_reported_ = false;
-    }
+    hunter_.deliver(finished.id, finished.result);
     if (finished.id == reconnect_id_ &&
         (reconnect_phase_ == ReconnectPhase::Logout || reconnect_phase_ == ReconnectPhase::Login)) {
         if (!finished.result.ok()) stop_reconnect("시퀀스 실패");
@@ -816,7 +813,7 @@ void DecisionEngine::on_sequence_finished(const msg::SequenceFinished& finished)
     if (rejection_capture_move_id_ && finished.id == *rejection_capture_move_id_) {
         rejection_capture_move_id_.reset();
         if (finished.result.ok()) {
-            log("전투 거절 14 사진 촬영 전 커서 이동 완료 · (1400, 200) · 사진 요청");
+            log("전투 거절 14 사진 촬영 전 커서 위치 확인 완료 · 사진 요청");
             reason_photo_ = ReasonPhoto::Requested;
             bus_.publish(msg::RequestReasonFrame{});
         } else {
@@ -1170,7 +1167,8 @@ std::optional<std::int64_t> DecisionEngine::request_input(common::InputKind kind
 
 void DecisionEngine::submit_input(const PendingInput& input) {
     arbiter_.active = ActiveInput{input.id, input.owner, input.kind, input.priority};
-    bus_.publish(msg::SubmitSequence{input.id, input.owner, input.steps, input.jitter});
+    bus_.publish(msg::SubmitSequence{input.id, input.owner, input.steps, input.jitter,
+                                     input.kind == common::InputKind::RejectionMove});
 }
 
 void DecisionEngine::drop_pending(const std::string& reason) {
@@ -1427,13 +1425,13 @@ void DecisionEngine::advance() {
     if (!snapshot_->capturing || snapshot_->connection_closed || snapshot_->battle || mobile_manual_ ||
         snapshot_->waiting_since || !hunter_.enabled || !snapshot_->field_confirmed || !snapshot_->player ||
         snapshot_->dead || snapshot_->checking_whisper || now_mono() < snapshot_->ended_until_mono) {
-        field_without_click_since_.reset();
+        field_without_battle_since_.reset();
         battle_delay_reported_ = false;
     } else {
-        if (!field_without_click_since_) field_without_click_since_ = now_mono();
-        if (!battle_delay_reported_ && now_mono() - *field_without_click_since_ >= 10) {
+        if (!field_without_battle_since_) field_without_battle_since_ = now_mono();
+        if (!battle_delay_reported_ && now_mono() - *field_without_battle_since_ >= kFieldIdleSeconds) {
             battle_delay_reported_ = true;
-            const std::string detail = "자동 사냥 중 10초간 대상 우클릭 없음";
+            const std::string detail = "자동 사냥 중 일반 필드 20초간 전투 없음";
             log(detail);
             bus_.publish(msg::RejectionAlarm{detail});
         }
@@ -1565,11 +1563,11 @@ void DecisionEngine::advance_video() {
         // 패턴은 해석 계층이 연속 두 프레임에서 같을 때만 넘긴다. 처음 확정된 패턴으로 대상 부대를 고정한다.
         if (frame->pattern && !plan.groups) {
             const auto& reading = *frame->pattern;
-            // 내 부대 + 상대 두 부대 전투만 진행한다. 아니면 퇴각 사유로 둔다.
-            if (reading.others.size() != 2) {
+            // 내 부대 + 상대 두세 부대 전투만 진행한다. 아니면 퇴각 사유로 둔다.
+            if (reading.exception || reading.others.size() < 2 || reading.others.size() > 3) {
                 pattern_ = reading.text;
                 pattern_key_ = key;
-                plan.timeout_reason = "3부대 조건 불충족 · " + reading.text;
+                plan.timeout_reason = "상대 2~3부대 조건 불충족 · " + reading.text;
                 continue;
             }
             if (!reading.allies.empty() && observation) {

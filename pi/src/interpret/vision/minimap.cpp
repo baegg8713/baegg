@@ -32,13 +32,13 @@ namespace {
 const std::vector<cv::Point> kDiamond{{117, 18}, {195, 61}, {117, 103}, {39, 61}};  // (언어/문법 설명) 위·오른쪽·아래·왼쪽 꼭짓점. 중첩 중괄호로 cv::Point 를 바로 만든다
 
 /*
- * (앱으로서 설명) 정상 3부대 배치 12가지 목록입니다. 배치 번호(UI 의 'N번 · 내 위치 …')가 이 목록의 순번입니다.
+ * (앱으로서 설명) 상대 2~3부대 배치 16가지 목록입니다. 배치 번호(UI 의 'N번 · 내 위치 …')가 이 목록의 순번입니다.
  * (개발지식을 위한 설명) "처음 쓸 때 한 번만 계산하는 지연 초기화(lazy initialization)" 입니다. C++11 부터 함수 안 static 지역 변수의 초기화는
  *   스레드 안전이 보장됩니다(magic statics).
  * (언어/문법 설명) [] { ... }() 는 람다를 만들자마자 호출(IIFE)하는 관용구입니다. 복잡한 계산 결과로 const 변수를 초기화할 때 씁니다.
  *   반환 타입이 const 참조(&)라 호출할 때마다 목록을 복사하지 않습니다. std::pair 는 비교 연산자가 있어 std::sort 로 사전순 정렬됩니다.
  */
-// allowed_patterns 는 허용 배치 12가지를 (me, others) 오름차순으로 정렬한 목록입니다.
+// allowed_patterns 는 허용 배치 16가지를 번호순으로 담은 목록입니다.
 // 패턴 번호(1부터)가 이 순서의 순번이라 Python sorted(ALLOWED) 와 같은 순서여야 한다.
 const std::vector<std::pair<int, std::vector<int>>>& allowed_patterns() {
     static const std::vector<std::pair<int, std::vector<int>>> patterns = [] {
@@ -53,6 +53,13 @@ const std::vector<std::pair<int, std::vector<int>>>& allowed_patterns() {
             }
         }
         std::sort(result.begin(), result.end());
+        // Keep the two-opponent pattern numbers 1–12; append the four larger openings.
+        for (int me : kSlotOrder) {
+            std::vector<int> others;
+            for (int direction : kSlotOrder)
+                if (direction != me) others.push_back(direction);
+            result.emplace_back(me, others);
+        }
         return result;
     }();
     return patterns;
@@ -455,7 +462,7 @@ OtherClusters detect_other_clusters(const cv::Mat& roi, int me, const std::vecto
         }
         result.others.push_back(*direction);
     }
-    // 상대는 많아야 두 부대이므로 묶음이 3개를 넘으면 배치를 믿을 수 없다.
+    // 상대는 많아야 세 부대이므로 묶음이 3개를 넘으면 배치를 믿을 수 없다.
     if (result.clusters.size() > 3 || invalid) result.clusters.push_back({-1.0, -1.0, -1});
     std::sort(result.others.begin(), result.others.end());
     return result;
@@ -485,9 +492,9 @@ Detection analyze_roi(const cv::Mat& roi, const MinimapCache& cache) {
     const bool invalid = std::any_of(detection.clusters.begin(), detection.clusters.end(),
                                      [](const Cluster& c) { return c.count == -1; });
     if (invalid) {
-        detection.reason = "상대 부대 방향이 어긋나거나 중복되어 3부대 배치를 확인할 수 없음";
+        detection.reason = "상대 부대 방향이 어긋나거나 중복되어 배치를 확인할 수 없음";
     } else if (pattern_number(*detection.me, detection.others) == 0) {
-        detection.reason = "아군 포함 " + std::to_string(1 + detection.others.size()) + "부대 감지 · 3부대 필요";
+        detection.reason = "아군 포함 " + std::to_string(1 + detection.others.size()) + "부대 감지 · 상대 2~3부대 필요";
     }
     return detection;
 }

@@ -418,8 +418,8 @@ include 규칙(`tools/check_layers.cmake`, ctest `architecture_layers`): 각 디
 3. 수동 전투의 상대 유형(`battle_target`)을 전투마다 한 번 기준으로 삼는다.
 4. 진행 중 우클릭 대상이 사라지거나 유형이 바뀌거나 전투/대기 신호가 걸리면 취소한다.
 5. 초상화 확인(`checking_portraits`, 자동 사냥 시작·캐릭터 변경·전투 종료·귓속말 확인 완료·본캐 부활 표시 뒤. 기준은 시작·접속·캐릭터 변경 때 버린다): 기준(`portrait_baseline`)이 없으면 포만감 시퀀스를 한 번 실행하고 `kPortraitSettleSeconds`(1초) 뒤 12칸 회색조 밝기(`msg::PortraitReading`)를 기준으로 저장한다. 기준이 있으면 `darkened_portraits`(기준의 80% 미만, 기준 30 미만 칸 제외)로 사망을 본다. 본캐(0번 칸)면 `LeaderRevive`(기본 `4초 대기 → Enter`) + 포만감, 일반 캐릭터만이면 포만감. 초상화가 안 보이면 F 를 한 번 누르고, 그래도 안 보이면 사냥을 끈다.
-6. 필드 정체 복구: 전투 없이 5분이면 `IdleRecovery`(기본 `Esc → 2s → Esc → 250ms`) + `포만감.json`.
-7. 포만감 회복: 2000 이하 50%, 1000 미만 80%, 500 미만 100%. 더 높은 확률 구간에 처음 들어설 때 한 번 추첨한다.
+6. 필드 정체 복구: 전투 없이 20초이면 `IdleRecovery`(기본 `Enter`) + `포만감.json`.
+7. 포만감 회복: 2000 이하 75%, 1500 이하 90%, 1000 이하 100%. 더 높은 확률 구간에 처음 들어설 때 한 번 추첨한다.
 8. 전투모드 준비: 미확인이면 A(3초 간격), 확인되면 전투모드 epoch 마다 F 한 번.
 9. 우클릭: 후보는 `targeting::exclusion_reason` 이 비어 있는 몬스터(내 캐릭터·유저·좌표 없음·교전/대기 신호·최근 0.5초 무이동 제외)이고 유형 기준과 같은 것(`MonsterType::matches`: 이름이 같거나, 유형 코드가 같고 하위 유형이 같거나 한쪽이 모름). `nearest_index` 로 가장 가까운 것을 고르고 `ScreenMapping::click_target`(Y 보정 포함)이 `kMonsterClickBounds`(X 400~1600, Y 75~890) 안이어야 한다. 제출 간격 0.9~1.1초 균등 추첨(`kClickIntervalSeconds`·`kClickJitterSeconds`, `Random` 주입).
 
@@ -436,7 +436,7 @@ A·F·정체 복구 앞부분·본캐 사망 회복 앞부분·우클릭 형태�
 ### 9.3 전투 (`decide/battle_camera.cpp`)
 
 ```
-배치 확정 (FrameInterpreter 가 두 프레임 연속 확인, 상대가 두 부대가 아니면 퇴각 사유)
+배치 확정 (FrameInterpreter 가 두 프레임 연속 확인, 상대가 2~3부대가 아니면 퇴각 사유)
   → 중앙 방향키 100ms + 시작 시퀀스를 한 번에 제출 (resolve_start: {"goto":"inward"} → 내 방향 좌표)
   → 대상마다 (내 방향에서 시계 방향, 정반대 부대는 마지막):
        시점 이동: 대상 체력바가 안 보이면 plan_approach 가 화살표 하나를 고름 → 누른 뒤 새 프레임 확인
@@ -446,7 +446,7 @@ A·F·정체 복구 앞부분·본캐 사망 회복 앞부분·우클릭 형태�
   → 퇴각: open(Esc) → 메뉴 확인 → click(중앙 좌클릭) → 확인창 확인 → confirm(Enter) → 종료 패킷 대기
 ```
 
-- 퇴각 조건(`retreat_trigger`): 이미 정한 사유(3부대 불충족 등), 진입 패킷부터 16초, 6초 동안 진척 없음. 모든 대상 처리도 퇴각이다. 감시가 걸리면 실행 중인 어떤 입력이든 취소한다.
+- 퇴각 조건(`retreat_trigger`): 이미 정한 사유(상대 2~3부대 조건 불충족 등), 진입 패킷부터 16초, 6초 동안 진척 없음. 모든 대상 처리도 퇴각이다. 감시가 걸리면 실행 중인 어떤 입력이든 취소한다.
 - 입력 하나를 보낸 뒤에는 그 입력이 끝난 다음에 요청된 프레임만 보고 다음을 정한다(`after`). 프레임 나이 제한: 판단 0.6초, 조준 0.2초.
 - 공격이 중간에 실패하면 `remaining_attack_steps` 로 남은 단계만 다시 보낸다(공격 키가 두 번 나가지 않게, 2회까지).
 - 미니맵 부대 추적(`observe`): 점을 각 부대의 직전 점들에 거리로 다시 배정한다(반경 18px, 애매하면 방향 구역으로). 방향 구역을 넘는 부대도 따라간다.
@@ -459,7 +459,7 @@ A·F·정체 복구 앞부분·본캐 사망 회복 앞부분·우클릭 형태�
 
 - S2C 거절 14(현재 세션, 8000, `BattleRejected.code == 14`, `handle_rejected`): 휴대폰 수동 입력 중이 아니면 재접속을 멈추고 `rejection_paused_`·`rejection_workflow_active_` 를 세운 뒤 입력을 즉시 멈춘다(`stop_inputs`). 처리(`advance_rejection_workflow`)는 차례로:
   1. 패킷 수신 단조 시각에서 1초가 지난 첫 Tick 에 `RejectionMove`(기본 (1400,200) 이동 → 100ms)를 낸다. 이 입력과 아래 공지 입력만 차단 중에 허용한다.
-  2. 이동이 끝나면 `RequestReasonFrame` 을 보낸다. 화면 adapter 는 다음 요청을 이 사진으로 쓰고, 저장 adapter 가 `logs/14/reason.png` 에 원자적으로 저장한 뒤 자기 스레드에서 사진 후처리(`reason_command`, 60초 넘으면 프로세스 그룹을 SIGKILL)와 공지글 스크립트(`notice_command`, 제한 없음)를 실행하고 `ReasonFrameProcessed` 로 알린다.
+  2. Windows에서 확인한 커서가 마지막 이동 목표의 각 축 ±3px 안에 들어오면 `RequestReasonFrame`을 보낸다. 좌표 확인에 실패하면 촬영을 중단한다. 화면 adapter 는 다음 요청을 이 사진으로 쓰고, 저장 adapter 가 `logs/14/reason.png` 에 원자적으로 저장한 뒤 자기 스레드에서 사진 후처리(`reason_command`, 60초 넘으면 프로세스 그룹을 SIGKILL)와 공지글 스크립트(`notice_command`, 제한 없음)를 실행하고 `ReasonFrameProcessed` 로 알린다.
   3. `RejectionNotice`(`notification_sequence`: `/home/pi/stprocess/결과.txt` 첫 줄을 `keyboard_string` `us` 로 입력)를 낸다.
   - 끝나거나 어느 단계든 실패하면 `finish_rejection_workflow` 가 차단을 풀고 `AcknowledgeRejection` 으로 상태 계층의 거부 표시도 푼 뒤, 거절 전에 사냥 중이었으면 사냥을 다시 켠다. 처리 중에는 `start_hunting` 이 거부된다.
 - 14번 공지 픽셀의 그레이스케일 값이 100 이하이면 판정 JPEG의 수신 시각(ns)을 기록 ID로 사용한다. 판정 JPEG를 먼저 보관하고 셔플과 동시에 18초 동안 `FramePolicy.recording` 을 실어 20 FPS 로 요청한다. 화면 adapter 는 송신기가 `R` 을 지원하면 `R`+ID 로 노트북도 같은 프레임을 저장하게 하고, 저장 adapter 는 기록 구간 프레임을 `logs/video_rx/rejection_<ID>/` 에 쓴다.

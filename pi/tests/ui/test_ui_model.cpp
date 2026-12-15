@@ -558,25 +558,26 @@ TEST_CASE("pressing a sequence button runs its steps") {
     CHECK(runs.last().steps == json::parse(R"([{"keyboard": "a"}])"));
 }
 
-// (앱으로서 설명) 전투 숫자 칸은 앞 두 대상을 보이고 저장할 때 세 번째 대상은 유지한다.
-TEST_CASE("battle number fields show the first two targets and save keeps the third") {
+// (앱으로서 설명) 전투 숫자 칸은 세 대상의 값을 편집하고 저장한다.
+TEST_CASE("battle number fields show and save all three targets") {
     bus::Bus bus;
     ui::Inbox inbox(bus);
     Recorder<msg::SaveBattleInputs> saves(bus);
     UiModel model = make_model(bus);
     model.apply(msg::BattleInputsView{default_battle_inputs()});
-    REQUIRE(model.battle_targets.size() == 2);
+    REQUIRE(model.battle_targets.size() == 3);
     CHECK(model.battle_targets[0].lead_px == "200");
     CHECK(model.retreat_gap_text == "250");
     model.battle_targets[1].lead_px = "300";
     model.battle_targets[1].pan_ms = "70";
+    model.battle_targets[2].lead_px = "250";
     model.retreat_gap_text = "100";
     model.save_battle_numbers();
     pump(bus, inbox, model);
     REQUIRE(saves.size() == 1);
     CHECK(saves.last().data["targets"][1]["lead_px"] == 300);
     CHECK(saves.last().data["targets"][1]["pan_ms"] == 70);
-    CHECK(saves.last().data["targets"][2]["lead_px"] == 200);
+    CHECK(saves.last().data["targets"][2]["lead_px"] == 250);
     CHECK(saves.last().data["retreat_gap_ms"] == 100);
     bus.publish(msg::CommandReply{saves.last().request_id, true, "", ""});
     pump(bus, inbox, model);

@@ -3,7 +3,7 @@
  * (앱으로서 설명) 필드 자동 사냥의 구현. 가장 중요한 함수는 맨 아래 Hunter::tick 이고, 한 번 호출의 흐름은:
  *   [A] 캐릭터가 바뀌었으면 상태 초기화 → [B] 지난 제출 결과 거두기 → [C] 최근 전투 상대로 유형 기준 갱신
  *   → [D] 꺼져 있으면 끝 → [E] 진행 중 입력이 무효해졌으면 취소 → [F] 필드 조건(캡처·접속·본캐·비전투) 확인
- *   → [G] 실행 중이면 대기 → [H] 45초 정체 복구 → [I] 포만감 회복 → [J] 전투모드 준비 → [K] 클릭 간격·좌표·포만감 하한 확인
+ *   → [G] 실행 중이면 대기 → [H] 20초 정체 복구 → [I] 포만감 회복 → [J] 전투모드 준비 → [K] 클릭 간격·좌표·포만감 하한 확인
  *   → [L] 후보 수집과 제외 사유 집계 → [M] 가장 가까운 후보 우클릭 제출.
  *   반환 문자열은 로그 창에 남길 문구이고, 대기 사유는 항상 reason 멤버에 남아 UI 상단에 보입니다.
  * (개발지식을 위한 설명) 한 함수 안에서 "early return" 을 연속으로 쓰는 우선순위 체인입니다. 위에서 return 한 조건이
@@ -52,7 +52,7 @@ json report_json(const msg::HidReport& report) {  // (앱으로서 설명) HID �
 std::string error_text(const msg::SequenceResult& result) { return result.error.empty() ? "None" : result.error; }  // (언어/문법 설명) 한 줄 함수: 삼항 연산자로 빈 문자열이면 "None".
 
 // percent0 은 Python f"{x:.0%}" 입니다(포만감 확률 표시).
-// 포만감 추첨 로그(50%·80%·100%)를 Python 판과 같은 글자로 남기려고 둡니다.
+// 포만감 추첨 로그(75%·90%·100%)를 Python 판과 같은 글자로 남기려고 둡니다.
 std::string percent0(double chance) { return py_fixed(chance * 100, 0) + "%"; }
 
 }  // namespace
@@ -190,7 +190,7 @@ std::optional<std::string> Hunter::prepare_field(const msg::StateSnapshot& state
 }
 
 /*
- * (앱으로서 설명) 포만감 회복 확률 추첨. 포만감 구간별 회복 확률: 2000 이하 50%, 1000 미만 80%, 500 미만 100%.
+ * (앱으로서 설명) 포만감 회복 확률 추첨. 포만감 구간별 회복 확률: 2000 이하 75%, 1500 이하 90%, 1000 이하 100%.
  *   "더 높은 확률 구간에 처음 들어설 때" 한 번만 추첨합니다(같은 구간에서 매 틱 추첨하면 결국 거의 확실히 실행되므로).
  *   satiety_chance 는 이미 추첨한 구간의 확률이고, 회복되어 구간이 내려가면 기준도 따라 내립니다.
  * (개발지식을 위한 설명) 무작위성을 주입된 Random 으로 얻어 테스트가 추첨 결과를 고정할 수 있습니다.
@@ -198,7 +198,7 @@ std::optional<std::string> Hunter::prepare_field(const msg::StateSnapshot& state
  */
 std::optional<std::string> Hunter::recover_satiety(const std::optional<int>& satiety, const HidReadiness& status) {
     if (!satiety) return std::nullopt;
-    const double chance = *satiety < 500 ? 1.0 : *satiety < 1000 ? .8 : *satiety <= 2000 ? .5 : 0.0;  // (언어/문법 설명) 삼항 연산자 연쇄로 구간별 확률을 고른다. .8 = 0.8.
+    const double chance = *satiety <= 1000 ? 1.0 : *satiety <= 1500 ? .90 : *satiety <= 2000 ? .75 : 0.0;
     if (chance <= satiety_chance) {
         // 같은 구간이거나 회복되어 낮아진 경우: 기준만 따라 내리고 추첨하지 않는다.
         satiety_chance = chance;
@@ -470,7 +470,7 @@ std::optional<std::string> Hunter::tick(const msg::StateSnapshot& state, const S
     if (idle_recovery_due(state, monotonic) && status.absolute_mouse && status.keyboard) {
         const auto steps = join_steps(json::array({json{{"keyboard", "enter"}}}), satiety_sequence());
         auto message = submit_field(common::InputKind::IdleRecovery, steps, FieldAction{FieldAction::Kind::Recovery, 0},
-                                    "일반 필드 45초간 전투 없음 · Enter → 포만감 회복");
+                                    "일반 필드 20초간 전투 없음 · Enter → 포만감 회복");
         field_idle_since = monotonic;
         return message;
     }

@@ -265,7 +265,7 @@ FrameAnalysis classify_decoded(const cv::Mat& frame, msg::ReadingMode mode) {
         std::vector<int> dims{*detection.me};  // (언어/문법 설명) *optional 로 값을 꺼낸다(값이 있다는 것을 valid() 가 보장)
         dims.insert(dims.end(), detection.others.begin(), detection.others.end());  // (언어/문법 설명) 다른 벡터의 원소를 끝에 이어 붙인다
         auto camera = observe_camera(roi, dims, cache);
-        // 배치 번호는 허용 배치 12개를 (내 방향, 상대 방향들) 오름차순으로 정렬한 1부터의 순번이다.
+        // 배치 번호는 상대 두 부대가 1~12번, 세 부대가 13~16번이다.
         const int number = pattern_number(*detection.me, detection.others);
         const std::string text = std::to_string(number) + "번 · 내 위치 " + std::to_string(*detection.me) + "시 / 상대 " +
                                  join_directions(detection.others) + "시";

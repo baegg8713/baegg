@@ -271,7 +271,7 @@ private:
     bool hunt_manually_stopped_ = false;
     bool mobile_manual_ = false;
     double mobile_view_until_ = 0;
-    std::optional<double> field_without_click_since_;
+    std::optional<double> field_without_battle_since_;
     bool battle_delay_reported_ = false;
     bool login_hunt_pending_ = false;
     bool login_tab_pending_ = false;

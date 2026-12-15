@@ -368,8 +368,7 @@ void HidWorker::execute(const Pending& pending) {
      *   (id, step) 짝 맞추기는 늦게 도착한 이전 질의의 답이 새 질의를 통과시키는 것을 막는다.
      * (언어/문법 설명) const auto [x, y] = *unconfirmed_cursor; 는 구조적 바인딩(C++17): pair 의 first/second 를 이름 붙여 꺼낸다.
      */
-    auto confirm_cursor = [&] {
-        const auto [x, y] = *unconfirmed_cursor;
+    auto confirm_cursor = [&](int x, int y) {
         const auto deadline = Clock::now() + kCursorTimeout;
         {
             std::lock_guard lock(mutex_);
@@ -411,7 +410,7 @@ void HidWorker::execute(const Pending& pending) {
                                         step.kind == StepKind::Keyboard || step.kind == StepKind::KeyDown ||
                                         step.kind == StepKind::KeyboardString;
             const bool cursor_required = unconfirmed_cursor.has_value() && triggers_input;
-            if (cursor_required) confirm_cursor();
+            if (cursor_required) confirm_cursor(unconfirmed_cursor->first, unconfirmed_cursor->second);
             const auto action_started = elapsed_ms(started);
             // (언어/문법 설명) enum class 에 대한 switch. 모든 열거값을 다루므로 -Wswitch 경고가 없고, 새 StepKind 를 더하면 컴파일러가 누락을 알려 준다.
             switch (step.kind) {
@@ -478,6 +477,13 @@ void HidWorker::execute(const Pending& pending) {
                                {"end_ms", elapsed_ms(started)}});
             if (cursor_required) timings.back()["cursor_confirm_and_settle_ms"] = action_started - before;
             ++completed;
+        }
+        if (job.confirm_final_goto) {
+            const auto last_move = std::find_if(job.steps.rbegin(), job.steps.rend(),
+                [](const auto& step) { return step.kind == StepKind::Goto; });
+            if (last_move == job.steps.rend())
+                throw CursorUnconfirmed("photo sequence has no goto to confirm");
+            confirm_cursor(last_move->x, last_move->y);
         }
         result.failed_step.reset();
     // (언어/문법 설명) catch 는 위에서부터 첫 번째로 맞는 것이 선택된다. 구체적인 예외 타입을 먼저 둔다.

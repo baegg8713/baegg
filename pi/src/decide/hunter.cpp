@@ -303,11 +303,13 @@ std::optional<std::string> Hunter::tick(const msg::StateSnapshot& state, const S
         }
         if (action && enabled && result.status == msg::SequenceStatus::Cancelled &&
             (action->kind == FieldAction::Kind::Prepare || action->kind == FieldAction::Kind::PortraitRecovery ||
+             action->kind == FieldAction::Kind::LeaderRecovery ||
              action->kind == FieldAction::Kind::BaselineFeed)) {
             request_portraits(monotonic);
             reason = "초상화 입력 중단 · 일반 필드 재확인";
             return reason;
         }
+        if (same_character && enabled && result.ok() && !state.battle) field_idle_since = monotonic;
         if (!action) {
             reason = std::string("HID ") + (result.ok() ? "completed" : msg::status_text(result.status)) + " · " +
                      click_report;
@@ -326,7 +328,10 @@ std::optional<std::string> Hunter::tick(const msg::StateSnapshot& state, const S
             portraits.reset();
             satiety_chance = 1;
             return "초상화 기준 측정 전 포만감 입력 완료 · " + common::py_dumps(result.step_timings);
-        } else if ((action->kind == FieldAction::Kind::Feed || action->kind == FieldAction::Kind::Recovery ||
+        } else if ((action->kind == FieldAction::Kind::Recovery || action->kind == FieldAction::Kind::LeaderRecovery) &&
+                   result.ok()) {
+            return action->kind == FieldAction::Kind::Recovery ? "정체 복구 완료" : "본캐 사망 회복 완료";
+        } else if ((action->kind == FieldAction::Kind::Feed ||
                     action->kind == FieldAction::Kind::PortraitRecovery) &&
                    result.ok()) {
             // 방금 회복했으므로 현재 구간에서 포만감 추첨을 한 번 건너뛰게 한다.
@@ -458,19 +463,18 @@ std::optional<std::string> Hunter::tick(const msg::StateSnapshot& state, const S
                          " (" + percent0(portraits->brightness[slot] / base) + ")";
             }
             if (dead.front() == 0) {
-                const json sequence =
-                    join_steps(inputs_.steps(common::InputKind::LeaderRevive), satiety_sequence());
-                return submit_field(common::InputKind::LeaderRevive, sequence, {FieldAction::Kind::PortraitRecovery, 0},
-                                    "본캐 초상화 밝기 저하(칸 " + slots + ") · 본캐 사망 회복 → 포만감");
+                return submit_field(common::InputKind::LeaderRevive, inputs_.steps(common::InputKind::LeaderRevive),
+                                    {FieldAction::Kind::LeaderRecovery, 0},
+                                    "본캐 초상화 밝기 저하(칸 " + slots + ") · 본캐 사망 회복");
             }
             return submit_field(common::InputKind::MemberRevive, satiety_sequence(), {FieldAction::Kind::PortraitRecovery, 0},
                                 "일반 캐릭터 초상화 밝기 저하(칸 " + slots + ") · 포만감");
         }
     }
     if (idle_recovery_due(state, monotonic) && status.absolute_mouse && status.keyboard) {
-        const auto steps = join_steps(json::array({json{{"keyboard", "enter"}}}), satiety_sequence());
+        const auto steps = common::default_input_steps(common::InputKind::IdleRecovery);
         auto message = submit_field(common::InputKind::IdleRecovery, steps, FieldAction{FieldAction::Kind::Recovery, 0},
-                                    "일반 필드 20초간 전투 없음 · Enter → 포만감 회복");
+                                    "일반 필드 20초간 활동 없음 · 정체 복구");
         field_idle_since = monotonic;
         return message;
     }

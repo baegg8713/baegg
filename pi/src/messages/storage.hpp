@@ -41,6 +41,8 @@ struct LogLine {
 
 // ReasonFrameProcessed 는 거절 14 사진 저장, 사진 후처리, 공지글 수집이 모두 끝났음을 판단 계층에 알립니다.
 // ok=false 면 필수 단계가 실패한 것이고, ok=true인데 error가 있으면 사진 후처리만 실패했지만 공지글은 준비된 것이다.
+struct NoticeClassified { bool shuffle; };
+
 struct ReasonFrameProcessed {
     bool ok = false;
     std::string error;

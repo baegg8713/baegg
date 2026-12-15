@@ -221,7 +221,7 @@ TEST_CASE("mobile manual mode owns input across battles until explicitly release
     CHECK_FALSE(f.command(msg::MobileCommand{0, Action::Sequence, sequence}).ok);
 }
 
-TEST_CASE("field battle alarm requires twenty consecutive seconds outside battle wait") {
+TEST_CASE("field battle alarm requires fifty consecutive seconds outside battle wait") {
     EngineFixture f;
     bus::Recorder<msg::RejectionAlarm> alarms{f.bus};
     f.command(msg::SetVideoMode{0,"무시",0});
@@ -241,11 +241,11 @@ TEST_CASE("field battle alarm requires twenty consecutive seconds outside battle
     f.state.waiting_since.reset();
     f.publish_state();
     f.tick(30);
-    f.tick(49.9);
+    f.tick(79.9);
     REQUIRE(alarms.empty());
-    f.tick(50);
+    f.tick(80);
     REQUIRE(alarms.size() == 1);
-    f.tick(60);
+    f.tick(90);
     CHECK(alarms.size() == 1);
 }
 

@@ -21,6 +21,8 @@
 #include <chrono>
 #include <condition_variable>
 #include <ctime>
+#include <deque>
+#include <algorithm>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -107,6 +109,68 @@ std::string clock_text() {
     return out;
 }
 
+// The panel owns the rolling history even while no phone is connected.
+struct PanelHistory {
+    struct Hour {
+        int normal = 0;
+        int abnormal = 0;
+        double active = 0;
+    };
+    std::map<std::time_t, Hour> hours;
+    std::deque<Json> alerts;
+    double last_update = 0;
+    bool running = false;
+
+    static std::time_t hour_start(std::time_t stamp) {
+        std::tm local{};
+        localtime_r(&stamp, &local);
+        return stamp - local.tm_min * 60 - local.tm_sec;
+    }
+
+    void update(double now, bool enabled) {
+        const auto hour = hour_start(static_cast<std::time_t>(now));
+        const auto oldest = hour - 11 * 3600;
+        if (running && now > last_update) {
+            double start = std::max(last_update, static_cast<double>(oldest));
+            while (start < now) {
+                const auto bucket = hour_start(static_cast<std::time_t>(start));
+                const double end = std::min(now, static_cast<double>(bucket + 3600));
+                hours[bucket].active += end - start;
+                start = end;
+            }
+        }
+        hours.erase(hours.begin(), hours.lower_bound(oldest));
+        last_update = now;
+        running = enabled;
+    }
+
+    void record(const msg::BattleCounted& battle) {
+        auto& entry = hours[hour_start(static_cast<std::time_t>(battle.ended_at))];
+        if (battle.normal) ++entry.normal;
+        else ++entry.abnormal;
+    }
+
+    void add_alert(const std::string& text) {
+        alerts.push_front(Json{{"time", clock_text()}, {"text", text}});
+        if (alerts.size() > 100) alerts.pop_back();
+    }
+
+    Json recent_hours(std::time_t now) const {
+        Json rows = Json::array();
+        const auto current = hour_start(now);
+        for (int i = 0; i < 12; ++i) {
+            const auto stamp = current - 3600 * i;
+            std::tm local{};
+            localtime_r(&stamp, &local);
+            const auto found = hours.find(stamp);
+            const Hour entry = found == hours.end() ? Hour{} : found->second;
+            rows.push_back({{"hour", local.tm_hour}, {"normal", entry.normal}, {"abnormal", entry.abnormal},
+                            {"seconds", std::min(3600, static_cast<int>(entry.active))}});
+        }
+        return rows;
+    }
+};
+
 // same_secret 은 두 문자열을 길이가 같으면 끝까지 비교합니다(첫 다른 글자에서 멈추지 않는다).
 // 응답 시간 차이로 접속 키를 한 글자씩 맞혀 가는 공격을 막는다.
 bool same_secret(const std::string& given, const std::string& expected) {
@@ -164,6 +228,9 @@ private:
             has_view_ = true;
             manual_ = v.mobile_manual;
             hunting_ = v.hunting;
+            hunting_paused_ = v.hunting_paused;
+            const double now = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+            history_.update(now, v.hunting && !v.hunting_paused);
             busy_ = v.input_running;
             stage_ = v.stage;
             feed_ = v.feed_status;
@@ -181,6 +248,23 @@ private:
         });
         bus_.subscribe<msg::ConfigSaved>([this](const msg::ConfigSaved& saved) {
             if (saved.name == msg::ConfigName::MobileSlots) answer(saved.request_id, Reply{saved.ok, saved.error});
+        });
+        bus_.subscribe<msg::PanelLog>([this](const msg::PanelLog& event) {
+            std::lock_guard lock(mutex_);
+            history_.add_alert(event.text);
+        });
+        bus_.subscribe<msg::NoticeClassified>([this](const msg::NoticeClassified& event) {
+            std::lock_guard lock(mutex_);
+            for (auto& alert : history_.alerts) {
+                if (alert["text"] == "14번 공지 수신") {
+                    alert["text"] = event.shuffle ? "14번 파티 공지 · 셔플" : "14번 길드 공지";
+                    break;
+                }
+            }
+        });
+        bus_.subscribe<msg::BattleCounted>([this](const msg::BattleCounted& event) {
+            std::lock_guard lock(mutex_);
+            history_.record(event);
         });
         bus_.subscribe<msg::RejectionAlarm>([this](const msg::RejectionAlarm& alarm) {
             {
@@ -375,10 +459,13 @@ private:
                     {"stage", stage_},
                     {"manual", manual_},
                     {"hunting", hunting_},
+                    {"huntingPaused", hunting_paused_},
                     {"busy", busy_},
                     {"feed", feed_},
                     {"alert", last_alert_},
                     {"alertAt", last_alert_time_},
+                    {"alerts", history_.alerts},
+                    {"hours", history_.recent_hours(std::time(nullptr))},
                     {"slots", std::move(slots)},
                     {"slotsCustom", slots_.has_value()},
                     {"buttons", std::move(names)},
@@ -483,6 +570,8 @@ private:
     std::condition_variable wake_;
     bool closing_ = false;
     bool has_view_ = false, manual_ = false, hunting_ = false, busy_ = false;
+    bool hunting_paused_ = false;
+    PanelHistory history_;
     std::string stage_, feed_, last_alert_, last_alert_time_;
     std::vector<common::SequenceButton> buttons_;
     std::string buttons_error_;

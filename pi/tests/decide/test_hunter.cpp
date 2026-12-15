@@ -174,7 +174,7 @@ TEST_CASE("hunter sends nothing for low satiety, missing BLE, closed connection 
     f.publish_state();
     f.tick(1);
     REQUIRE(f.calls() == 1);
-    CHECK(f.call(0)[0] == json{{"keyboard", "i"}});
+    CHECK(f.call(0)[0] == json{{"wait", 1500}});
     f.finish(ok_result());
     f.state.satiety = 2500;
     f.publish_state();
@@ -304,12 +304,12 @@ TEST_CASE("satiety recovery rolls once per lower band and uses the satiety json"
     }
     CHECK(f.random->random_calls == 2);
     REQUIRE(f.calls() == 2);
-    CHECK(f.call(0)[0] == json{{"keyboard", "i"}});
+    CHECK(f.call(0)[0] == json{{"wait", 1500}});
     CHECK(f.call(0) == f.call(1));
     CHECK(f.call(0) == satiety_file());
 }
 
-TEST_CASE("20 idle field seconds drain input then run enter and satiety exclusively") {
+TEST_CASE("20 idle field seconds drain input then run two left clicks and enter exclusively") {
     HuntFixture f;
     f.tick(10);
     REQUIRE(f.calls() == 1);
@@ -323,7 +323,8 @@ TEST_CASE("20 idle field seconds drain input then run enter and satiety exclusiv
     f.tick(30.02);
     REQUIRE(f.calls() == 2);
     const auto enter = json::array({json{{"keyboard", "enter"}}});
-    CHECK(f.call(1) == join_steps(enter, f.engine.hunter().satiety_sequence()));
+    CHECK(f.call(1) == json::parse(R"([{"goto":{"x":1025,"y":625}},{"wait":500},{"click":2},{"wait":500},
+                                       {"goto":{"x":1125,"y":593}},{"wait":500},{"click":2},{"wait":500},{"keyboard":"enter"}])"));
     CHECK_FALSE(f.command(msg::RunSequence{0, enter}).ok);
     f.finish(ok_result());
     f.tick(31);
@@ -476,8 +477,7 @@ TEST_CASE("return to field waits for fresh coordinates and another second before
     CHECK(f.calls() == 0);
 }
 
-// (앱으로서 설명) 본캐 HP 바 1/3에 빨강이 없으면 4초 기다린 뒤 Enter, 이어서 포만감 시퀀스를 보낸다.
-TEST_CASE("missing red leader HP waits four seconds, presses enter and feeds") {
+TEST_CASE("leader death runs two left clicks and enter then resumes hunting") {
     HuntFixture f;
     auto& hunter = f.engine.hunter();
     after_initial_feed(hunter);
@@ -488,8 +488,8 @@ TEST_CASE("missing red leader HP waits four seconds, presses enter and feeds") {
     REQUIRE(hunter.awaiting_portraits(1.3));
     hunter.portraits = portraits_of({false, true, true});
     f.tick(1.3);
-    json expected = json::array({json{{"wait", 4000}}, json{{"keyboard", "enter"}}});
-    expected = join_steps(expected, hunter.satiety_sequence());
+    const auto expected = json::parse(R"([{"goto":{"x":1025,"y":625}},{"wait":500},{"click":2},{"wait":500},
+                                          {"goto":{"x":1050,"y":625}},{"wait":500},{"click":2},{"wait":500},{"keyboard":"enter"}])");
     REQUIRE(f.call(0) == expected);
     f.finish(ok_result());
     f.tick(1.4);

@@ -70,6 +70,8 @@ struct StartHunting { std::uint64_t request_id = 0; int min_satiety = 0; };
 struct StopInputs { std::uint64_t request_id = 0; };
 struct TestRejection14 { std::uint64_t request_id = 0; };
 struct RejectionAlarm { std::string text; };
+struct PanelLog { std::string text; };
+struct BattleCounted { bool normal; double ended_at; };
 struct MobileCommand {
     enum class Action { Begin, End, Sequence, HuntOn, HuntOff, Reconnect };
     std::uint64_t request_id;
@@ -147,6 +149,7 @@ struct UiView {
 
     // 자동 입력
     bool hunting = false;
+    bool hunting_paused = false;
     bool mobile_manual = false;
     std::string hunting_reason;
     bool rejection_paused = false;

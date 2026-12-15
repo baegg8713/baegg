@@ -591,6 +591,7 @@ void StorageAdapter::process_reason(msg::FrameReceived photo) {
         cv::cvtColor(frame(cv::Rect(x, y, 1, 1)), gray, cv::COLOR_BGR2GRAY);
         const int value = gray.at<std::uint8_t>(0, 0);
         const bool start_shuffle = value <= 100;
+        bus_.publish(msg::NoticeClassified{start_shuffle});
         log("거절 분기 픽셀 (" + std::to_string(x) + "," + std::to_string(y) + ") = " +
             std::to_string(value) + (start_shuffle ? " · 셔플" : " · 공지"));
         if (start_shuffle) {

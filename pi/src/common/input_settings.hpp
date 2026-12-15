@@ -24,9 +24,9 @@ enum class InputKind {
     CombatMode,        // 전투모드 A
     CombatSetup,       // 초상화 켜기 F
     Satiety,           // 포만감 회복(포만감 낮음)
-    IdleRecovery,      // 20초 정체 복구(앞부분 + 포만감)
+    IdleRecovery,      // 20초 정체 복구
     PortraitBaseline,  // 초상화 활성 확인 후 최초 포만감
-    LeaderRevive,      // 본캐 사망 회복(앞부분 + 포만감)
+    LeaderRevive,      // 본캐 사망 회복
     MemberRevive,      // 일반 캐릭터 사망 회복(포만감)
     Manual,            // 수동 실행(시퀀스 탭·휴대폰·미리보기)
     Reconnect,         // 재접속 시퀀스 1·2
@@ -69,9 +69,9 @@ inline constexpr std::array<InputKindInfo, 15> kInputKinds = {{
     {InputKind::CombatMode, "combat_mode", "전투모드 A", 1, SequenceSource::Settings, ""},
     {InputKind::CombatSetup, "combat_setup", "초상화 켜기 F", 1, SequenceSource::Settings, ""},
     {InputKind::Satiety, "satiety", "포만감 회복", 1, SequenceSource::SatietyFile, "포만감.json"},
-    {InputKind::IdleRecovery, "idle_recovery", "20초 정체 복구", 1, SequenceSource::Generated, "Enter → 포만감.json"},
+    {InputKind::IdleRecovery, "idle_recovery", "20초 정체 복구", 1, SequenceSource::Generated, "좌클릭 2회 → Enter"},
     {InputKind::PortraitBaseline, "portrait_baseline", "초상화 활성 확인 후 최초 포만감", 1, SequenceSource::Generated, "포만감.json 사용"},
-    {InputKind::LeaderRevive, "leader_revive", "본캐 사망 회복", 1, SequenceSource::Settings, "이 시퀀스 뒤에 포만감.json"},
+    {InputKind::LeaderRevive, "leader_revive", "본캐 사망 회복", 1, SequenceSource::Settings, "좌클릭 2회 → Enter"},
     {InputKind::MemberRevive, "member_revive", "일반 캐릭터 사망 회복", 1, SequenceSource::Generated, "포만감.json 사용"},
     {InputKind::Manual, "manual", "수동 실행", 3, SequenceSource::Generated, "시퀀스 탭·휴대폰에서 실행한 시퀀스"},
     {InputKind::Reconnect, "reconnect", "재접속", 3, SequenceSource::ReconnectFiles, "재접속 시퀀스 1·2 파일"},

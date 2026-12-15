@@ -94,6 +94,18 @@ figcaption { color: var(--muted); font-size: .9rem; padding: 0 16px; text-align:
 .slots button b { display: block; }
 .slots button.empty { border-style: dashed; background: transparent; color: var(--muted); }
 
+#history { margin-top: 24px; font-variant-numeric: tabular-nums; }
+#history table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+#history th, #history td { text-align: right; padding: 8px 2px; border-bottom: 1px solid var(--line); }
+#history th:first-child, #history td:first-child { text-align: left; }
+#history th { color: var(--muted); font-weight: 500; }
+#history tbody tr:first-child { color: var(--accent); font-weight: 700; }
+#history details { margin-top: 16px; background: var(--surface); border-radius: 10px; }
+#history summary { padding: 14px 12px; cursor: pointer; font-weight: 600; }
+#alertLog { max-height: 45vh; overflow-y: auto; margin: 0; padding: 0 12px; list-style: none; }
+#alertLog li { display: flex; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); font-size: .88rem; }
+#alertLog time { color: var(--muted); }
+
 /* 버튼 설정 */
 .slot-editor { list-style: none; margin: 12px 0; padding: 0; display: grid; gap: 8px; }
 .slot-editor li { display: grid; grid-template-columns: 44px 1fr; align-items: center; gap: 8px; }
@@ -166,6 +178,17 @@ figcaption { color: var(--muted); font-size: .9rem; padding: 0 16px; text-align:
     <div class="slots" id="remoteKeys"></div>
     <p id="slotHint" class="hint"></p>
     <div id="slots" class="slots"></div>
+    <section id="history">
+      <h2>최근 12시간 전투 기록</h2>
+      <table>
+        <thead><tr><th>시간대</th><th>정상</th><th>비정상</th><th>자동 우클릭<br>(분:초)</th></tr></thead>
+        <tbody id="battleHours"></tbody>
+      </table>
+      <details>
+        <summary>알림 로그 <span id="alertCount"></span></summary>
+        <ol id="alertLog"></ol>
+      </details>
+    </section>
   </section>
 
   <!-- 버튼 설정 -->
@@ -189,7 +212,7 @@ figcaption { color: var(--muted); font-size: .9rem; padding: 0 16px; text-align:
       <button id="pushToggle" hidden disabled>알림 켜기</button>
       <button id="pushTest" hidden>테스트 알림 보내기</button>
     </div>
-    <p class="hint">전투 거부와 자동 사냥 중 일반 필드에서 연속 20초간 전투 없음(전투 대기 제외)이 알림으로 옵니다. 테스트 알림은 게임 입력을 하지 않습니다.</p>
+    <p class="hint">전투 거부와 자동 사냥 중 일반 필드에서 연속 50초간 전투 없음(전투 대기 제외)이 알림으로 옵니다. 테스트 알림은 게임 입력을 하지 않습니다.</p>
 
     <h2>이 기기</h2>
     <p class="hint">다른 사람에게 휴대폰을 넘기기 전이나 Pi 의 접속 키를 바꾼 뒤에 지웁니다.</p>
@@ -327,12 +350,46 @@ function showPage(name) {
 
 function modeText(s) {
   if (s.manual) return '버튼 입력 중';
+  if (s.hunting && s.huntingPaused) return '자동 우클릭 일시 정지';
   if (s.hunting) return '자동 우클릭';
   return '입력 정지';
 }
 
+function renderHistory(hours, alerts) {
+  const pad = n => String(n).padStart(2, '0');
+  const body = $('battleHours');
+  hours.forEach((entry, i) => {
+    const row = body.rows[i] || body.insertRow();
+    const hour = pad(entry.hour);
+    const range = i ? hour + ':00 ~ ' + hour + ':59' : hour + ':00 ~ 진행 중';
+    const duration = pad(Math.floor(entry.seconds / 60)) + ':' + pad(entry.seconds % 60);
+    [range, entry.normal + '회', entry.abnormal + '회', duration].forEach((value, j) => {
+      const cell = row.cells[j] || row.insertCell();
+      if (cell.textContent !== value) cell.textContent = value;
+    });
+  });
+  const log = $('alertLog');
+  const key = JSON.stringify(alerts);
+  if (log.dataset.key === key) return;
+  log.dataset.key = key;
+  $('alertCount').textContent = '(' + alerts.length + '/100)';
+  log.replaceChildren(...alerts.map(entry => {
+    const item = document.createElement('li');
+    const time = document.createElement('time');
+    time.textContent = entry.time;
+    item.append(time, entry.text);
+    return item;
+  }));
+  if (!alerts.length) {
+    const empty = document.createElement('li');
+    empty.textContent = '아직 알림이 없습니다.';
+    log.append(empty);
+  }
+}
+
 function renderPanel() {
   const s = state;
+  renderHistory(s.hours || [], s.alerts || []);
   $('stage').textContent = s.ready ? s.stage || '-' : '준비 중';
   $('mode').textContent = s.ready ? modeText(s) + (s.busy ? ' · 실행 중' : '') : '-';
   $('alert').hidden = !s.alert;

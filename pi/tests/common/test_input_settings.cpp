@@ -18,7 +18,9 @@ TEST_CASE("default input settings keep the former hardcoded sequences and priori
     CHECK(settings.priority(InputKind::Battle) == 5);
     CHECK(settings.priority(InputKind::Retreat) == 9);
     CHECK(settings.steps(InputKind::CombatSetup) == Json::parse(R"([{"keyboard": "f"}])"));
-    CHECK(settings.steps(InputKind::LeaderRevive) == Json::parse(R"([{"wait": 4000}, {"keyboard": "enter"}])"));
+    const auto old = InputSettings::from_json(Json::parse(R"({"sequences":{"leader_revive":[{"wait":500},{"keyboard":"enter"}]}})"));
+    CHECK(old.steps(InputKind::LeaderRevive) == settings.steps(InputKind::LeaderRevive));
+    CHECK(settings.steps(InputKind::LeaderRevive).size() == 9);
     CHECK(settings.steps(InputKind::HunterClick) ==
           Json::parse(R"([{"goto": "target"}, {"wait": 80}, {"click": 1}])"));
 }

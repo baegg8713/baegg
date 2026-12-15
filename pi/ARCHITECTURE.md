@@ -417,8 +417,8 @@ include 규칙(`tools/check_layers.cmake`, ctest `architecture_layers`): 각 디
 2. 지난 제출 결과 거두기: `cursor_unconfirmed`(클릭 전) → 그 건만 건너뛰고 1초 뒤 다시 고른다. `cancelled` → 사냥 유지. 그 밖의 실패(`busy` 포함) → 사냥을 끈다. 마우스 누름 보고서가 수락됐으면 유형 기준을 갱신한다.
 3. 수동 전투의 상대 유형(`battle_target`)을 전투마다 한 번 기준으로 삼는다.
 4. 진행 중 우클릭 대상이 사라지거나 유형이 바뀌거나 전투/대기 신호가 걸리면 취소한다.
-5. 초상화 확인(`checking_portraits`, 자동 사냥 시작·캐릭터 변경·전투 종료·귓속말 확인 완료·본캐 부활 표시 뒤. 기준은 시작·접속·캐릭터 변경 때 버린다): 기준(`portrait_baseline`)이 없으면 포만감 시퀀스를 한 번 실행하고 `kPortraitSettleSeconds`(1초) 뒤 12칸 회색조 밝기(`msg::PortraitReading`)를 기준으로 저장한다. 기준이 있으면 `darkened_portraits`(기준의 80% 미만, 기준 30 미만 칸 제외)로 사망을 본다. 본캐(0번 칸)면 `LeaderRevive`(기본 `4초 대기 → Enter`) + 포만감, 일반 캐릭터만이면 포만감. 초상화가 안 보이면 F 를 한 번 누르고, 그래도 안 보이면 사냥을 끈다.
-6. 필드 정체 복구: 전투 없이 20초이면 `IdleRecovery`(기본 `Enter`) + `포만감.json`.
+5. 초상화 확인(`checking_portraits`, 자동 사냥 시작·캐릭터 변경·전투 종료·귓속말 확인 완료·본캐 부활 표시 뒤. 기준은 시작·접속·캐릭터 변경 때 버린다): 기준(`portrait_baseline`)이 없으면 포만감 시퀀스를 한 번 실행하고 `kPortraitSettleSeconds`(1초) 뒤 12칸 회색조 밝기(`msg::PortraitReading`)를 기준으로 저장한다. 기준이 있으면 `darkened_portraits`(기준의 80% 미만, 기준 30 미만 칸 제외)로 사망을 본다. 본캐(0번 칸)면 `LeaderRevive`(기본 `좌클릭 두 번 → Enter`), 일반 캐릭터만이면 포만감. 초상화가 안 보이면 F 를 한 번 누르고, 그래도 안 보이면 사냥을 끈다.
+6. 필드 정체 복구: 활동 없이 20초이면 `IdleRecovery`(`좌클릭 두 번 → Enter`).
 7. 포만감 회복: 2000 이하 75%, 1500 이하 90%, 1000 이하 100%. 더 높은 확률 구간에 처음 들어설 때 한 번 추첨한다.
 8. 전투모드 준비: 미확인이면 A(3초 간격), 확인되면 전투모드 epoch 마다 F 한 번.
 9. 우클릭: 후보는 `targeting::exclusion_reason` 이 비어 있는 몬스터(내 캐릭터·유저·좌표 없음·교전/대기 신호·최근 0.5초 무이동 제외)이고 유형 기준과 같은 것(`MonsterType::matches`: 이름이 같거나, 유형 코드가 같고 하위 유형이 같거나 한쪽이 모름). `nearest_index` 로 가장 가까운 것을 고르고 `ScreenMapping::click_target`(Y 보정 포함)이 `kMonsterClickBounds`(X 400~1600, Y 75~890) 안이어야 한다. 제출 간격 0.9~1.1초 균등 추첨(`kClickIntervalSeconds`·`kClickJitterSeconds`, `Random` 주입).

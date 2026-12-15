@@ -39,11 +39,18 @@ json default_input_steps(InputKind kind) {
             return json::array({json{{"goto", kTargetPoint}}, json{{"wait", 80}}, json{{"click", 1}}});
         case InputKind::CombatMode: return json::array({json{{"keyboard", "a"}}});
         case InputKind::CombatSetup: return json::array({json{{"keyboard", "f"}}});
-        case InputKind::LeaderRevive: return json::array({json{{"wait", 4000}}, json{{"keyboard", "enter"}}});
+        case InputKind::IdleRecovery:
+        case InputKind::LeaderRevive: {
+            const bool leader = kind == InputKind::LeaderRevive;
+            return json::array({
+                {{"goto", {{"x", 1025}, {"y", 625}}}}, {{"wait", 500}}, {{"click", 2}}, {{"wait", 500}},
+                {{"goto", {{"x", leader ? 1050 : 1125}, {"y", leader ? 625 : 593}}}},
+                {{"wait", 500}}, {{"click", 2}}, {{"wait", 500}}, {{"keyboard", "enter"}}
+            });
+        }
         case InputKind::RejectionMove:
             return json::array({json{{"goto", {{"x", 1400}, {"y", 200}}}}, json{{"wait", 100}}});
         case InputKind::LoginTab: return json::array({json{{"keyboard", "tab"}}});
-        case InputKind::IdleRecovery:
         case InputKind::Satiety:
         case InputKind::PortraitBaseline:
         case InputKind::MemberRevive:
@@ -116,6 +123,10 @@ InputSettings InputSettings::from_json(const json& data) {
         for (const auto& [key, value] : sequences.items()) {
             const InputKind kind = kind_by_key(key);
             if (kind == InputKind::IdleRecovery) continue;  // 이전 버전의 Esc 복구 설정
+            // Upgrade the old wait/Enter presets without replacing custom sequences.
+            if (kind == InputKind::LeaderRevive &&
+                (value == json::array({{{"wait", 500}}, {{"keyboard", "enter"}}}) ||
+                 value == json::array({{{"wait", 4000}}, {{"keyboard", "enter"}}}))) continue;
             validate_input_steps(kind, value);
             settings.sequences[kind] = value;
         }

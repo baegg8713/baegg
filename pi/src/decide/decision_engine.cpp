@@ -125,6 +125,12 @@ std::int64_t DecisionEngine::EnginePort::submit(common::InputKind kind, const js
     // 사냥은 가장 낮은 우선순위라 다른 입력이 있으면 받지 않는다. 엔진은 수동 칸이 비었을 때만 사냥을 진행하므로 보통 바로 제출된다.
     const auto id = engine_.request_input(kind, steps, jitter);
     if (!id) throw DecisionError("다른 시퀀스 실행 중입니다.");
+    if (kind == common::InputKind::IdleRecovery)
+        engine_.bus_.publish(msg::PanelLog{"20초간 활동 없음 · 정체 복구"});
+    if (kind == common::InputKind::LeaderRevive)
+        engine_.bus_.publish(msg::PanelLog{"본캐 사망 · 회복 시작"});
+    if (kind == common::InputKind::MemberRevive)
+        engine_.bus_.publish(msg::PanelLog{"일반 캐릭터 사망 · 포만감 회복"});
     return *id;
 }
 
@@ -471,6 +477,7 @@ void DecisionEngine::on_state_changed(const msg::StateChanged& message) {
     if (!message.snapshot) return;
     const auto previous = snapshot_;  // (언어/문법 설명) const auto previous = snapshot_; shared_ptr 복사(참조 카운트 +1)로 이전 스냅숏을 비교용으로 잡아 둔다.
     snapshot_ = message.snapshot;
+    if (snapshot_->dead && !previous->dead) bus_.publish(msg::PanelLog{"본캐 사망 · 수동 표시"});
     if (snapshot_->battle || snapshot_->waiting_since || previous->session != snapshot_->session ||
         previous->player != snapshot_->player || previous->capture_epoch != snapshot_->capture_epoch) {
         field_without_battle_since_.reset();
@@ -557,12 +564,13 @@ void DecisionEngine::flush_deferred() {
 void DecisionEngine::handle_rejected(const msg::BattleRejected& message) {
     // 한 거절 작업이 끝날 때까지 중복 14 이벤트는 합친다. 사진은 안내창이 표시된 1초 뒤 요청한다.
     bus_.publish(msg::RejectionAlarm{"전투 거절 " + std::to_string(message.code)});
-    battle_delay_reported_ = true;
+    if (message.code == 14 && mobile_manual_) bus_.publish(msg::PanelLog{"14번 공지 · 수동 모드"});
     if (mobile_manual_) { log("전투 거절 " + std::to_string(message.code) + " · 휴대폰 수동 입력 중"); return; }
     if (message.code != 14) return;
     stop_reconnect("거절 14");
     if (rejection_workflow_active_) return;
     rejection_workflow_active_ = true;
+    bus_.publish(msg::PanelLog{"14번 공지 수신"});
     reason_frame_deadlines_.push_back(message.captured_mono + 1.0);
     rejection_paused_ = true;
     resume_hunting_after_rejection_ = hunter_.enabled;
@@ -674,7 +682,6 @@ void DecisionEngine::finish_rejection_workflow(const std::string& result) {
 // 0x30DE는 알림과 로그만 남긴다.
 void DecisionEngine::handle_rejection_notice(const msg::RejectionNoticeSeen& message) {
     bus_.publish(msg::RejectionAlarm{"0x30DE 전투 거부(" + std::to_string(message.first) + "," + std::to_string(message.second) + ")"});
-    battle_delay_reported_ = true;
     log("0x30DE [전투 거부(" + std::to_string(message.first) + "," + std::to_string(message.second) + ")]");
 
 }
@@ -695,6 +702,7 @@ void DecisionEngine::handle_battle_ended(const msg::BattleEnded& message) {
     if (login_started_ && pending_retreat_ == key) {
         pending_retreat_.reset();
         if (battle_handled_ != key) {
+            bus_.publish(msg::BattleCounted{pending_retreat_normal_, message.packet_time});
             if (pending_retreat_normal_) ++normal_battles_;
             else ++abnormal_battles_;
             log(std::string(pending_retreat_normal_ ? "정상 전투 +1" : "비정상 전투 +1") +
@@ -1144,6 +1152,7 @@ std::int64_t DecisionEngine::run_sequence(const json& steps, common::InputKind k
 std::optional<std::int64_t> DecisionEngine::request_input(common::InputKind kind, const json& steps, bool jitter) {
     if (shuffle_phase_ != ShufflePhase::Idle) return std::nullopt;
     if (arbiter_.active && (arbiter_.active->kind == common::InputKind::IdleRecovery ||
+                            arbiter_.active->kind == common::InputKind::LeaderRevive ||
                             arbiter_.active->id == idle_cancel_id_)) return std::nullopt;
     const int priority = input_settings_.priority(kind);
     const Admission admission = arbiter_.admit(priority);
@@ -1429,17 +1438,19 @@ void DecisionEngine::advance() {
         battle_delay_reported_ = false;
     } else {
         if (!field_without_battle_since_) field_without_battle_since_ = now_mono();
-        if (!battle_delay_reported_ && now_mono() - *field_without_battle_since_ >= kFieldIdleSeconds) {
+        if (!battle_delay_reported_ && now_mono() - *field_without_battle_since_ >= 50.0) {
             battle_delay_reported_ = true;
-            const std::string detail = "자동 사냥 중 일반 필드 20초간 전투 없음";
+            const std::string detail = "자동 사냥 중 일반 필드 50초간 전투 없음";
             log(detail);
+            bus_.publish(msg::PanelLog{detail});
             bus_.publish(msg::RejectionAlarm{detail});
         }
     }
     const bool recovery_due = !hunter_.checking_portraits && !closing_ && !mobile_manual_ && !rejection_paused_ &&
         reconnect_phase_ == ReconnectPhase::Idle && ble_.absolute_mouse && ble_.keyboard &&
         hunter_.idle_recovery_due(*snapshot_, now_mono());
-    const bool recovering = arbiter_.active && arbiter_.active->kind == common::InputKind::IdleRecovery;
+    const bool recovering = arbiter_.active && (arbiter_.active->kind == common::InputKind::IdleRecovery ||
+                                                arbiter_.active->kind == common::InputKind::LeaderRevive);
     if (recovery_due && arbiter_.active && !recovering) {
         if (idle_cancel_id_ != arbiter_.active->id) {
             idle_cancel_id_ = arbiter_.active->id;
@@ -1778,6 +1789,9 @@ void DecisionEngine::publish_view() {
     view.peer = state.peer;
     view.header = status_header(state, shown_, view.rejection_tag);
     view.hunting = hunter_.enabled;
+    view.hunting_paused = shuffle_phase_ != ShufflePhase::Idle || mobile_manual_ || rejection_paused_ ||
+        (hunter_.field_action && (hunter_.field_action->kind == FieldAction::Kind::Recovery ||
+                                  hunter_.field_action->kind == FieldAction::Kind::LeaderRecovery));
     view.mobile_manual = mobile_manual_;
     view.hunting_reason = hunting_reason_;
     view.rejection_paused = rejection_paused_;

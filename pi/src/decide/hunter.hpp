@@ -2,7 +2,7 @@
  * [파일 개요: decide/hunter.hpp]
  * (앱으로서 설명) 이 앱의 대표 기능인 "일반 필드 자동 사냥"의 두뇌입니다. 판단 엔진(DecisionEngine)이 Tick(10ms)마다
  *   Hunter::tick 을 부르고, Hunter 는 상태 스냅숏을 보고 HID 입력을 최대 한 건 제출합니다. 우선순위:
- *   (1) 20초간 전투가 없으면 정체 복구(Enter → 포만감 시퀀스)
+ *   (1) 20초간 활동이 없으면 정체 복구(좌클릭 두 번 → Enter)
  *   (2) 포만감이 낮으면 확률 추첨 후 포만감 회복 시퀀스(포만감.json)
  *   (3) 전투모드 준비: 전투모드 패킷이 안 오면 A(3초 간격), 확인되면 F 한 번
  *   (4) 가장 가까운 같은 유형 몬스터를 우클릭(0.9~1.1초 간격) → 서버가 전투로 전환 → 전투는 BattleCamera 담당.
@@ -80,7 +80,7 @@ struct CharacterKey {
 // FieldAction 은 진행 중 제출의 종류입니다(Python field_action, 우클릭이면 None).
 // 결과를 거둘 때 종류에 따라 전투모드 준비 완료·포만감 처리 같은 후속 상태를 바꾼다.
 struct FieldAction {
-    enum class Kind { Mode, Prepare, Feed, Recovery, PortraitRecovery, BaselineFeed } kind = Kind::Mode;
+    enum class Kind { Mode, Prepare, Feed, Recovery, LeaderRecovery, PortraitRecovery, BaselineFeed } kind = Kind::Mode;
     int epoch = 0;   // Prepare 일 때 F 를 보낸 전투모드 epoch
 };
 

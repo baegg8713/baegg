@@ -672,7 +672,9 @@ void DecisionEngine::finish_rejection_workflow(const std::string& result) {
     bus_.publish(msg::AcknowledgeRejection{});
     if (resume && !closing_) {
         hunter_.min_satiety = rejection_min_satiety_;
-        hunter_.activate(now_mono());
+        // 공지 처리 후 같은 캐릭터의 생존 기준을 유지한다.
+        hunter_.enabled = true;
+        hunter_.request_portraits(now_mono());
         log(result + " · 자동 우클릭 재활성화");
     } else {
         log(result);

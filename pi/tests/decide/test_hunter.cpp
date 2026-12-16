@@ -4,7 +4,7 @@
 /*
  * [파일 개요] tests/decide/test_hunter.cpp
  * (앱으로서 설명) 필드 자동 사냥(Hunter)의 판단 규칙을 시험한다: 가장 가까운 같은 유형 몬스터를 우클릭,
- *   유저·교전 중·안 움직이는 대상 제외, 포만감 회복 시퀀스, 전투모드(A/F 키) 준비, 20초 정체 복구, 실패 시 사냥 끄기.
+ *   유저·교전 중·안 움직이는 대상 제외, 포만감 회복 시퀀스, 전투모드(A 키) 준비, 20초 정체 복구, 실패 시 사냥 끄기.
  * (개발지식을 위한 설명) HuntFixture 가 "보정 끝·BLE 연결·몬스터 2,3 과 유저 4" 장면을 만든다.
  *   흐름: f.tick(시각) → 엔진이 SubmitSequence 를 냄 → f.finish(결과) 로 HID 결과를 돌려줌 → 다음 tick 에서 결과를 반영.
  *   제출 간격 0.70~0.80초의 무작위 값은 FixedRandom 의 uniform_default(0.75)로 고정되어 결과가 늘 같다.
@@ -36,7 +36,6 @@ struct HuntFixture : EngineFixture {
         auto& hunter = engine.hunter();
         hunter.enabled = true;
         hunter.field_character = CharacterKey{state.capture_epoch, state.session, state.player};
-        hunter.prepared_epoch = state.combat_epoch;
     }
     // (언어/문법 설명) 멤버 함수 뒤의 const 는 이 함수가 객체를 바꾸지 않는다는 약속이다(const fixture 에서도 부를 수 있다).
     std::size_t calls() const { return submits.size(); }
@@ -252,7 +251,7 @@ TEST_CASE("stationary entities do not expire and unknown satiety allows clicking
     CHECK(f.calls() == 1);
 }
 
-// (앱으로서 설명) 전투모드를 모르면 A 를 누르고 서버 확인을 기다린 뒤 F 로 준비하고 나서 클릭한다.
+// (앱으로서 설명) 전투모드를 모르면 A 를 누르고 서버 확인 후 클릭한다.
 TEST_CASE("unknown combat mode presses a then waits for my packet before clicking without f") {
     HuntFixture f;
     f.state.combat.reset();
@@ -300,7 +299,15 @@ TEST_CASE("satiety recovery rolls once per lower band and uses the satiety json"
         f.state.satiety = satiety;
         f.publish_state();
         f.tick(stamp);
-        if (f.engine.hunter().running()) f.finish(ok_result());
+        if (f.engine.hunter().running()) {
+            f.finish(ok_result());
+            f.tick(stamp + 0.1);
+            REQUIRE(f.engine.hunter().awaiting_portraits(stamp + 1.2));
+            f.engine.hunter().portraits = msg::PortraitReading{};
+            f.engine.hunter().portraits->brightness.fill(100);
+            f.tick(stamp + 1.2);
+            stamp += 2;
+        }
     }
     CHECK(f.random->random_calls == 2);
     REQUIRE(f.calls() == 2);
@@ -347,7 +354,6 @@ TEST_CASE("hunter clicks only the nearest eligible monster and cancels when it g
     auto& hunter = f.engine.hunter();
     hunter.enabled = true;
     hunter.field_character = CharacterKey{f.state.capture_epoch, f.state.session, f.state.player};
-    hunter.prepared_epoch = f.state.combat_epoch;
     f.tick(1, 100.2);
     CHECK(hunter.target_id == std::optional<std::uint16_t>(0x8002));
     CHECK(f.submits.last().steps[0] == goto_json(970, 460));  // 기본 -80 우클릭 보정
@@ -415,7 +421,6 @@ namespace {
 
 msg::PortraitReading portraits_of(std::initializer_list<bool> alive) {
     msg::PortraitReading reading;
-    reading.panel_visible = true;
     reading.brightness.fill(100);
     int slot = 0;
     for (bool value : alive) reading.brightness[slot++] = value ? 100 : 20;
@@ -432,34 +437,30 @@ void after_initial_feed(Hunter& hunter) {
 
 }  // namespace
 
-TEST_CASE("hidden panel retries F after one second then feeds once and records live brightness") {
+TEST_CASE("activation feeds once before requesting the first brightness sample") {
     HuntFixture f;
     auto& hunter = f.engine.hunter();
-    hunter.request_portraits(0);
+    hunter.activate(0);
+    CHECK_FALSE(hunter.awaiting_portraits(0));
     f.tick(1);
-    CHECK(f.calls() == 0);
-    const auto toggle = json::array({json{{"keyboard", "f"}}});
-    for (double t : {2.0, 4.0}) {
-        hunter.portraits = msg::PortraitReading{};
-        f.tick(t);
-        REQUIRE(f.submits.last().steps == toggle);
-        f.finish(ok_result());
-        f.tick(t + 0.1);
-        CHECK_FALSE(hunter.awaiting_portraits(t + 1.0));
-        CHECK(hunter.awaiting_portraits(t + 1.2));
-    }
-    hunter.portraits = kAllAlive;
-    f.tick(6);
-    REQUIRE(f.calls() == 3);
-    REQUIRE(f.call(2) == hunter.satiety_sequence());
+    REQUIRE(f.calls() == 1);
+    REQUIRE(f.call(0) == hunter.satiety_sequence());
     f.finish(ok_result());
-    f.tick(6.1);
-    CHECK_FALSE(hunter.portrait_baseline);
+    f.tick(1.1);
+    CHECK_FALSE(hunter.awaiting_portraits(2.0));
+    REQUIRE(hunter.awaiting_portraits(2.2));
     hunter.portraits = kAllAlive;
-    f.tick(7.2);
+    f.tick(2.2);
     REQUIRE(hunter.portrait_baseline);
     CHECK_FALSE(hunter.checking_portraits);
-    CHECK(f.calls() == 3);
+    CHECK(f.calls() == 1);
+}
+
+TEST_CASE("portrait death includes exactly 80 percent but excludes 81 percent") {
+    auto reading = kAllAlive;
+    reading.brightness[0] = 80;
+    reading.brightness[1] = 81;
+    CHECK(dead_portraits(reading, kAllAlive) == std::vector<int>{0});
 }
 
 TEST_CASE("return to field waits for fresh coordinates and another second before requesting a portrait") {
@@ -498,7 +499,7 @@ TEST_CASE("leader death runs two left clicks and enter then resumes hunting") {
 }
 
 // (앱으로서 설명) 일반 캐릭터 초상화만 어두워지면 Enter 없이 포만감 시퀀스만 보낸다.
-TEST_CASE("missing red member HP feeds without pressing enter") {
+TEST_CASE("member death feeds and refreshes brightness after one second") {
     HuntFixture f;
     auto& hunter = f.engine.hunter();
     after_initial_feed(hunter);
@@ -510,10 +511,19 @@ TEST_CASE("missing red member HP feeds without pressing enter") {
     hunter.portraits = portraits_of({true, false, true});
     f.tick(1.3);
     CHECK(f.call(0) == hunter.satiety_sequence());
+    f.finish(ok_result());
+    f.tick(1.4);
+    CHECK_FALSE(hunter.awaiting_portraits(2.3));
+    REQUIRE(hunter.awaiting_portraits(2.5));
+    hunter.portraits = kAllAlive;
+    hunter.portraits->brightness.fill(120);
+    f.tick(2.5);
+    REQUIRE(hunter.portrait_baseline);
+    CHECK(hunter.portrait_baseline->brightness[1] == 120);
+    CHECK(f.calls() == 1);
 }
 
-// (앱으로서 설명) 모두 HP 바 1/3이 빨강이면 아무 입력 없이 확인을 끝내고 우클릭으로 넘어간다.
-TEST_CASE("red HP bars end the check and continue clicking") {
+TEST_CASE("healthy portraits end the check and continue clicking") {
     HuntFixture f;
     auto& hunter = f.engine.hunter();
     after_initial_feed(hunter);
@@ -590,16 +600,15 @@ TEST_CASE("input priorities from settings decide whether a manual sequence can p
     CHECK(f.cancels.empty());
 }
 
-// (앱으로서 설명) 입력 설정에서 바꾼 시퀀스(초상화 켜기)를 사냥이 다음 입력부터 쓴다.
-TEST_CASE("hunter uses the edited combat setup sequence from input settings") {
+TEST_CASE("simultaneous deaths prioritize leader recovery without toggling portraits") {
     HuntFixture f;
     auto& hunter = f.engine.hunter();
-    f.engine.input_settings().sequences[common::InputKind::CombatSetup] = json::array({json{{"keyboard", "g"}}});
-    hunter.request_portraits(0);
-    hunter.initial_feed_done = true;
-    hunter.portraits = msg::PortraitReading{};
-
-    f.tick(1);
-
-    CHECK(f.call(0) == json::array({json{{"keyboard", "g"}}}));
+    after_initial_feed(hunter);
+    for (double t : {1.0, 1.3}) {
+        hunter.portraits = msg::PortraitReading{};
+        hunter.portraits->brightness.fill(80);
+        f.tick(t);
+    }
+    REQUIRE(f.calls() == 1);
+    CHECK(f.call(0).back() == json{{"keyboard", "enter"}});
 }

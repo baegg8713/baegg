@@ -267,22 +267,21 @@ TEST_CASE("one full horizontal or vertical viewport edge identifies a unique map
     CHECK_FALSE(vision::observe_camera(roi).center);
 }
 
-TEST_CASE("portrait panel visibility and face brightness match field reference photos") {
+TEST_CASE("portrait brightness is measured even without visible borders") {
     const auto read = [](const std::string& name) {
         auto frame = cv::imread(std::string(PI_SOURCE_DIR) + "/../F_image/" + name);
         REQUIRE_FALSE(frame.empty());
         return vision::classify_decoded(frame, msg::ReadingMode::Portraits).portraits.value();
     };
-    CHECK_FALSE(read("비활성화.png").visible());
+    const cv::Mat flat(720, 1280, CV_8UC3, cv::Scalar::all(60));
+    const auto reading = vision::classify_decoded(flat, msg::ReadingMode::Portraits).portraits.value();
+    for (double brightness : reading.brightness) CHECK(brightness == Approx(60));
     const auto baseline = read("활성화1.jpg");
-    REQUIRE(baseline.visible());
     for (int n = 2; n <= 5; ++n) {
         const auto current = read("활성화" + std::to_string(n) + ".jpg");
-        REQUIRE(current.visible());
         for (int slot = 0; slot < msg::kPortraitSlots; ++slot)
             CHECK(current.brightness[slot] > baseline.brightness[slot] * 0.9);
     }
     const auto dim = read("활성화_사망.png");
-    CHECK(dim.visible());
     CHECK(dim.brightness[0] < baseline.brightness[0] * 0.6);
 }

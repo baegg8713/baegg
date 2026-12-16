@@ -4,7 +4,7 @@
  *   Hunter::tick 을 부르고, Hunter 는 상태 스냅숏을 보고 HID 입력을 최대 한 건 제출합니다. 우선순위:
  *   (1) 20초간 활동이 없으면 정체 복구(좌클릭 두 번 → Enter)
  *   (2) 포만감이 낮으면 확률 추첨 후 포만감 회복 시퀀스(포만감.json)
- *   (3) 전투모드 준비: 전투모드 패킷이 안 오면 A(3초 간격), 확인되면 F 한 번
+ *   (3) 전투모드 준비: 전투모드 패킷이 안 오면 A(3초 간격)
  *   (4) 가장 가까운 같은 유형 몬스터를 우클릭(0.9~1.1초 간격) → 서버가 전투로 전환 → 전투는 BattleCamera 담당.
  * (개발지식을 위한 설명) (1) 의존성 주입: InputPort(입력 통로)와 Random(난수)을 생성자로 받아 버스·HID·실제 난수 없이
  *   테스트합니다. (2) 비동기 결과 처리: 제출 → id 를 받아 둠(future_id_) → HID 가 끝나면 deliver 로 결과 도착
@@ -72,23 +72,16 @@ struct CharacterKey {
     bool operator==(const CharacterKey&) const = default;
 };
 
-/*
- * (앱으로서 설명) 진행 중인 제출이 우클릭이 아닌 "준비·회복" 입력일 때 그 종류. Mode=A(전투모드 토글), Prepare=F,
- *   Feed=포만감 회복, Recovery=20초 정체 복구. 결과를 거둘 때 종류별 후속 처리(예: F 성공이면 prepared_epoch 기록)를 합니다.
- * (언어/문법 설명) struct 안에 enum class Kind 를 정의하면서 동시에 멤버 kind 를 선언하고 기본값 Kind::Mode 를 준 형태입니다.
- */
-// FieldAction 은 진행 중 제출의 종류입니다(Python field_action, 우클릭이면 None).
-// 결과를 거둘 때 종류에 따라 전투모드 준비 완료·포만감 처리 같은 후속 상태를 바꾼다.
+// 우클릭 외 입력의 완료 처리에 사용하는 종류.
 struct FieldAction {
-    enum class Kind { Mode, Prepare, Feed, Recovery, LeaderRecovery, PortraitRecovery, BaselineFeed } kind = Kind::Mode;
-    int epoch = 0;   // Prepare 일 때 F 를 보낸 전투모드 epoch
+    enum class Kind { Mode, Feed, Recovery, LeaderRecovery, PortraitRecovery, BaselineFeed } kind = Kind::Mode;
 };
 
 /*
  * (앱으로서 설명) 필드 자동 사냥의 상태 기계. 주요 상태:
  *   enabled(사용자가 자동 우클릭을 켰는지), future_id_/future_result_(진행 중 제출과 그 결과),
  *   target_id/target_type(지금 우클릭 중인 몬스터), last_clicked_type(유형 기준: 처음 누른 몬스터와 같은 종류만 노림),
- *   field_idle_since(20초 정체 타이머), prepared_epoch(F 를 보낸 전투모드 세대), satiety_chance(이미 추첨한 포만감 구간),
+ *   field_idle_since(20초 정체 타이머), satiety_chance(이미 추첨한 포만감 구간),
  *   reason(지금 무엇을 기다리는지 - UI 에 표시).
  * (개발지식을 위한 설명) "한 번에 하나만": HID 는 시퀀스를 하나씩만 실행하므로(busy) Hunter 도 제출 하나만 추적합니다.
  *   큐를 만들지 않아 오래된 입력이 늦게 실행되는 일이 없습니다(실시간 제어에서 중요한 설계).
@@ -161,8 +154,6 @@ public:
     std::optional<FieldAction> field_action;
     std::optional<CharacterKey> field_character;
     double mode_next = 0;                     // A 를 다시 보낼 수 있는 monotonic
-    double mode_setup_after = 0;              // A 뒤 F 를 보내기 전 기다리는 monotonic
-    std::optional<int> prepared_epoch;        // F 를 보낸 전투모드 epoch
     double satiety_chance = 0;                // 이미 추첨한 포만감 구간의 확률
     std::string reason = "자동 사냥 꺼짐";
 

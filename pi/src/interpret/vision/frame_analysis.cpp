@@ -119,35 +119,13 @@ constexpr int kPortraitLeft = 164;
 constexpr double kPortraitFirstBottom = 36;
 constexpr double kPortraitPitch = 38.55;
 
-// kPortraitEdgeMin 은 칸 아래 테두리에서 위아래 줄 밝기 차가 이보다 커야 그 칸이 보인다고 보는 값입니다.
-// 초상화 패널을 끄면 그 자리에 지형이 보여 테두리 대비가 18 아래로 떨어진다(F_image 비활성화 화면 최대 13.7).
-constexpr double kPortraitEdgeMin = 18;
-
 // portrait_bottom 은 slot 번째 칸의 아래 테두리 y 입니다.
-// 칸 간격이 소수라 반올림 위치를 한 곳에서만 계산해 테두리 검사와 색 사각형이 같은 칸을 보게 한다.
+// 칸 간격이 소수라 누적 오차를 피하기 위해 각 칸의 좌표를 따로 반올림한다.
 int portrait_bottom(int slot) { return cvRound(kPortraitFirstBottom + slot * kPortraitPitch); }
 
-// portrait_visible 은 slot 번째 칸의 아래 테두리가 보이는지 돌려줍니다.
-// 어두워진(사망) 초상화도 테두리는 남아, 칸이 있는지는 밝기가 아니라 테두리 대비로 정한다.
-bool portrait_visible(const cv::Mat& view, int slot) {
-    const int bottom = portrait_bottom(slot);
-    double edge = 0;
-    for (int y = bottom - 3; y <= bottom + 1; ++y) {
-        const auto diff = cv::mean(view(cv::Rect(168, y, 60, 1))) - cv::mean(view(cv::Rect(168, y + 1, 60, 1)));
-        edge = std::max(edge, (diff[0] + diff[1] + diff[2]) / 3);
-    }
-    return edge >= kPortraitEdgeMin;
-}
-
-// 여러 슬롯의 같은 위치에서 반복되는 테두리 대비로 패널을 확인한다.
+// 초상화는 항상 켜져 있다. 테두리 대비와 관계없이 모든 칸을 측정한다.
 msg::PortraitReading read_portraits(const cv::Mat& view) {
     msg::PortraitReading reading;
-    int edges = 0;
-    for (int slot = 0; slot < msg::kPortraitSlots; ++slot) {
-        if (portrait_visible(view, slot)) ++edges;
-    }
-    reading.panel_visible = edges >= msg::kPortraitSlots / 2;
-    if (!reading.panel_visible) return reading;
     for (int slot = 0; slot < msg::kPortraitSlots; ++slot) {
         const int bar_width = slot == 0 ? 80 : 68;
         const cv::Rect face(kPortraitLeft + 7, portrait_bottom(slot) - 22, bar_width - 14, 18);

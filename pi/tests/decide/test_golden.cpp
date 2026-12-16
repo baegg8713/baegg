@@ -501,9 +501,8 @@ json type_json(const std::optional<MonsterType>& type) {
 json hunter_summary(const Hunter& h) {
     json action;
     if (h.field_action) {
-        static const char* names[] = {"mode", "prepare", "feed", "recovery", "portrait_recovery"};
-        action = json::array({names[static_cast<int>(h.field_action->kind)],
-                              h.field_action->kind == FieldAction::Kind::Prepare ? json(h.field_action->epoch) : json()});
+        static const char* names[] = {"mode", "feed", "recovery", "leader_recovery", "portrait_recovery", "baseline_feed"};
+        action = json::array({names[static_cast<int>(h.field_action->kind)], nullptr});
     }
     return json{{"enabled", h.enabled},
                 {"reason", h.reason},
@@ -518,8 +517,8 @@ json hunter_summary(const Hunter& h) {
                 {"min_satiety", h.min_satiety},
                 {"field_action", action},
                 {"mode_next", h.mode_next},
-                {"mode_setup_after", h.mode_setup_after},
-                {"prepared_epoch", h.prepared_epoch ? json(*h.prepared_epoch) : json()},
+                {"mode_setup_after", 0},
+                {"prepared_epoch", nullptr},
                 {"satiety_chance", h.satiety_chance},
                 {"has_future", h.has_future()}};
 }

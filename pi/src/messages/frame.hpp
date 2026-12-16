@@ -198,9 +198,7 @@ inline constexpr int kPortraitSlots = 12;
 
 // 활성 패널에서 측정한 12칸 얼굴 내부의 평균 밝기 (0..255).
 struct PortraitReading {
-    bool panel_visible = false;
     std::array<double, kPortraitSlots> brightness{};
-    bool visible() const { return panel_visible; }
 };
 
 /*

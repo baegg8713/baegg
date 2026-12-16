@@ -219,6 +219,11 @@ if(PI_BUILD_TESTS)
     endif()
     if(TARGET pi_app_core)
         pi_tests(test_app app pi_app_core)
+        # 휴대폰 패널을 함께 빌드했으면 테스트도 HTTP 클라이언트로 실제 요청을 보내 확인한다(test_mobile_panel.cpp).
+        if(MOBILE_HTTP_FOUND AND MOBILE_CURL_FOUND)
+            target_compile_definitions(test_app PRIVATE PI_MOBILE_HTTP)
+            target_link_libraries(test_app PRIVATE PkgConfig::MOBILE_HTTP)
+        endif()
     endif()
     add_test(NAME architecture_layers
              COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}

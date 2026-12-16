@@ -35,7 +35,7 @@ TEST_CASE("bar association belongs to the selected enemy and not to another grou
     const auto own = bar(522, 238, 105, 6, 578, 360);
     const auto wanted = bar(650, 234, 105, 6, 702, 360);
     const msg::BattleScene scene{{other, own, wanted}, false};
-    const auto match = visible_enemy_group(scene, P(117, 61), {P(121, 61)}, {P(113, 61), P(117, 61)});
+    const auto match = visible_enemy_group(scene, P(117, 61), {P(121, 61)}, {P(113, 61), P(117, 61)}, kScale);
     // (언어/문법 설명) match 는 std::optional 이다. REQUIRE(match) 로 값이 있음을 먼저 확인해야 match-> 를 안전하게 쓸 수 있다.
     REQUIRE(match);
     REQUIRE(match->bars.size() == 1);
@@ -47,7 +47,7 @@ TEST_CASE("aim center averages every visible enemy bar of the active group") {
     const auto near_me = bar(587, 371, 106, 6, 640, 500);
     const auto near_line = bar(677, 267, 106, 6, 730, 396);
     const msg::BattleScene scene{{near_me, near_line}, false};
-    const auto match = visible_enemy_group(scene, P(117, 61), {P(117, 69.75), P(123, 63.25)}, {P(80, 56)});
+    const auto match = visible_enemy_group(scene, P(117, 61), {P(117, 69.75), P(123, 63.25)}, {P(80, 56)}, kScale);
     REQUIRE(match);
     REQUIRE(match->bars.size() == 2);
     CHECK(same_bar(match->bars[0], near_me));
@@ -68,10 +68,10 @@ TEST_CASE("lead uses desktop pixels toward me without passing me or the playfiel
 TEST_CASE("covered or missing scenes never match a group") {
     msg::BattleScene covered{{bar(587, 371, 106, 6, 640, 500)}, true};
     // (언어/문법 설명) CHECK_FALSE(x) 는 x 가 거짓(빈 optional 포함)이어야 통과한다.
-    CHECK_FALSE(visible_enemy_group(covered, P(117, 61), {P(117, 69.75)}, {}));
-    CHECK_FALSE(visible_enemy_group(std::nullopt, P(117, 61), {P(117, 69.75)}, {}));
+    CHECK_FALSE(visible_enemy_group(covered, P(117, 61), {P(117, 69.75)}, {}, kScale));
+    CHECK_FALSE(visible_enemy_group(std::nullopt, P(117, 61), {P(117, 69.75)}, {}, kScale));
     msg::BattleScene open{{bar(587, 371, 106, 6, 640, 500)}, false};
-    CHECK_FALSE(visible_enemy_group(open, P(117, 61), {}, {}));
+    CHECK_FALSE(visible_enemy_group(open, P(117, 61), {}, {}, kScale));
 }
 
 // (앱으로서 설명) 사냥 대상 고르기: 거리가 같으면 우선순위(rank), 그것도 같으면 입력 순서로 정해 결과가 흔들리지 않게 한다.

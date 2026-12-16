@@ -15,7 +15,7 @@
  *   이 클래스는 버스를 모르는 순수 부품이라, 시간(now)과 판독을 인자로 넣어 실제로 기다리지 않고 테스트한다.
  */
 // 전투 하나의 상태 기계입니다: 배치 확정 → 시작 시퀀스 → 대상마다 [시점 이동 → 조준 공격(+시점 복귀)] → 퇴각.
-// 원본: legacy/pi_app/battle_camera.py(BattleCamera, plan_approach, arrow_pulse). 버스를 모른다.
+// 원본: legacy/pi_app/battle_camera.py(BattleCamera, arrow_pulse). 시점 이동은 흰 사각형 기준(plan_view_move)으로 바꿨다. 버스를 모른다.
 // 좌표: 미니맵 점·흰 사각형 중심은 미니맵 ROI px, 체력바·투영점은 1280×720 프레임 px, goto 는 1920×1080 데스크톱 px.
 // 시각은 모두 steady 초(Python time.monotonic)다.
 #pragma once
@@ -44,7 +44,7 @@ namespace pi::decide {
  * (개발지식을 위한 설명) 매직 넘버를 이름 있는 상수로 모아, 수치의 의미와 단위(초, 미니맵 px)를 주석으로 남기는 관례다.
  */
 // kBattleFps 는 전투 중 노트북에 요청하는 프레임 속도(초당 장)입니다.
-// "두 프레임 동안 안 보이면" 판단(search_closer)과 영상 요청 정책이 같은 값을 써야 해서 한 곳에 둔다.
+// "두 프레임 동안 안 보이면" 판단(중앙 재이동)과 영상 요청 정책이 같은 값을 써야 해서 한 곳에 둔다.
 inline constexpr int kBattleFps = 10;
 // kBattleLimitSeconds 는 전투 진입 패킷 시점부터 퇴각을 시작할 때까지의 절대 제한 시간(초)입니다.
 // 판독·입력이 어디서 막히든 전투에 무한정 머물지 않게 하는 마지막 안전장치다.
@@ -67,6 +67,16 @@ inline constexpr double kNoMovementTimeout = .24;
 // kMinMovement 는 이동으로 인정할 최소 흰 사각형 이동량(미니맵 px)입니다.
 // JPEG·검출 흔들림을 실제 이동으로 배우지 않으려는 값이다. 대상 쪽 접근(진척) 판정에도 쓴다.
 inline constexpr double kMinMovement = .75;
+// kMinLearnMovement 는 속도 표본으로 배울 최소 이동량(미니맵 px)입니다.
+// 이동 시간을 거리/속도로 계산하면 짧은 축은 1~2px 만 움직이는데, 그만큼은 JPEG 흔들림(±0.5px)이 커서 속도를 망친다.
+inline constexpr double kMinLearnMovement = 2.0;
+// kMinPanMs·kMaxPanMs 는 계산한 화살표 누름 시간의 하한·상한(ms)입니다.
+// 하한은 너무 짧은 누름을 게임이 놓치지 않게, 상한은 잘못 배운 속도 하나로 맵 끝까지 지나치지 않게 한다(남은 거리는 다음 프레임으로 다시 계산).
+inline constexpr long long kMinPanMs = 10;
+inline constexpr long long kMaxPanMs = 1500;
+// kArrowChordGapMs 는 화살표 두 개를 함께 누를 때 첫 키와 둘째 키 사이 간격(ms)입니다.
+// 시퀀스 규칙상 HID 동작 사이에 wait 가 있어야 하고, 대각선 이동을 위해 그 간격은 짧게 둔다.
+inline constexpr long long kArrowChordGapMs = 10;
 // kFrameMaxAge 는 판단에 쓸 프레임의 최대 나이(초)입니다.
 // 0.6초 넘게 지난 화면으로 시점을 움직이면 이미 바뀐 상황에 입력하게 된다.
 inline constexpr double kFrameMaxAge = .6;
@@ -143,7 +153,7 @@ struct CandidateGroup {
     std::vector<msg::PointF> reference;
 };
 
-// ApproachMove 는 plan_approach 가 고른 화살표 입력입니다(rate 는 기록용 학습 속도).
+// ApproachMove 는 시점 이동에 누를 화살표 하나와 누를 시간입니다(rate 는 시간을 정한 학습 속도, 모르면 비어 있음).
 // Python 튜플 (arrow, hold_ms, rate) 를 이름 있는 필드로 바꿔 순서 실수를 막는다.
 /*
  * (앱으로서 설명) "어느 화살표 키를 몇 ms 누를지" 결정 하나. 예: {"right", 50ms}. rate 는 그 판단에 쓴 학습 속도(진단 기록용).
@@ -160,21 +170,33 @@ struct ApproachMove {
 using RateTable = std::vector<std::pair<std::string, double>>;  // (언어/문법 설명) 화살표 이름 → 속도 쌍의 배열. 삽입 순서를 지키려고 std::map 대신 vector<pair> 를 쓴다.
 
 // arrow_pulse 는 화살표 키를 hold_ms 동안 누르고 떼는 시퀀스입니다(keydown·wait·keyup).
-// 누르는 시간 = 시점 이동량을 설정값으로 조절하려고 고정 펄스(keyboard) 대신 나눠 보낸다.
+// 누르는 시간 = 시점 이동량이라 고정 펄스(keyboard) 대신 나눠 보낸다.
 // (언어/문법 설명) 반환 nlohmann::json 은 [{"keydown":..},{"wait":hold_ms},{"keyup":..}] 형태의 HID 시퀀스 배열이다.
 nlohmann::json arrow_pulse(const std::string& arrow, long long hold_ms);
 
-// plan_approach 는 대상 투영점을 보이는 영역 안으로 끌어오기 위해 누를 화살표 하나를 고릅니다(이미 안이면 비어 있음).
-// 한 번에 한 번만 눌러 새 프레임으로 결과를 확인하려는 설계다. 우선순위: 막히지 않은 화살표 → 현재 시야에서 중앙으로 향하는 축 → 더 많이 벗어난 축 → 예상 진척.
-// search_closer 면 영역을 화면 중앙 ±80px 로 좁힌다(예측상 보여야 하는데 체력바가 안 보일 때).
-/*
- * (앱으로서 설명) 대상 부대의 투영점(projected, 프레임 px)이 화면의 "보이는 영역" 밖이면, 그쪽으로 시점을 옮길 화살표를 하나 고른다.
- *   이미 막힌(blocked) 화살표는 피한다. 영역 안이면 std::nullopt(비어 있음)를 돌려 "시점 이동 불필요"를 뜻한다.
- * (언어/문법 설명) 기본 인자(bool search_closer = false): 호출할 때 생략하면 false 가 들어간다. 기본값은 선언에만 쓴다.
- */
-std::optional<ApproachMove> plan_approach(const msg::PointF& projected, const RateTable& rates,
-                                          const std::set<std::string>& blocked, long long hold_ms,
-                                          bool search_closer = false, std::optional<msg::PointF> camera_center = std::nullopt);
+// arrow_press 는 화살표 한두 개(가로·세로)를 각자의 시간만큼 함께 누르는 시퀀스입니다.
+// 거상은 두 화살표를 함께 누르면 대각선으로 움직이므로, 두 축을 따로 누를 때보다 이동 시간이 긴 쪽 하나로 줄어든다.
+// 긴 쪽을 먼저 누르고 kArrowChordGapMs 뒤 짧은 쪽을 눌러, 짧은 쪽을 먼저 뗀다.
+nlohmann::json arrow_press(const std::vector<ApproachMove>& moves);
+
+// arrow_holds 는 시퀀스에서 화살표 키를 누르고 있던 시간을 화살표별로 합칩니다(keyboard 한 번 누름은 세지 않는다).
+// 전투 시작 시퀀스의 화살표(시작 위치에서 안쪽으로 시점 이동)로 이동 속도를 배우고, 시작 뒤 시점 위치를 예측하려고 둔다.
+std::vector<ApproachMove> arrow_holds(const nlohmann::json& steps);
+
+// ViewMoveInput 은 plan_view_move 의 조건입니다.
+// 같은 타입(double) 값이 여럿이라 이름 있는 필드로 넘겨 순서 실수를 막는다.
+struct ViewMoveInput {
+    double margin = 0;           // 흰 사각형 안쪽 여유 비율(0~0.45, 설정 view_margin_pct)
+    long long probe_ms = 0;      // 이 축의 속도를 전혀 모를 때 누를 시간(설정 pan_ms)
+    double axis_ratio = 1;       // 가로 배율 / 세로 배율. 한 축 속도만 알 때 다른 축 속도를 추정한다
+};
+
+// plan_view_move 는 대상 점들이 미니맵 흰 사각형(여유 margin 을 뺀 안쪽) 안에 들어오도록 누를 화살표와 시간을 정합니다.
+// 이미 안이면(또는 필요한 방향이 모두 막혔으면) 비어 있다. 시간은 남은 거리 / 학습 속도라 한 번 눌러 바로 들어오게 한다.
+// 속도 오차로 다시 벗어나지 않도록 경계에서 안쪽 폭의 절반만큼 더 들어가게 잡는다. 점들이 안쪽보다 넓으면 그 중앙만 넣는다.
+std::vector<ApproachMove> plan_view_move(const msg::PointF& camera, const std::vector<msg::PointF>& points,
+                                         const RateTable& rates, const std::set<std::string>& blocked,
+                                         const ViewMoveInput& input);
 
 // BattleCamera 는 전투 하나(key)의 진행 상태를 들고 매 주기 다음 HID 입력을 정합니다.
 // 입력 하나를 보낸 뒤에는 그 입력이 끝난 다음에 요청된 새 프레임을 보고서야 다음 입력을 정해, 화면과 어긋난 연속 입력을 막는다.
@@ -302,10 +324,10 @@ public:
     std::vector<std::pair<std::string, std::deque<double>>> rates;  // (언어/문법 설명) std::deque<double>: 앞뒤 삽입·삭제가 빠른 큐. 최근 3개 표본만 남기려고 앞에서 지운다.
     // (언어/문법 설명) 클래스 안에 정의한 중첩 struct. 이름은 BattleCamera::PendingMovement 가 된다. 화살표 입력 전 상태(측정 대기)를 담는다.
     struct PendingMovement {
-        std::string arrow;
-        long long hold_ms = 0;
+        std::vector<ApproachMove> moves;  // 함께 누른 화살표들(축마다 하나)
         msg::PointF before;
         double before_stamp = 0;
+        bool opening = false;             // 시작 시퀀스의 화살표: 속도만 배우고 안 움직여도 막힘으로 보지 않는다(대상 쪽 이동이 아니다)
     };
     std::optional<PendingMovement> pending_movement;
     nlohmann::json last_feedback;        // null 이면 없음
@@ -345,7 +367,14 @@ private:
     // 시작 입력 뒤 첫 유효 시야를 얻을 때까지만 한 번의 중앙 복구 이동을 허용한다.
     // move_camera 는 고른 화살표 입력을 측정 대기로 기록하고 그 펄스 시퀀스를 돌려줍니다.
     // 입력 전 흰 사각형 중심과 프레임 시각을 남겨야 다음 프레임에서 실제 이동량을 재고 속도를 배울 수 있다.
-    nlohmann::json move_camera(const ApproachMove& move, const msg::PointF& center, double stamp, int target_direction);
+    nlohmann::json move_camera(const std::vector<ApproachMove>& moves, const msg::PointF& center, double stamp,
+                               int target_direction, const char* steering);
+    // view_input 은 지금 설정으로 plan_view_move 조건을 만듭니다.
+    // 설정은 저장 즉시 반영돼야 해서 매번 settings_ 에서 다시 읽는다.
+    ViewMoveInput view_input(long long probe_ms, double margin) const;
+    // opening_sequence 는 시작 시퀀스에 첫 대상 쪽 시점 이동을 이어 붙이고 시작 화살표를 측정 대기로 기록합니다.
+    // 첫 대상이 정해지는 즉시 프레임 왕복 없이 이동을 시작하려는 것이다. 속도를 모르면 시작 화살표로 속도만 배운다.
+    nlohmann::json opening_sequence(const nlohmann::json& start);
     const BattleInputs& settings_;  // (언어/문법 설명) 참조 멤버: 생성자에서 한 번 묶이면 다른 객체로 바꿀 수 없다. 이 때문에 BattleCamera 는 복사 대입이 불가능하다.
     std::optional<std::int64_t> input_id_;
     std::optional<msg::SequenceResult> input_result_;

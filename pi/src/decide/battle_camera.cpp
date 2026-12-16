@@ -1,7 +1,7 @@
 /*
  * [파일 개요] src/decide/battle_camera.cpp
  * (앱으로서 설명) 전투 자동 진행(BattleCamera)의 구현이다. 큰 흐름은 next_sequence 한 함수에 번호 주석 1)~8) 로 나뉘어 있다.
- *   보조 함수: plan_approach(어느 화살표로 시점을 옮길지), observe(미니맵 부대 추적), measure_movement(화살표 속도 학습),
+ *   보조 함수: plan_view_move(대상 점이 흰 사각형 안에 들 화살표·시간), opening_sequence(시작 직후 이동), observe(미니맵 부대 추적), measure_movement(화살표 속도 학습),
  *   next_retreat(퇴각 단계 진행·재시도), remaining_attack_steps(실패한 공격의 남은 단계만 재전송).
  * (개발지식을 위한 설명) Python 판(legacy/pi_app/battle_camera.py)을 한 줄씩 옮긴 코드라, Python 결과와 같아야 하는 곳은
  *   py_dist·py_median·py_round(pyfmt.hpp) 같은 Python 호환 함수를 쓴다. tests/decide/test_golden.cpp 가 Python 결과와 비교한다.
@@ -11,10 +11,13 @@
 
 #include <algorithm>  // (언어/문법 설명) <algorithm>: std::min/max/sort/stable_sort/find/find_if/clamp 등 범용 알고리즘.
 #include <cmath>  // (언어/문법 설명) <cmath>: std::fabs(실수 절댓값) 등 수학 함수.
+#include <iterator>
 #include <tuple>
 
 #include "common/screen_geometry.hpp"
+#include "decide/battle_inputs.hpp"
 #include "decide/errors.hpp"
+#include "decide/geometry.hpp"
 #include "decide/pyfmt.hpp"
 
 namespace pi::decide {
@@ -36,14 +39,6 @@ struct Arrow {
     int sign;
 };
 constexpr Arrow kArrows[] = {{"right", 0, 1}, {"left", 0, -1}, {"down", 1, 1}, {"up", 1, -1}};
-
-// kSearchArrows 는 흰 사각형을 아직 못 찾았을 때 돌아가며 누를 화살표 순서입니다.
-// 좌우·상하를 번갈아 눌러 가장자리에 잘린 흰 사각형이 온전히 보이게 하려는 것으로 보인다.
-constexpr const char* kSearchArrows[] = {"left", "right", "up", "down", "right", "left", "down", "up"};
-
-// kSearchView 는 대상 투영점이 들어와야 하는 프레임 영역 ((x 최소, x 최대), (y 최소, y 최대))입니다.
-// 키 큰 스프라이트와 투영 오차를 감당하려고 가운데를 넓게 잡았다.
-constexpr double kSearchView[2][2] = {{320, 960}, {210, 500}};  // (언어/문법 설명) 2차원 배열 double[2][2]: kSearchView[축][0=최소,1=최대].
 
 // arrow_info 는 화살표 이름의 축·부호를 찾습니다(모르는 이름은 Python KeyError 문구의 DecisionError).
 // 설정·측정이 같은 표(kArrows)를 쓰게 이름으로 찾는 곳을 하나로 둔다.
@@ -104,41 +99,96 @@ json arrow_pulse(const std::string& arrow, long long hold_ms) {
     return json::array({json{{"keydown", arrow}}, json{{"wait", hold_ms}}, json{{"keyup", arrow}}});
 }
 
-/*
- * (앱으로서 설명) 대상 부대의 예상 화면 위치(projected)가 보이는 영역 밖이면 그 방향 화살표를 고른다.
- *   네 화살표 각각에 대해 "가장자리를 얼마나 넘었나(overflow)"를 미니맵 px 로 구하고, 아래 우선순위로 가장 좋은 것 하나를 고른다.
- *   막히지 않은 후보 중 벗어난 거리와 예상 진척을 우선한다. 동률일 때 중앙 방향을 먼저 고른다.
- * (개발지식을 위한 설명) 여러 기준의 우선순위 비교를 tuple 의 사전식(lexicographic) 비교로 한 번에 표현하는 기법이다.
- *   최대화하고 싶은 값은 부호를 뒤집어(-overflow) "가장 작은 tuple" 을 고르는 문제로 바꾼다.
- * (언어/문법 설명) std::tuple 은 서로 다른 타입 여러 개를 묶는다. std::make_tuple 로 만들고 std::get<N> 으로 꺼내며, < 는 앞 요소부터 비교한다.
- */
-std::optional<ApproachMove> plan_approach(const msg::PointF& projected, const RateTable& rates,
-                                          const std::set<std::string>& blocked, long long hold_ms, bool search_closer,
-                                          std::optional<msg::PointF> camera_center) {
-    std::optional<std::tuple<bool, double, double, bool, std::string>> best;
-    std::optional<ApproachMove> move;
-    constexpr msg::PointF minimap_center{117, 61};
-    const double centers[2] = {common::kFrameCenterX, common::kFrameCenterY};
-    for (const auto& arrow : kArrows) {
-        const double origin = centers[arrow.axis];
-        const double low = search_closer ? origin - 80 : kSearchView[arrow.axis][0];
-        const double high = search_closer ? origin + 80 : kSearchView[arrow.axis][1];
-        const double edge = arrow.sign > 0 ? high : low;
-        const double scale = arrow.axis == 0 ? common::kViewportScaleX : common::kViewportScaleY;
-        // 이 방향 가장자리를 넘은 거리를 미니맵 px 로 바꾼다(화살표 이동 속도와 같은 단위).
-        const double overflow = (axis_of(projected, arrow.axis) - edge) * arrow.sign / scale;
-        if (overflow <= 0) continue;
-        const auto rate = movement_rate(rates, arrow.name);
-        const double progress = rate && *rate != 0 ? std::min(overflow, *rate * static_cast<double>(hold_ms)) : overflow;  // (언어/문법 설명) static_cast<double>: 명시적 타입 변환. rate && *rate != 0 은 optional 에 값이 있고 0 이 아닐 때.
-        const bool inward = camera_center &&
-            (axis_of(minimap_center, arrow.axis) - axis_of(*camera_center, arrow.axis)) * arrow.sign > 0;
-        auto rank = std::make_tuple(blocked.count(arrow.name) > 0, -overflow, -progress, !inward, std::string(arrow.name));
-        if (!best || rank < *best) {
-            best = rank;
-            move = ApproachMove{arrow.name, hold_ms, rate};
+json arrow_press(const std::vector<ApproachMove>& moves) {
+    if (moves.size() == 1) return arrow_pulse(moves[0].arrow, moves[0].hold_ms);
+    if (moves.size() != 2) throw DecisionError("arrow_press needs one or two arrows");
+    // 긴 쪽(first)을 먼저 누르고 간격 뒤 짧은 쪽(second)을 눌러 짧은 쪽을 먼저 뗀다. 긴 쪽 누름 시간은 간격을 포함한다.
+    const bool ordered = moves[0].hold_ms >= moves[1].hold_ms;
+    const ApproachMove& first = ordered ? moves[0] : moves[1];
+    const ApproachMove& second = ordered ? moves[1] : moves[0];
+    const long long rest = std::max(1LL, first.hold_ms - kArrowChordGapMs - second.hold_ms);
+    return json::array({json{{"keydown", first.arrow}}, json{{"wait", kArrowChordGapMs}}, json{{"keydown", second.arrow}},
+                        json{{"wait", second.hold_ms}}, json{{"keyup", second.arrow}}, json{{"wait", rest}},
+                        json{{"keyup", first.arrow}}});
+}
+
+std::vector<ApproachMove> arrow_holds(const json& steps) {
+    std::vector<ApproachMove> holds;
+    std::vector<std::pair<std::string, long long>> down;  // 누르고 있는 화살표와 누른 시각(ms)
+    long long now = 0;
+    for (const auto& step : steps) {
+        if (!step.is_object() || step.size() != 1) continue;
+        const std::string command = step.begin().key();
+        const json& value = step.begin().value();
+        if (command == "wait" && value.is_number_integer()) {
+            now += value.get<long long>();
+            continue;
+        }
+        if (!value.is_string()) continue;
+        const std::string key = value.get<std::string>();
+        const bool arrow = std::any_of(std::begin(kArrows), std::end(kArrows), [&](const Arrow& a) { return key == a.name; });
+        if (!arrow) continue;
+        if (command == "keydown") {
+            down.push_back({key, now});
+        } else if (command == "keyup") {
+            auto it = std::find_if(down.begin(), down.end(), [&](const auto& item) { return item.first == key; });
+            if (it == down.end()) continue;
+            const long long held = now - it->second;
+            down.erase(it);
+            auto hold = std::find_if(holds.begin(), holds.end(), [&](const ApproachMove& m) { return m.arrow == key; });
+            if (hold == holds.end()) holds.push_back(ApproachMove{key, held, std::nullopt});
+            else hold->hold_ms += held;
         }
     }
-    return move;
+    // 누른 시간이 0 인 화살표는 시점을 움직이지 않으므로 측정·예측에서 뺀다.
+    holds.erase(std::remove_if(holds.begin(), holds.end(), [](const ApproachMove& m) { return m.hold_ms <= 0; }), holds.end());
+    return holds;
+}
+
+/*
+ * (앱으로서 설명) 미니맵에서 대상 부대 점들이 흰 사각형(현재 화면) 안쪽(사방 margin 여유를 뺀 영역)에 들어오도록 시점을 옮길 양을 축마다 구한다.
+ *   옮길 양(미니맵 px) / 학습 속도(px/ms) = 누를 시간. 한 축 속도만 알면 배율 비로 다른 축을 추정하고, 아무것도 모르면 설정 pan_ms 로 한 번 재 본다.
+ * (개발지식을 위한 설명) 축마다 "시점을 need 만큼 옮기면 점 구간 [low, high] 가 [c+need-inner, c+need+inner] 에 든다" 는
+ *   need 의 허용 구간 [need_min, need_max] 를 구하고, 0 이 그 안이면 이동이 필요 없다. 밖이면 경계보다 inner/2 더 안쪽을 노린다.
+ */
+std::vector<ApproachMove> plan_view_move(const msg::PointF& camera, const std::vector<msg::PointF>& points,
+                                         const RateTable& rates, const std::set<std::string>& blocked,
+                                         const ViewMoveInput& input) {
+    std::vector<ApproachMove> moves;
+    if (points.empty()) return moves;
+    const double margin = std::clamp(input.margin, 0.0, 0.45);
+    const double halves[2] = {common::kViewportBoxWidth / 2.0, common::kViewportBoxHeight / 2.0};
+    for (int axis = 0; axis < 2; ++axis) {
+        double low = axis_of(points[0], axis), high = low;
+        for (const auto& point : points) {
+            low = std::min(low, axis_of(point, axis));
+            high = std::max(high, axis_of(point, axis));
+        }
+        const double inner = halves[axis] * (1 - 2 * margin);
+        // 부대가 안쪽 영역보다 넓으면 전부 넣을 수 없으므로 부대 중앙만 넣는다.
+        if (high - low > 2 * inner) low = high = (low + high) / 2;
+        const double origin = axis_of(camera, axis);
+        const double need_min = high - origin - inner;
+        const double need_max = low - origin + inner;
+        double need = 0;
+        if (need_min > 0) need = std::min(need_min + inner / 2, need_max);
+        else if (need_max < 0) need = std::max(need_max - inner / 2, need_min);
+        if (std::fabs(need) < kMinMovement) continue;
+        const char* name = axis == 0 ? (need > 0 ? "right" : "left") : (need > 0 ? "down" : "up");
+        // 막힌 방향(맵 끝)은 눌러도 움직이지 않으므로 누르지 않는다. 그 축은 지금 위치에서 체력바를 기다린다.
+        if (blocked.count(name)) continue;
+        auto rate = movement_rate(rates, name);
+        if (!rate) {
+            // 화면 px 로 본 스크롤 속도가 가로·세로 같다고 보고, 다른 축 속도를 배율 비로 바꿔 추정한다.
+            const auto other = movement_rate(rates, axis == 0 ? "down" : "right");
+            if (other && input.axis_ratio > 0) rate = axis == 0 ? *other / input.axis_ratio : *other * input.axis_ratio;
+        }
+        const long long hold = rate && *rate > 0
+            ? std::clamp(std::llround(std::fabs(need) / *rate), kMinPanMs, kMaxPanMs)
+            : input.probe_ms;
+        moves.push_back(ApproachMove{name, hold, rate});
+    }
+    return moves;
 }
 
 /*
@@ -263,54 +313,78 @@ RateTable BattleCamera::movement_rates() const {
 }
 
 /*
- * (앱으로서 설명) 화살표를 누르기 전(pending.before)과 뒤(center)의 흰 사각형 중심을 비교해 실제 이동량을 잰다.
- *   누른 축으로 0.75px 이상, 다른 축 흔들림이 작으면 유효 표본 → 속도(px/ms)를 그 화살표의 최근 3개 표본에 넣는다.
+ * (앱으로서 설명) 화살표를 누르기 전(pending.before)과 뒤(center)의 흰 사각형 중심을 비교해 화살표(축)마다 실제 이동량을 잰다.
+ *   누른 축으로 0.75px 이상 움직였으면 유효, 그중 2px 이상이면 속도(px/ms)를 그 화살표의 최근 3개 표본에 넣는다.
  *   움직이지 않은 채 0.24초(kNoMovementTimeout)가 지나면 그 화살표를 "막힘(blocked)"으로 기록한다(맵 가장자리 등).
  *   대상 쪽으로 가까워졌으면 진척으로 보고 정체 감시 기준(last_progress)을 미룬다. 측정 결과는 진단용 last_feedback JSON 에 남긴다.
  * (개발지식을 위한 설명) 피드백 기반 보정: 고정 속도 상수 대신 실제 게임 반응을 관찰해 학습하므로 PC 성능·게임 설정 차이에 적응한다.
  */
 bool BattleCamera::measure_movement(double stamp, const msg::PointF& center) {
     const PendingMovement pending = *pending_movement;  // (언어/문법 설명) *pending_movement: optional 의 값을 꺼낸다(값이 없으면 미정의 동작이라, 호출하는 쪽이 있을 때만 부른다).
-    const Arrow& info = arrow_info(pending.arrow);
     const msg::PointF delta{center.x - pending.before.x, center.y - pending.before.y};
-    const double movement = axis_of(delta, info.axis) * info.sign;
-    // 누른 축으로 kMinMovement 이상 움직이고 다른 축 흔들림이 max(3px, 이동량의 절반) 이하일 때만 유효한 표본이다.
-    const bool usable =
-        movement >= kMinMovement && std::fabs(axis_of(delta, 1 - info.axis)) <= std::max(3.0, movement * .5);
-    if (!usable && stamp < after + kNoMovementTimeout) return false;
-    std::optional<double> sample;
-    if (usable) {
-        sample = movement / static_cast<double>(pending.hold_ms);
-        auto it = std::find_if(rates.begin(), rates.end(), [&](const auto& item) { return item.first == pending.arrow; });  // (언어/문법 설명) std::find_if: 조건(람다)이 참인 첫 요소의 반복자. 람다 매개변수의 auto 는 C++14 제네릭 람다.
-        if (it == rates.end()) {
-            rates.push_back({pending.arrow, {}});
-            it = rates.end() - 1;  // (언어/문법 설명) rates.end() - 1: 방금 push_back 한 마지막 요소를 가리키는 반복자(vector 반복자는 산술이 된다).
-        }
-        it->second.push_back(*sample);
-        if (it->second.size() > 3) it->second.pop_front();  // (언어/문법 설명) pop_front: deque 의 맨 앞(가장 오래된 표본)을 지운다.
-        // 어느 방향이든 움직였으면 이전 막힘 기록은 지형이 바뀐 것으로 보고 지운다.
-        blocked_arrows.clear();
-        CandidateGroup* target_group =
-            groups && !groups->empty() && index < groups->size() ? group((*groups)[index]) : nullptr;
-        // 대상 안내점에 kMinMovement 이상 가까워졌을 때만 진척으로 쳐서 정체 감시를 미룬다.
-        if (target_group &&
-            py_dist(pending.before, target_group->guide) - py_dist(center, target_group->guide) >= kMinMovement)
-            last_progress = std::max(stamp, last_progress);
-    } else {
-        blocked_arrows.insert(pending.arrow);
+    // 화살표마다 누른 축으로 kMinMovement 이상 움직였는지 본다. 하나만 눌렀으면 다른 축 흔들림이 max(3px, 이동량의 절반) 이하여야 한다.
+    std::vector<double> movements;
+    std::vector<bool> usable;
+    for (const auto& move : pending.moves) {
+        const Arrow& info = arrow_info(move.arrow);
+        const double movement = axis_of(delta, info.axis) * info.sign;
+        movements.push_back(movement);
+        usable.push_back(movement >= kMinMovement &&
+                         (pending.moves.size() > 1 || std::fabs(axis_of(delta, 1 - info.axis)) <= std::max(3.0, movement * .5)));
     }
+    const bool all_usable = std::all_of(usable.begin(), usable.end(), [](bool value) { return value; });
+    const bool any_usable = std::any_of(usable.begin(), usable.end(), [](bool value) { return value; });
+    // 시작 시퀀스의 화살표는 속도를 배울 기회일 뿐이라 기다리지 않는다(대상이 이미 보이면 바로 공격해야 한다).
+    if (!all_usable && !pending.opening && stamp < after + kNoMovementTimeout) return false;
+    // 어느 방향이든 움직였으면 이전 막힘 기록은 지형이 바뀐 것으로 보고 지운다.
+    if (any_usable) blocked_arrows.clear();
+    std::optional<double> first_sample;
+    for (std::size_t i = 0; i < pending.moves.size(); ++i) {
+        const ApproachMove& move = pending.moves[i];
+        if (usable[i]) {
+            // 짧은 이동은 JPEG 흔들림 비중이 커서 속도로 배우지 않는다(움직였다는 사실만 쓴다).
+            if (movements[i] < kMinLearnMovement) continue;
+            const double sample = movements[i] / static_cast<double>(move.hold_ms);
+            if (i == 0) first_sample = sample;
+            auto it = std::find_if(rates.begin(), rates.end(), [&](const auto& item) { return item.first == move.arrow; });  // (언어/문법 설명) std::find_if: 조건(람다)이 참인 첫 요소의 반복자. 람다 매개변수의 auto 는 C++14 제네릭 람다.
+            if (it == rates.end()) {
+                rates.push_back({move.arrow, {}});
+                it = rates.end() - 1;  // (언어/문법 설명) rates.end() - 1: 방금 push_back 한 마지막 요소를 가리키는 반복자(vector 반복자는 산술이 된다).
+            }
+            it->second.push_back(sample);
+            if (it->second.size() > 3) it->second.pop_front();  // (언어/문법 설명) pop_front: deque 의 맨 앞(가장 오래된 표본)을 지운다.
+        } else if (!pending.opening &&
+                   (!move.rate || *move.rate * static_cast<double>(move.hold_ms) >= kMinLearnMovement)) {
+            // 충분히 움직였어야 할 누름이 안 움직였을 때만 막힘(맵 끝)으로 본다. 예상 이동이 1px 남짓이면 흔들림에 묻힐 수 있다.
+            blocked_arrows.insert(move.arrow);
+        }
+    }
+    CandidateGroup* target_group =
+        groups && !groups->empty() && index < groups->size() ? group((*groups)[index]) : nullptr;
+    // 대상 안내점에 kMinMovement 이상 가까워졌을 때만 진척으로 쳐서 정체 감시를 미룬다.
+    if (any_usable && target_group &&
+        py_dist(pending.before, target_group->guide) - py_dist(center, target_group->guide) >= kMinMovement)
+        last_progress = std::max(stamp, last_progress);
     json rates_json = json::object();
     for (const auto& [arrow, value] : movement_rates()) rates_json[arrow] = value;
-    last_feedback = json{{"arrow", pending.arrow},
-                         {"hold_ms", pending.hold_ms},
+    json moves = json::array();
+    for (std::size_t i = 0; i < pending.moves.size(); ++i)
+        moves.push_back(json{{"arrow", pending.moves[i].arrow},
+                             {"hold_ms", pending.moves[i].hold_ms},
+                             {"movement_px", movements[i]},
+                             {"usable", usable[i]}});
+    const ApproachMove& first = pending.moves.front();
+    last_feedback = json{{"arrow", first.arrow},
+                         {"hold_ms", first.hold_ms},
+                         {"moves", moves},
                          {"before", point_json(pending.before)},
                          {"after", point_json(center)},
                          {"delta", point_json(delta)},
                          {"before_requested_at", pending.before_stamp},
                          {"after_requested_at", stamp},
-                         {"sample_px_per_ms", sample ? json(*sample) : json()},  // (언어/문법 설명) json() 은 null 값. 표본이 없으면 JSON 에 null 로 기록된다.
+                         {"sample_px_per_ms", first_sample ? json(*first_sample) : json()},  // (언어/문법 설명) json() 은 null 값. 표본이 없으면 JSON 에 null 로 기록된다.
                          {"rates_px_per_ms", rates_json},
-                         {"sample_px_per_press", usable ? json(movement) : json()}};
+                         {"sample_px_per_press", usable[0] ? json(movements[0]) : json()}};
     ++feedback_serial;
     pending_movement.reset();  // (언어/문법 설명) optional::reset(): 값을 비운다(nullopt 대입과 같음).
     return true;
@@ -619,7 +693,7 @@ std::optional<json> BattleCamera::next_sequence(const std::optional<Observation>
         detail = std::to_string(*direction) + "시 · 전투 시작 시퀀스";
         const auto opening = settings_.data.contains("opening")
             ? settings_.data.at("opening").at(std::to_string(*direction)) : opening_steps(*direction);
-        return join_steps(opening, resolve_start(settings_.data.at("start"), *direction));
+        return opening_sequence(join_steps(opening, resolve_start(settings_.data.at("start"), *direction)));
     }
     // 6) 지금 대상: 새롭고 신선한 프레임과 온전한 흰 사각형이 있어야 판단한다.
     const int target_direction = (*groups)[index];
@@ -669,36 +743,38 @@ std::optional<json> BattleCamera::next_sequence(const std::optional<Observation>
         detail = prefix + "화면 중앙 가림 · 조준 대기";
         return std::nullopt;
     }
+    const BattleView view = battle_view(settings_.data);
+    const msg::PointF scale{view.scale_x, view.scale_y};
     // 내 부대와 다른 상대 부대의 점은 대상 체력바 연관에서 제외한다.
     std::vector<msg::PointF> excluded = allies;
     for (const auto& [slot, other] : candidate_groups)
         if (slot != target_direction) excluded.insert(excluded.end(), other.reference.begin(), other.reference.end());  // (언어/문법 설명) vector::insert(위치, 시작, 끝): 다른 벡터의 범위를 끝에 이어 붙인다.
-    const auto visual = visible_enemy_group(scene, center, target_group->reference, excluded);  // (앱으로서 설명) visible_enemy_group(geometry.cpp): 프레임의 체력바들 중 대상 부대에 해당하는 것을 미니맵 위치와 연관 지어 찾는다.
+    const auto visual = visible_enemy_group(scene, center, target_group->reference, excluded, scale);  // (앱으로서 설명) visible_enemy_group(geometry.cpp): 프레임의 체력바들 중 대상 부대에 해당하는 것을 미니맵 위치와 연관 지어 찾는다.
     if (!visual) {
-        // 7) 대상 체력바가 안 보이면 미니맵 예측 위치 쪽으로 화살표를 한 번 누른다.
+        // 7) 대상 체력바가 안 보이면 대상 점들이 흰 사각형(여유를 뺀 안쪽)에 들어오도록 시점을 옮긴다.
         if (!hidden_since) hidden_since = captured_after;
-        const msg::PointF projected = project_target(center, guide);
-        last_aim["projected_group_guide"] = point_json(projected);
-        // 두 프레임(0.2초) 넘게 안 보이면 영역을 중앙 ±80px 로 좁혀 더 가깝게 끌어온다.
-        const auto move = plan_approach(projected, movement_rates(), blocked_arrows,
-                                        inputs.at("pan_ms").get<long long>(),
-                                        captured_after - *hidden_since >= 2.0 / kBattleFps, center);
-        if (!move) {
-            detail = prefix + "후보군 화면 내 체력바 확인 대기";
-            return std::nullopt;
+        last_aim["projected_group_guide"] = point_json(project_target(center, guide, scale));
+        const long long probe_ms = inputs.at("pan_ms").get<long long>();
+        const std::vector<msg::PointF>& points = target_group->points.empty() ? target_group->reference : target_group->points;
+        auto moves = plan_view_move(center, points, movement_rates(), blocked_arrows, view_input(probe_ms, view.margin));
+        if (!moves.empty()) return move_camera(moves, center, captured_after, target_direction, "흰 사각형 안으로 이동");
+        // 사각형 안인데 두 프레임(0.2초) 넘게 체력바가 안 보이면 부대 중앙을 화면 중앙 근처로 다시 옮긴다.
+        if (captured_after - *hidden_since >= 2.0 / kBattleFps) {
+            moves = plan_view_move(center, {guide}, movement_rates(), blocked_arrows, view_input(probe_ms, .45));
+            if (!moves.empty()) return move_camera(moves, center, captured_after, target_direction, "체력바 미검출 · 중앙으로 다시 이동");
         }
-        return move_camera(*move, center, captured_after, target_direction);
+        detail = prefix + "후보군 화면 내 체력바 확인 대기";
+        return std::nullopt;
     }
-    // 8) 대상이 보인다: 내 부대 쪽으로 lead_px 당긴 지점에 마우스를 옮기고 공격 시퀀스를 보낸다.
+    // 8) 대상이 보인다: 몬스터 중심(체력바 가운데·설정 거리 아래)에서 아군 기준점 쪽으로 lead_px 당긴 지점에 마우스를 옮기고 공격 시퀀스를 보낸다.
     hidden_since.reset();
-    const msg::PointF own_screen = project_target(center, *own_center);
+    // 아군 기준점은 시작 때 아군 위치를 맵 정중앙 쪽으로 설정 거리만큼 옮긴 점이다(부대가 시작 후 안쪽으로 들어가기 때문).
+    const msg::PointF own_reference =
+        toward(*own_center, {common::kMinimapCenterX, common::kMinimapCenterY}, view.ally_center_px);
+    const msg::PointF own_screen = project_target(center, own_reference, scale);
     const json lead_json = inputs.at("lead_px");
     const double lead_px = lead_json.get<double>();
-    const double offset = double(settings_.data.value("hp_offset_px", 100)) * common::kFrameHeight / common::kDesktopFrameHeight;
-    auto aim_center = visual->center;
-    double bottom_sum = 0;
-    for (const auto& bar : visual->bars) bottom_sum += bar.y + bar.h;
-    aim_center.y = bottom_sum / visual->bars.size() + offset;
+    const msg::PointF aim_center = visual->center;
     if (!in_playfield(aim_center)) {
         detail = prefix + "보정 조준점이 전투 화면 밖";
         return std::nullopt;
@@ -708,6 +784,7 @@ std::optional<json> BattleCamera::next_sequence(const std::optional<Observation>
     json bars = json::array();
     for (const auto& bar : visual->bars) bars.push_back(json::array({bar.x, bar.y, bar.w, bar.h}));
     last_aim["target"] = point_json(visual->position);
+    last_aim["own_reference"] = point_json(own_reference);
     last_aim["matched_health_bars"] = bars;
     last_aim["screen_target"] = point_json(aim_center);
     last_aim["desktop_target"] = json::array({desktop_target.x, desktop_target.y});
@@ -751,19 +828,92 @@ std::optional<json> BattleCamera::next_sequence(const std::optional<Observation>
     return sequence;
 }
 
-// (앱으로서 설명) 고른 화살표를 "측정 대기"로 기록하고(입력 전 흰 사각형 중심·시각) 그 펄스 시퀀스를 돌려준다. 다음 프레임에서 measure_movement 가 결과를 잰다.
-json BattleCamera::move_camera(const ApproachMove& move, const msg::PointF& center, double stamp, int target_direction) {
-    pending_movement = PendingMovement{move.arrow, move.hold_ms, center, stamp};
+ViewMoveInput BattleCamera::view_input(long long probe_ms, double margin) const {
+    const BattleView view = battle_view(settings_.data);
+    return ViewMoveInput{margin, probe_ms, view.scale_x / view.scale_y};
+}
+
+/*
+ * (앱으로서 설명) 시작 시퀀스(시작 1 + 시작 2)를 받아, 첫 대상 쪽 시점 이동을 바로 뒤에 붙인다.
+ *   시작 시퀀스의 화살표(기본: 시작 위치에서 안쪽으로 100ms)로 시점이 어디로 갈지 학습 속도로 예측하고, 거기서 첫 대상 점들이
+ *   흰 사각형 안에 들도록 이동을 계산한다. 속도를 모르면(첫 전투) 이동은 붙이지 않고 시작 화살표로 속도만 배운다.
+ *   어느 경우든 시작 화살표(+붙인 이동)를 측정 대기로 남겨 다음 프레임에서 실제 이동량으로 속도를 배운다.
+ * (개발지식을 위한 설명) 프레임 왕복(입력 완료 → 다음 요청 프레임 → 판독)을 한 번 줄이는 예측 제어다. 예측이 틀려도 다음 프레임의 폐루프가 바로잡는다.
+ */
+json BattleCamera::opening_sequence(const json& start) {
+    json sequence = start;
+    if (!home_center) return sequence;
+    std::vector<ApproachMove> holds = arrow_holds(start);
+    const RateTable learned = movement_rates();
+    msg::PointF predicted = *home_center;
+    bool predictable = true;
+    for (const auto& hold : holds) {
+        const auto rate = movement_rate(learned, hold.arrow);
+        if (!rate) {
+            predictable = false;
+            break;
+        }
+        const Arrow& info = arrow_info(hold.arrow);
+        (info.axis == 0 ? predicted.x : predicted.y) += info.sign * *rate * static_cast<double>(hold.hold_ms);
+    }
+    CandidateGroup* first = groups && !groups->empty() ? group(groups->front()) : nullptr;
+    if (predictable && first) {
+        const long long probe_ms = settings_.data.at("targets").at(0).at("pan_ms").get<long long>();
+        const auto moves =
+            plan_view_move(predicted, first->candidates, learned, {}, view_input(probe_ms, battle_view(settings_.data).margin));
+        // 속도를 아는 축만 붙인다. 모르는 축을 탐색용 짧은 누름으로 보내면 예측이 아니라 추측이 되기 때문이다.
+        std::vector<ApproachMove> known;
+        for (const auto& move : moves)
+            if (move.rate) known.push_back(move);
+        if (!known.empty()) {
+            sequence = join_steps(sequence, arrow_press(known));
+            for (const auto& move : known) {
+                auto same = std::find_if(holds.begin(), holds.end(), [&](const ApproachMove& m) { return m.arrow == move.arrow; });
+                if (same == holds.end()) holds.push_back(ApproachMove{move.arrow, move.hold_ms, move.rate});
+                else same->hold_ms += move.hold_ms;
+            }
+            last_aim = json{{"direction", groups->front()},
+                            {"center", point_json(*home_center)},
+                            {"predicted_center", point_json(predicted)},
+                            {"steering", "시작 직후 첫 대상 쪽으로 이동"}};
+            detail += " → 첫 대상 쪽으로 이동";
+        }
+    }
+    // 같은 축의 반대 화살표를 함께 눌렀으면 순이동만 보여 화살표별 속도를 가를 수 없으므로 그 축은 재지 않는다.
+    std::vector<ApproachMove> measured;
+    for (const auto& hold : holds) {
+        const Arrow& info = arrow_info(hold.arrow);
+        const bool opposed = std::any_of(holds.begin(), holds.end(), [&](const ApproachMove& other) {
+            return arrow_info(other.arrow).axis == info.axis && other.arrow != hold.arrow;
+        });
+        if (!opposed) measured.push_back(hold);
+    }
+    if (!measured.empty()) pending_movement = PendingMovement{measured, *home_center, tracked_at, true};
+    return sequence;
+}
+
+// (앱으로서 설명) 고른 화살표들을 "측정 대기"로 기록하고(입력 전 흰 사각형 중심·시각) 그 누름 시퀀스를 돌려준다. 다음 프레임에서 measure_movement 가 결과를 잰다.
+json BattleCamera::move_camera(const std::vector<ApproachMove>& moves, const msg::PointF& center, double stamp,
+                               int target_direction, const char* steering) {
+    pending_movement = PendingMovement{moves, center, stamp, false};
     json rates_json = json::object();
     for (const auto& [arrow, value] : movement_rates()) rates_json[arrow] = value;
-    last_aim["arrow"] = move.arrow;
-    last_aim["hold_ms"] = move.hold_ms;
-    last_aim["rate_px_per_ms"] = move.rate ? json(*move.rate) : json();
+    json pressed = json::array();
+    std::string text;
+    for (const auto& move : moves) {
+        pressed.push_back(json{{"arrow", move.arrow},
+                               {"hold_ms", move.hold_ms},
+                               {"rate_px_per_ms", move.rate ? json(*move.rate) : json()}});
+        text += (text.empty() ? "" : "+") + move.arrow + " " + std::to_string(move.hold_ms) + "ms";
+    }
+    last_aim["arrow"] = moves.front().arrow;
+    last_aim["hold_ms"] = moves.front().hold_ms;
+    last_aim["rate_px_per_ms"] = moves.front().rate ? json(*moves.front().rate) : json();
+    last_aim["moves"] = pressed;
     last_aim["rates_px_per_ms"] = rates_json;
-    last_aim["steering"] = "미니맵으로 시야 확보";
-    detail = std::to_string(target_direction) + "시 · 대상이 보이도록 " + move.arrow + " " + std::to_string(move.hold_ms) +
-             "ms → 새 프레임 확인";
-    return arrow_pulse(move.arrow, move.hold_ms);
+    last_aim["steering"] = steering;
+    detail = std::to_string(target_direction) + "시 · " + steering + " " + text + " → 새 프레임 확인";
+    return arrow_press(moves);
 }
 
 }  // namespace pi::decide

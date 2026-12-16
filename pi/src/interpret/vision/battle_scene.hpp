@@ -25,9 +25,10 @@ namespace pi::interpret::vision {
  *   → 연결 성분(connected components)으로 덩어리 찾기 → 크기·채움 비율로 걸러내기.
  * (언어/문법 설명) const cv::Mat& 는 큰 이미지를 복사하지 않고 읽기 전용 참조로 받는 관용 표현입니다.
  */
-// observe_battle_scene 은 1280×720 BGR 프레임에서 체력바를 찾습니다.
+// observe_battle_scene 은 1280×720 BGR 프레임에서 체력바를 찾고 각 바의 몬스터 중심(anchor)을 정합니다.
 // 중앙에 밝은 결과 배너가 덮이면 조작할 수 없는 화면이라 체력바 없이 center_overlay=true 를 돌려준다.
-// 색 범위·크기·발밑 비율은 실제 캡처에서 맞춘 값이다(OpenCV HSV: H 0~179). 좌표는 frame 픽셀.
-msg::BattleScene observe_battle_scene(const cv::Mat& frame);
+// anchor 는 x 가 HP바 가운데, y 가 HP바 아래 끝에서 center_offset(프레임 px, 앱 설정 hp_offset_px 를 바꾼 값) 아래다.
+// 몬스터 키는 전투마다 달라 바 크기로 추정하지 않고 사용자가 맞춘 값을 쓴다. 색 범위·크기는 실제 캡처에서 맞춘 값이다(OpenCV HSV: H 0~179).
+msg::BattleScene observe_battle_scene(const cv::Mat& frame, double center_offset);
 
 }  // namespace pi::interpret::vision

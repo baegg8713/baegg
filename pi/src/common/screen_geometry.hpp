@@ -39,10 +39,30 @@ inline constexpr int kPlayfieldTop = 0;
 inline constexpr int kPlayfieldRight = 1120;
 inline constexpr int kPlayfieldBottom = 610;
 
-// kViewportScaleX·Y 는 미니맵 1픽셀이 프레임에서 몇 픽셀인지입니다(흰 시야 사각형 기준 실측값).
-// 미니맵 위 부대 점과 화면 위 체력바를 같은 좌표로 비교하는 데 쓴다.
-inline constexpr double kViewportScaleX = 15.5;
-inline constexpr double kViewportScaleY = 16.0;
+// kDefaultViewportScaleX·Y 는 미니맵 1픽셀이 프레임에서 몇 픽셀인지의 기본값입니다(흰 시야 사각형 기준 실측값).
+// 전투마다 비율이 달라 실제 값은 전투 입력 설정(viewport_scale_x·y)이 정하고, 설정 파일에 값이 없을 때만 이 값을 채운다.
+inline constexpr double kDefaultViewportScaleX = 15.5;
+inline constexpr double kDefaultViewportScaleY = 16.0;
+
+// kViewportBoxWidth·Height 는 미니맵 흰 시야 사각형의 크기(미니맵 ROI px)입니다.
+// 판독(흰 사각형 찾기)과 판단(대상 점이 사각형 안에 들어왔는지)이 같은 크기를 써야 해서 한 곳에 둔다.
+inline constexpr int kViewportBoxWidth = 64;
+inline constexpr int kViewportBoxHeight = 45;
+
+// kMinimapCenterX·Y 는 미니맵 마름모(= 전투 맵)의 정중앙(미니맵 ROI px)입니다.
+// 방향 판정과 아군 위치의 맵 중앙 보정이 같은 중심을 쓰게 한다.
+inline constexpr double kMinimapCenterX = 117;
+inline constexpr double kMinimapCenterY = 61;
+
+// kDefaultHpCenterOffsetPx 는 HP바 아래 끝에서 몬스터 중심까지 거리의 기본값(데스크톱 px)입니다.
+// 몬스터마다 키가 달라 실제 값은 전투 입력 설정(hp_offset_px)이 정하고, 설정 파일에 값이 없을 때만 이 값을 채운다.
+inline constexpr int kDefaultHpCenterOffsetPx = 100;
+
+// desktop_to_frame_y 는 데스크톱 세로 px 를 프레임 세로 px 로 바꿉니다.
+// 사용자는 노트북(데스크톱) px 로 설정하고 판독은 1280×720 프레임에서 하므로 단위를 한 곳에서 맞춘다.
+constexpr double desktop_to_frame_y(double desktop_px) {
+    return desktop_px * kFrameHeight / kDesktopFrameHeight;
+}
 
 // kAssociationRadius 는 체력바를 미니맵 부대 점에 대응시킬 때 허용하는 거리(미니맵 픽셀)입니다.
 // 이보다 멀면 다른 부대의 바로 보고 조준에 쓰지 않는다.

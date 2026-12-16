@@ -7,6 +7,9 @@ set(OLD_GLOB
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/app/app.cpp"
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/app/app_options.cpp"
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/app/main.cpp"
+  "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/app/mobile_config.cpp"
+  "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/app/mobile_notifier.cpp"
+  "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/app/mobile_panel.cpp"
   )
 if(NOT "${NEW_GLOB}" STREQUAL "${OLD_GLOB}")
   message("-- GLOB mismatch!")
@@ -29,7 +32,7 @@ if(NOT "${NEW_GLOB}" STREQUAL "${OLD_GLOB}")
   file(TOUCH_NOCREATE "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/cmake.verify_globs")
 endif()
 
-# tool_sources at CMakeLists.txt:171 (file)
+# tool_sources at CMakeLists.txt:177 (file)
 file(GLOB NEW_GLOB LIST_DIRECTORIES true "/home/ai-baegyounggeun/bom_builder_refactor/pi/tools/*.cpp")
 set(OLD_GLOB
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/tools/decode_pcap.cpp"
@@ -114,6 +117,7 @@ endif()
 file(GLOB_RECURSE NEW_GLOB LIST_DIRECTORIES false "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/adapters/screen/*.cpp")
 set(OLD_GLOB
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/adapters/screen/screen_adapter.cpp"
+  "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/adapters/screen/shuffle_process.cpp"
   )
 if(NOT "${NEW_GLOB}" STREQUAL "${OLD_GLOB}")
   message("-- GLOB mismatch!")
@@ -193,7 +197,10 @@ endif()
 # sources at CMakeLists.txt:85 (file)
 file(GLOB_RECURSE NEW_GLOB LIST_DIRECTORIES false "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/common/*.cpp")
 set(OLD_GLOB
+  "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/common/input_settings.cpp"
+  "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/common/reconnect_settings.cpp"
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/common/sequence.cpp"
+  "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/common/sequence_buttons.cpp"
   )
 if(NOT "${NEW_GLOB}" STREQUAL "${OLD_GLOB}")
   message("-- GLOB mismatch!")
@@ -351,7 +358,6 @@ set(OLD_GLOB
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/ui/battle_inputs_check.cpp"
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/ui/inbox.cpp"
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/ui/model.cpp"
-  "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/ui/preview.cpp"
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/ui/sequence_editor_model.cpp"
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/ui/text.cpp"
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/ui/views.cpp"
@@ -377,7 +383,7 @@ if(NOT "${NEW_GLOB}" STREQUAL "${OLD_GLOB}")
   file(TOUCH_NOCREATE "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/cmake.verify_globs")
 endif()
 
-# sources at CMakeLists.txt:195 (file)
+# sources at CMakeLists.txt:201 (file)
 file(GLOB_RECURSE NEW_GLOB LIST_DIRECTORIES false "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/adapters/*.cpp")
 set(OLD_GLOB
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/adapters/capture/test_capture_adapter.cpp"
@@ -407,10 +413,12 @@ if(NOT "${NEW_GLOB}" STREQUAL "${OLD_GLOB}")
   file(TOUCH_NOCREATE "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/cmake.verify_globs")
 endif()
 
-# sources at CMakeLists.txt:195 (file)
+# sources at CMakeLists.txt:201 (file)
 file(GLOB_RECURSE NEW_GLOB LIST_DIRECTORIES false "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/app/*.cpp")
 set(OLD_GLOB
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/app/test_app.cpp"
+  "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/app/test_mobile_config.cpp"
+  "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/app/test_mobile_panel.cpp"
   )
 if(NOT "${NEW_GLOB}" STREQUAL "${OLD_GLOB}")
   message("-- GLOB mismatch!")
@@ -433,7 +441,7 @@ if(NOT "${NEW_GLOB}" STREQUAL "${OLD_GLOB}")
   file(TOUCH_NOCREATE "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/cmake.verify_globs")
 endif()
 
-# sources at CMakeLists.txt:195 (file)
+# sources at CMakeLists.txt:201 (file)
 file(GLOB_RECURSE NEW_GLOB LIST_DIRECTORIES false "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/bus/*.cpp")
 set(OLD_GLOB
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/bus/test_bus.cpp"
@@ -460,10 +468,13 @@ if(NOT "${NEW_GLOB}" STREQUAL "${OLD_GLOB}")
   file(TOUCH_NOCREATE "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/cmake.verify_globs")
 endif()
 
-# sources at CMakeLists.txt:195 (file)
+# sources at CMakeLists.txt:201 (file)
 file(GLOB_RECURSE NEW_GLOB LIST_DIRECTORIES false "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/common/*.cpp")
 set(OLD_GLOB
+  "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/common/test_input_settings.cpp"
+  "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/common/test_reconnect_settings.cpp"
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/common/test_sequence.cpp"
+  "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/common/test_sequence_buttons.cpp"
   )
 if(NOT "${NEW_GLOB}" STREQUAL "${OLD_GLOB}")
   message("-- GLOB mismatch!")
@@ -486,7 +497,7 @@ if(NOT "${NEW_GLOB}" STREQUAL "${OLD_GLOB}")
   file(TOUCH_NOCREATE "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/cmake.verify_globs")
 endif()
 
-# sources at CMakeLists.txt:195 (file)
+# sources at CMakeLists.txt:201 (file)
 file(GLOB_RECURSE NEW_GLOB LIST_DIRECTORIES false "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/decide/*.cpp")
 set(OLD_GLOB
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/decide/test_battle_camera.cpp"
@@ -518,7 +529,7 @@ if(NOT "${NEW_GLOB}" STREQUAL "${OLD_GLOB}")
   file(TOUCH_NOCREATE "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/cmake.verify_globs")
 endif()
 
-# sources at CMakeLists.txt:195 (file)
+# sources at CMakeLists.txt:201 (file)
 file(GLOB_RECURSE NEW_GLOB LIST_DIRECTORIES false "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/interpret/*.cpp")
 set(OLD_GLOB
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/interpret/packet/test_golden_decode.cpp"
@@ -550,7 +561,7 @@ if(NOT "${NEW_GLOB}" STREQUAL "${OLD_GLOB}")
   file(TOUCH_NOCREATE "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/cmake.verify_globs")
 endif()
 
-# sources at CMakeLists.txt:195 (file)
+# sources at CMakeLists.txt:201 (file)
 file(GLOB_RECURSE NEW_GLOB LIST_DIRECTORIES false "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/state/*.cpp")
 set(OLD_GLOB
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/state/test_golden.cpp"
@@ -577,7 +588,7 @@ if(NOT "${NEW_GLOB}" STREQUAL "${OLD_GLOB}")
   file(TOUCH_NOCREATE "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/cmake.verify_globs")
 endif()
 
-# sources at CMakeLists.txt:195 (file)
+# sources at CMakeLists.txt:201 (file)
 file(GLOB_RECURSE NEW_GLOB LIST_DIRECTORIES false "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/ui/*.cpp")
 set(OLD_GLOB
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/ui/test_application_smoke.cpp"

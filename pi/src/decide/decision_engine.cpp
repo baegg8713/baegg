@@ -237,7 +237,7 @@ DecisionEngine::DecisionEngine(bus::Bus& bus, std::shared_ptr<Random> random)
                     log("휴대폰 버튼 입력 종료 · 자동 우클릭 활성화");
                 }
             } else {
-                run_sequence(m.steps, common::InputKind::Manual, true);
+                run_sequence(m.steps, common::InputKind::Manual, true, !m.quiet);
             }
             return {};
         });
@@ -1133,7 +1133,7 @@ void DecisionEngine::preview_target(std::uint16_t ident) {
  *   InputArbiter::check_run 으로 지금 실행해도 되는지·시퀀스가 유효한지 확인 → 새 id → SubmitSequence 발행 → manual 칸 차지.
  * (개발지식을 위한 설명) 단일 진입점(single entry point): 입력 제출 조건 검사를 한 곳에 모아 우회 경로가 생기지 않게 한다.
  */
-std::int64_t DecisionEngine::run_sequence(const json& steps, common::InputKind kind, bool allow_during_hunt) {
+std::int64_t DecisionEngine::run_sequence(const json& steps, common::InputKind kind, bool allow_during_hunt, bool log_start) {
     if (reconnect_phase_ != ReconnectPhase::Idle)
         throw DecisionError("재접속 진행 중입니다.");
     const bool battle = owner_of(kind) == msg::InputOwner::Battle;
@@ -1146,8 +1146,8 @@ std::int64_t DecisionEngine::run_sequence(const json& steps, common::InputKind k
     conditions.world_battle = snapshot_->battle;
     const bool jitter = arbiter_.check_run(conditions, steps, battle);
     const auto id = request_input(kind, steps, jitter);
-    if (!id) throw DecisionError("다른 시퀀스 실행 중입니다.");
-    log("시퀀스 실행 시작");
+    if (!id) throw DecisionError(msg::kInputBusyError);
+    if (log_start) log("시퀀스 실행 시작");
     return *id;
 }
 
@@ -1478,6 +1478,7 @@ void DecisionEngine::advance() {
         if (!(battle_camera_->key == active) || !snapshot_->capturing || snapshot_->connection_closed ||
             !snapshot_->battle) {
             if (battle_camera_->input_running()) cancel_input(*battle_camera_->input_id());
+            keep_camera_rates();
             battle_camera_.reset();
         }
     }
@@ -1541,6 +1542,7 @@ void DecisionEngine::advance_video() {
     input.recording = rejection_recording_;
     input.hold_pattern = login_tab_id_.has_value() || now < login_tab_settle_until_;
     input.record_until = rejection_record_until_;
+    input.hp_center_offset = battle_view(battle_inputs_.data).hp_center_offset;
     if (auto policy = video_.update(input)) {  // (언어/문법 설명) if (auto policy = f()) — optional 을 받아 값이 있을 때만 블록 실행. 조건이 안 바뀌었으면 nullopt 가 와서 아무것도 안 보낸다.
         // 조건이 바뀌면 이전 조건의 판독 결과는 버린다(Python FrameInterpretation.configure).
         latest_.reset();
@@ -1555,8 +1557,13 @@ void DecisionEngine::advance_video() {
     pending_frames_.clear();
     battle_feed_status_ = feed_status_;
     const std::string detail = latest_ ? latest_->detail : std::string();
-    if (battle_active && (!battle_camera_ || !(battle_camera_->key == key)))
+    if (battle_active && (!battle_camera_ || !(battle_camera_->key == key))) {
+        keep_camera_rates();
         battle_camera_ = std::make_unique<BattleCamera>(key, now, battle_inputs_, state.battle_entered_mono);  // (언어/문법 설명) std::make_unique<T>(...): unique_ptr 생성. 이전 BattleCamera 는 대입 때 자동으로 지워진다.
+        battle_camera_->rates = camera_rates_;
+        pattern_unread_since_.reset();
+        pattern_unread_frame_ = 0;
+    }
     // 지난 주기 이후 판독된 전투 프레임을 순서대로 모두 반영한다(없으면 최신 하나).
     std::vector<const msg::FrameReading*> batch;
     for (const auto& frame : frames) batch.push_back(&frame);
@@ -1573,6 +1580,12 @@ void DecisionEngine::advance_video() {
         BattleCamera& plan = *battle_camera_;
         if (plan.finished || plan.timeout_reason) continue;
         const auto observation = observation_of(*frame);
+        if (!plan.groups && video_.current().mode == msg::ReadingMode::Pattern &&
+            frame->timing.frame_id > pattern_unread_frame_) {
+            pattern_unread_frame_ = frame->timing.frame_id;
+            check_pattern_unread(plan, *frame);
+            if (plan.timeout_reason) continue;
+        }
         // 패턴은 해석 계층이 연속 두 프레임에서 같을 때만 넘긴다. 처음 확정된 패턴으로 대상 부대를 고정한다.
         if (frame->pattern && !plan.groups) {
             const auto& reading = *frame->pattern;
@@ -1607,6 +1620,38 @@ void DecisionEngine::advance_video() {
     shown_ = display(state, current_pattern(), now, detail);
     battle_detail_ = shown_.reason.empty() ? shown_.text() : shown_.text() + " · " + shown_.reason;
     if (battle_active) update_battle_camera(key);
+}
+
+void DecisionEngine::keep_camera_rates() {
+    if (battle_camera_ && !battle_camera_->rates.empty()) camera_rates_ = battle_camera_->rates;
+}
+
+/*
+ * (앱으로서 설명) 패턴 판독 중인 전투 프레임 한 장을 보고 "미니맵을 못 읽는 상태" 가 이어지는지 센다.
+ *   못 읽음 = 거상 화면은 판독했는데(camera 있음) 흰 사각형으로 내 방향조차 못 정한 프레임(배치·방향 없음).
+ *   방향을 읽었으면(정상·예외 배치 모두) 미니맵은 읽힌 것이라 초기화한다. 예외 배치의 퇴각은 기존 경로가 맡는다.
+ *   kPatternUnreadSeconds 동안 이어지면: 이 전투에서 Tab 을 아직 안 눌렀으면 Tab 을 요청하고(접속 후 Tab 과 같은 경로·대기),
+ *   이미 눌렀으면 퇴각 사유를 정한다.
+ */
+void DecisionEngine::check_pattern_unread(BattleCamera& plan, const msg::FrameReading& frame) {
+    const bool unread = frame.camera && !frame.pattern && !frame.direction;
+    if (!unread) {
+        pattern_unread_since_.reset();
+        return;
+    }
+    if (!pattern_unread_since_) pattern_unread_since_ = frame.requested_at;
+    if (frame.requested_at - *pattern_unread_since_ < kPatternUnreadSeconds) return;
+    pattern_unread_since_.reset();
+    // Tab 이 아직 안 나갔으면(키보드 연결 대기 등) 그 결과를 보기 전에 퇴각하지 않는다.
+    if (login_tab_pending_ || login_tab_id_) return;
+    if (!(pattern_tab_key_ && *pattern_tab_key_ == plan.key)) {
+        // Tab 을 보낼 때 pattern_tab_key_ 를 정한다. 보내는 동안·적용 대기 중에는 패턴 판독이 꺼져 있어(hold_pattern) 그 사이 프레임은 세지 않는다.
+        login_tab_pending_ = true;
+        pattern_tab_requested_ = true;
+        return;
+    }
+    plan.timeout_reason = "미니맵 판독 실패 · Tab 후에도 판독 불가";
+    trace_.record("pattern_unread", json{{"frame_id", frame.timing.frame_id}, {"detail", frame.detail}});
 }
 
 /*
@@ -1658,7 +1703,10 @@ void DecisionEngine::update_battle_camera(const BattleKey& key) {
         // Tab 우선순위가 실행 중 입력보다 낮으면 그 입력이 끝나기를 기다린다(run_sequence 가 거절하며 예외를 던지기 전에 거른다).
         if (arbiter_.admit(input_settings_.priority(common::InputKind::LoginTab)) == Admission::Rejected) return;
         login_tab_id_ = run_sequence(input_settings_.steps(common::InputKind::LoginTab), common::InputKind::LoginTab);
-        log("접속 후 첫 전투 · Tab");
+        // 이 전투에서 이미 Tab 을 눌렀으므로, 그래도 미니맵을 못 읽으면 다시 누르지 않고 퇴각한다(Tab 은 켜고 끄는 키다).
+        pattern_tab_key_ = key;
+        log(pattern_tab_requested_ ? "미니맵 판독 실패 · Tab" : "접속 후 첫 전투 · Tab");
+        pattern_tab_requested_ = false;
         return;
     }
     if (!keys_ready && !plan->finished) {
@@ -1829,6 +1877,9 @@ void DecisionEngine::publish_view() {
     view.mapping_ready = mapping_.x_coeff.has_value();
     view.mapping_method = mapping_.method;
     view.click_offset = mapping_.y_offset;
+    view.min_satiety = hunter_.min_satiety;
+    view.dead = state.dead;
+    view.checking_whisper = state.checking_whisper;
     view.entities = entity_rows(state, mapping_, hunter_, now_wall());
     bus_.publish(view);
 }

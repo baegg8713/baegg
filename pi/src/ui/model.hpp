@@ -90,7 +90,7 @@ struct BattleEditSession {
     std::uint64_t save_request = 0;
 };
 
-// BattleTargetFields 는 전투 대상 한 줄의 입력칸(앞쪽 거리·화살표 1회)입니다.
+// BattleTargetFields 는 전투 대상 한 줄의 입력칸(앞쪽 거리·속도 측정 화살표)입니다.
 // InputEditSession 은 입력 설정 탭의 시퀀스 편집 창 하나입니다.
 // 어느 입력(재접속이면 몇 번째 파일)을 고치는지에 따라 저장 경로(입력 설정·포만감.json·재접속 파일)가 달라 함께 기억한다.
 struct InputEditSession {
@@ -376,6 +376,11 @@ public:
     std::vector<BattleTargetFields> battle_targets;
     std::string retreat_gap_text;
     std::string hp_offset_text = "100";
+    // 전투 좌표 설정(미니맵 배율·흰 사각형 여유·아군 중앙 보정) 입력칸. 저장할 때 숫자로 바꿔 검증한다.
+    std::string scale_x_text = "15.5";
+    std::string scale_y_text = "16.0";
+    std::string view_margin_text = "15";
+    std::string ally_center_text = "0";
     std::optional<BattleEditSession> battle_session;
     // 입력 설정 탭: 받은 설정, 화면에서 고치는 우선순위, 포만감.json 시퀀스(없으면 null), 재접속 파일 경로, 편집 창.
     std::optional<common::InputSettings> input_settings;

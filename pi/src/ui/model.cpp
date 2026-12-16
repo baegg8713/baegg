@@ -601,6 +601,10 @@ void UiModel::refresh_battle_fields() {
         }
     }
     hp_offset_text = text_of(battle_data->value("hp_offset_px", Json(100)));
+    scale_x_text = text_of(battle_data->value("viewport_scale_x", Json(15.5)));
+    scale_y_text = text_of(battle_data->value("viewport_scale_y", Json(16.0)));
+    view_margin_text = text_of(battle_data->value("view_margin_pct", Json(15)));
+    ally_center_text = text_of(battle_data->value("ally_center_px", Json(0)));
     if (battle_data->contains("retreat_gap_ms")) retreat_gap_text = text_of((*battle_data)["retreat_gap_ms"]);
 }
 
@@ -621,6 +625,10 @@ void UiModel::save_battle_numbers() {
             targets[i]["pan_ms"] = python_int(battle_targets[i].pan_ms);
         }
         data["hp_offset_px"] = python_int(hp_offset_text);
+        data["viewport_scale_x"] = python_float(scale_x_text);
+        data["viewport_scale_y"] = python_float(scale_y_text);
+        data["view_margin_pct"] = python_int(view_margin_text);
+        data["ally_center_px"] = python_int(ally_center_text);
         data["retreat_gap_ms"] = python_int(retreat_gap_text);
         validate_battle_inputs(data);
         msg::SaveBattleInputs command;

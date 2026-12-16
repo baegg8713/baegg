@@ -9,7 +9,9 @@
 
 #include <set>  // (언어/문법 설명) std::set: 정렬된 중복 없는 집합. count(key) 로 포함 여부를 확인한다.
 #include <string>
+#include <tuple>
 
+#include "common/screen_geometry.hpp"
 #include "common/sequence.hpp"
 #include "decide/errors.hpp"
 
@@ -80,7 +82,11 @@ Json upgrade_battle_inputs(Json data) {
     if (!data.contains("opening")) {
         for (int side : {3, 6, 9, 12}) data["opening"][std::to_string(side)] = opening_steps(side);
     }
-    if (!data.contains("hp_offset_px")) data["hp_offset_px"] = 100;
+    if (!data.contains("hp_offset_px")) data["hp_offset_px"] = common::kDefaultHpCenterOffsetPx;
+    if (!data.contains("viewport_scale_x")) data["viewport_scale_x"] = common::kDefaultViewportScaleX;
+    if (!data.contains("viewport_scale_y")) data["viewport_scale_y"] = common::kDefaultViewportScaleY;
+    if (!data.contains("view_margin_pct")) data["view_margin_pct"] = 15;
+    if (!data.contains("ally_center_px")) data["ally_center_px"] = 0;
     return data;
 }
 
@@ -97,6 +103,19 @@ Json default_battle_inputs() {
         });
     }
     return upgrade_battle_inputs(Json{{"start", start}, {"targets", targets}, {"retreat_gap_ms", 250}, {"retreat", default_retreat()}});
+}
+
+BattleView battle_view(const Json& data) {
+    auto number = [&](const char* key, double fallback) {
+        return data.contains(key) && data.at(key).is_number() ? data.at(key).get<double>() : fallback;
+    };
+    BattleView view;
+    view.scale_x = number("viewport_scale_x", common::kDefaultViewportScaleX);
+    view.scale_y = number("viewport_scale_y", common::kDefaultViewportScaleY);
+    view.margin = number("view_margin_pct", 15) / 100;
+    view.ally_center_px = number("ally_center_px", 0);
+    view.hp_center_offset = common::desktop_to_frame_y(number("hp_offset_px", common::kDefaultHpCenterOffsetPx));
+    return view;
 }
 
 Json goto_step(const msg::PointI& point) { return Json{{"goto", {{"x", point.x}, {"y", point.y}}}}; }
@@ -152,6 +171,21 @@ void validate_battle_inputs(const Json& data) {
         const auto& offset = data.at("hp_offset_px");
         if (!offset.is_number_integer() || offset < 0 || offset > 1080)
             throw DecisionError("HP바 아래 거리는 0~1080 사이 정수여야 합니다.");
+    }
+    // 상한: 배율 100 은 미니맵 1px 이 화면 100px 이라는 뜻으로 실측값(약 15)보다 충분히 크다.
+    // 여유 45% 를 넘기면 사각형 안쪽 영역이 사라지고, 아군 보정 120px 은 미니맵 마름모 폭(약 156px)보다 작다.
+    for (const auto& [key, label, low, high] : {std::tuple{"viewport_scale_x", "미니맵 가로 배율", 1.0, 100.0},
+                                                std::tuple{"viewport_scale_y", "미니맵 세로 배율", 1.0, 100.0}}) {
+        if (!data.contains(key)) continue;
+        const auto& value = data.at(key);
+        if (!value.is_number() || value.get<double>() < low || value.get<double>() > high)
+            throw DecisionError(std::string(label) + "은 1~100 사이 숫자여야 합니다.");
+    }
+    for (const auto& [key, label, high] : {std::tuple{"view_margin_pct", "흰 사각형 여유", 45}, std::tuple{"ally_center_px", "아군 중앙 보정", 120}}) {
+        if (!data.contains(key)) continue;
+        const auto& value = data.at(key);
+        if (!value.is_number_integer() || value.get<long long>() < 0 || value.get<long long>() > high)
+            throw DecisionError(std::string(label) + "은 0~" + std::to_string(high) + " 사이 정수여야 합니다.");
     }
     const Json& targets = field(data, "targets");
     if (!targets.is_array() || targets.size() != 3)

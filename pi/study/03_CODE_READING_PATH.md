@@ -106,7 +106,7 @@
 |---|---|---|
 | 11 | `src/decide/battle_inputs.*` | 전투 입력 설정과 검증 |
 | 12 | `src/decide/geometry.*` | 좌표계 변환, `lead_cursor` |
-| 13 | `src/decide/battle_camera.hpp` → `.cpp` | `next_sequence` 1)~8) 단계 → `plan_approach` · `observe` · `measure_movement` → `next_retreat`, `retreat_trigger`(16초/6초), `remaining_attack_steps` |
+| 13 | `src/decide/battle_camera.hpp` → `.cpp` | `next_sequence` 1)~8) 단계 → `plan_view_move` · `opening_sequence` · `observe` · `measure_movement` → `next_retreat`, `retreat_trigger`(16초/6초), `remaining_attack_steps` |
 | 14 | `src/decide/status_view.*` | 화면 단계(`DisplayStage`), 객체 목록 판정 열 |
 | 15 | `src/decide/video_policy.*` | 상황별 FPS·판독 모드, 바뀔 때만 `policy_id` 올리기 |
 | 16 | `src/decide/trace_recorder.*` | 전투 진단 기록 |

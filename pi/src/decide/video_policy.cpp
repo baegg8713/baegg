@@ -52,9 +52,12 @@ std::optional<msg::FramePolicy> VideoPolicy::update(const VideoInput& input) {
     next.key = key;
     next.rate = rate;
     next.mode = reading;
+    // 몬스터 중심 거리는 체력바를 읽는 Camera 판독에만 의미가 있다. 다른 모드에서 설정이 바뀌어도 진행 중 프레임을 버리지 않게 0 으로 둔다.
+    next.hp_center_offset = reading == msg::ReadingMode::Camera ? input.hp_center_offset : 0;
     next.recording = input.recording;
     next.record_until_mono = input.recording ? input.record_until : 0;
-    const bool same = next.key == current_.key && next.rate == current_.rate && next.mode == current_.mode &&  // (개발지식을 위한 설명) 조건 필드를 하나씩 비교해 변경 여부를 판정한다. policy_id 는 비교에서 빠진다.
+    const bool same = next.key == current_.key && next.rate == current_.rate && next.mode == current_.mode &&
+                      next.hp_center_offset == current_.hp_center_offset &&  // (개발지식을 위한 설명) 조건 필드를 하나씩 비교해 변경 여부를 판정한다. policy_id 는 비교에서 빠진다.
                       next.recording == current_.recording && next.record_until_mono == current_.record_until_mono;
     if (same && current_.policy_id != 0) return std::nullopt;  // (앱으로서 설명) 처음(policy_id 0)은 같은 조건이어도 반드시 한 번 발행해 adapter 들이 초기 조건을 받게 한다.
     next.policy_id = current_.policy_id + 1;

@@ -68,15 +68,6 @@ std::optional<msg::BattleScene> scene_of(const json& value) {
     return scene;
 }
 
-std::optional<Observation> observation_of(const json& value) {
-    if (value.is_null()) return std::nullopt;
-    Observation out;
-    out.stamp = value.at("stamp").get<double>();
-    if (!value.at("center").is_null()) out.center = pt(value.at("center"));
-    for (const auto& pair : value.at("groups"))
-        out.groups.push_back({pair[0].is_null() ? 0 : pair[0].get<int>(), pts(pair[1])});
-    return out;
-}
 
 /*
  * (언어/문법 설명) 여러 문장짜리 매크로는 do { ... } while (false) 로 감싼다. 그래야 if (x) CHECK_JSON(...); else ... 처럼
@@ -132,7 +123,7 @@ TEST_CASE("lead_cursor and attack_cursor match Python for random segments") {
 TEST_CASE("screen projection helpers match Python for random points") {
     const json geometry = load("geometry.json");
     for (const auto& c : geometry.at("project"))
-        CHECK_JSON(point_json(project_target(pt(c.at("camera")), pt(c.at("point")))), c.at("expected"), c.dump());
+        CHECK_JSON(point_json(project_target(pt(c.at("camera")), pt(c.at("point")), kScale)), c.at("expected"), c.dump());
     for (const auto& c : geometry.at("desktop")) CHECK_JSON(ipt(desktop_cursor(pt(c.at("point")))), c.at("expected"), c.dump());
     for (const auto& c : geometry.at("playfield")) CHECK(in_playfield(pt(c.at("point"))) == c.at("expected").get<bool>());
     for (const auto& c : geometry.at("mean")) CHECK_JSON(point_json(mean_point(pts(c.at("points")))), c.at("expected"), c.dump());
@@ -144,7 +135,7 @@ TEST_CASE("visible_enemy_group matches Python for random scenes") {
     int matched = 0;
     for (const auto& c : cases) {
         const auto visual =
-            visible_enemy_group(scene_of(c.at("scene")), pt(c.at("camera")), pts(c.at("group")), pts(c.at("excluded")));
+            visible_enemy_group(scene_of(c.at("scene")), pt(c.at("camera")), pts(c.at("group")), pts(c.at("excluded")), kScale);
         json actual;
         if (visual) {
             ++matched;
@@ -159,22 +150,6 @@ TEST_CASE("visible_enemy_group matches Python for random scenes") {
         CHECK_JSON(actual, c.at("expected"), c.dump());
     }
     CHECK(matched > 50);
-}
-
-// (앱으로서 설명) 시점 이동 화살표 선택이 Python 과 같다.
-TEST_CASE("plan_approach matches Python for random projections, rates and blocked arrows") {
-    const json all_approach = load("geometry.json").at("approach");
-    for (const auto& c : all_approach) {
-        RateTable rates;
-        for (const auto& pair : c.at("rates")) rates.push_back({pair[0].get<std::string>(), pair[1].get<double>()});
-        std::set<std::string> blocked;
-        for (const auto& arrow : c.at("blocked")) blocked.insert(arrow.get<std::string>());
-        const auto move = plan_approach(pt(c.at("projected")), rates, blocked, c.at("hold").get<long long>(),
-                                        c.at("closer").get<bool>());
-        json actual;
-        if (move) actual = json::array({move->arrow, move->hold_ms, move->rate ? json(*move->rate) : json()});
-        CHECK_JSON(actual, c.at("expected"), c.dump());
-    }
 }
 
 // (앱으로서 설명) 좌표 변환 최소제곱 fit·투영·클릭 지점이 Python 과 같다.
@@ -273,162 +248,6 @@ TEST_CASE("battle input composition and validation match Python") {
         }
         CHECK_JSON(actual, expected, c.at("data").dump());
     }
-}
-
-namespace {
-
-json optional_points(const std::optional<msg::PointF>& point) { return point ? point_json(*point) : json(); }
-
-// (개발지식을 위한 설명) camera_summary 는 상태 기계의 내부 상태를 JSON 으로 요약해 매 단계 Python 의 요약과 비교하게 한다(출력뿐 아니라 내부 상태까지 비교).
-json camera_summary(const BattleCamera& plan) {
-    json groups;
-    if (plan.groups) {
-        groups = json::array();
-        for (int slot : *plan.groups) groups.push_back(slot);
-    }
-    json rates = json::object();
-    for (const auto& [arrow, value] : plan.movement_rates()) rates[arrow] = value;
-    json pending;
-    if (plan.pending_movement)
-        pending = json::array({plan.pending_movement->arrow, plan.pending_movement->hold_ms,
-                               point_json(plan.pending_movement->before), plan.pending_movement->before_stamp});
-    json blocked = json::array();
-    for (const auto& arrow : plan.blocked_arrows) blocked.push_back(arrow);
-    return json{{"index", plan.index},
-                {"started", plan.started},
-                {"finished", plan.finished},
-                {"direction", plan.direction ? json(*plan.direction) : json()},
-                {"groups", groups},
-                {"own_center", optional_points(plan.own_center)},
-                {"allies", points_json(plan.allies)},
-                {"target", optional_points(plan.target)},
-                {"approach", optional_points(plan.approach)},
-                {"candidate_groups", candidate_groups_json(plan)},
-                {"tracked_at", plan.tracked_at},
-                {"after", plan.after},
-                {"rates", rates},
-                {"pending_movement", pending},
-                {"blocked", blocked},
-                {"hidden_since", plan.hidden_since ? json(*plan.hidden_since) : json()},
-                {"home_center", optional_points(plan.home_center)},
-                {"retreat_stage",
-                 plan.retreat_stage == RetreatStage::None ? json() : json(retreat_stage_name(plan.retreat_stage))},
-                {"retreat_attempts", plan.retreat_attempts},
-                {"retreat_sent_at", plan.retreat_sent_at},
-                {"retreat_input_ok", plan.retreat_input_ok},
-                {"last_progress", plan.last_progress},
-                {"attack_pending", plan.attack_pending},
-                {"attack_sequence", plan.attack_sequence ? *plan.attack_sequence : json()},
-                {"attack_started", plan.attack_started},
-                {"attack_retries", plan.attack_retries},
-                {"attack_returning", plan.attack_returning},
-                {"timeout_reason", plan.timeout_reason ? json(*plan.timeout_reason) : json()},
-                {"retreat_request_logged", plan.retreat_request_logged},
-                {"retreat_at_limit", plan.retreat_at_limit},
-                {"search_index", plan.search_index},
-                {"center_seen", plan.center_seen},
-                {"detail", plan.detail},
-                {"last_aim", plan.last_aim},
-                {"last_feedback", plan.last_feedback},
-                {"battle_deadline", plan.battle_deadline}};
-}
-
-}  // namespace
-
-// (앱으로서 설명) 무작위 전투 시나리오를 단계별로 재생해 BattleCamera 의 출력과 내부 상태가 Python 과 똑같은지 본다.
-TEST_CASE("BattleCamera replays random battle scenarios exactly like Python") {
-    const auto scenarios = load_lines("battle_camera.jsonl");
-    REQUIRE(scenarios.size() >= 20);
-    int ticks = 0, sequences = 0;
-    for (std::size_t n = 0; n < scenarios.size(); ++n) {
-        const auto& ops = scenarios[n];
-        BattleInputs settings;
-        const auto& create = ops.at(0);
-        settings.data = create.at("settings");
-        const std::optional<double> entered =
-            create.at("entered").is_null() ? std::nullopt : std::optional<double>(create.at("entered").get<double>());
-        BattleCamera plan(BattleKey{1, 1, 1}, create.at("now").get<double>(), settings, entered);
-        for (std::size_t i = 1; i < ops.size(); ++i) {
-            const auto& op = ops[i];
-            const std::string name = op.at("op");
-            const std::string where = "scenario " + std::to_string(n) + " op " + std::to_string(i) + " " + name;
-            if (name == "set_pattern") {
-                std::vector<int> groups;
-                for (const auto& g : op.at("groups")) groups.push_back(g.get<int>());
-                plan.set_pattern(op.at("direction").get<int>(), groups, pts(op.at("allies")),
-                                 observation_of(op.at("obs")));
-            } else if (name == "observe") {
-                plan.observe(observation_of(op.at("obs")));
-            } else if (name == "finish") {
-                if (!op.at("finished_at").is_null()) plan.input_finished_at = op.at("finished_at").get<double>();
-                msg::SequenceResult result;
-                result.status = op.at("ok").get<bool>() ? msg::SequenceStatus::Completed : msg::SequenceStatus::Failed;
-                result.steps_completed = op.at("steps_completed").get<int>();
-                for (const auto& r : op.at("reports")) {
-                    msg::HidReport report;
-                    report.step = r.at("step").get<int>();
-                    report.accepted = r.at("accepted").get<bool>();
-                    report.pressed = r.at("pressed").get<bool>();
-                    result.reports.push_back(report);
-                }
-                REQUIRE(plan.deliver(op.at("id").get<std::int64_t>(), result));
-            } else if (name == "tick") {
-                ++ticks;
-                const double now = op.at("now").get<double>();
-                const auto& expected = op.at("result");
-                json actual = json::object();
-                bool threw = false;
-                try {
-                    if (plan.retreat_stage == RetreatStage::Failed && plan.finished && !plan.retry_retreat_at_limit(now)) {
-                        actual["skipped"] = true;
-                    } else {
-                        const auto trigger = plan.retreat_trigger(now);
-                        actual["trigger"] = trigger ? json(*trigger) : json();
-                        if (trigger && !plan.retreat_request_logged) {
-                            plan.timeout_reason = trigger;
-                            plan.retreat_request_logged = true;
-                        }
-                        if (plan.input_running()) {
-                            actual["busy"] = true;
-                        } else {
-                            std::optional<RetreatView> view;
-                            if (!op.at("retreat_view").is_null()) {
-                                const auto& rv = op.at("retreat_view");
-                                const std::string kind = rv.at("view");
-                                view = RetreatView{rv.at("stamp").get<double>(),
-                                                   kind == "menu"     ? msg::RetreatOverlay::Menu
-                                                   : kind == "dialog" ? msg::RetreatOverlay::Dialog
-                                                                      : msg::RetreatOverlay::NoOverlay};
-                            }
-                            const auto sequence =
-                                plan.next_sequence(observation_of(op.at("obs")), now, op.at("mouse").get<bool>(),
-                                                   op.at("keys").get<bool>(), view, scene_of(op.at("scene")));
-                            actual["sequence"] = sequence ? *sequence : json();
-                            if (sequence && !sequence->empty()) {
-                                ++sequences;
-                                plan.input_submitted(expected.at("submitted").get<std::int64_t>());
-                                actual["submitted"] = expected.at("submitted");
-                            }
-                        }
-                    }
-                } catch (const std::exception& error) {
-                    threw = true;
-                    INFO(where << " threw " << error.what());
-                    CHECK(expected.contains("error"));
-                }
-                if (!threw) {
-                    CHECK_JSON(actual, expected, where);
-                }
-                if (expected.contains("error")) {
-                    CHECK(threw);
-                    break;
-                }
-            }
-            if (op.contains("state")) CHECK_JSON(camera_summary(plan), op.at("state"), where);
-        }
-    }
-    CHECK(ticks > 1000);
-    CHECK(sequences > 100);
 }
 
 namespace {

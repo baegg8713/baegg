@@ -44,7 +44,8 @@ public:
     // 테스트가 판독을 붙잡거나 결과를 정해 슬롯 교체·두 프레임 확인을 결정적으로 확인하게 하려고 바꿀 수 있게 둔다(Python 테스트의 patch).
     // (언어/문법 설명) using 별칭: 긴 타입에 이름을 붙인다. std::function<반환(인자...)> 형태로 함수 시그니처를 표현한다
     // (개발지식을 위한 설명) 의존성 주입(DI): 판독 함수를 생성자로 바꿔 넣을 수 있어 mock 라이브러리 없이도 테스트가 결과를 통제한다
-    using Analyzer = std::function<vision::FrameAnalysis(const std::vector<std::uint8_t>&, msg::ReadingMode)>;
+    // 세 번째 인자는 Camera 판독의 몬스터 중심 거리(frame px, FramePolicy.hp_center_offset)다.
+    using Analyzer = std::function<vision::FrameAnalysis(const std::vector<std::uint8_t>&, msg::ReadingMode, double)>;
 
     explicit FrameInterpreter(bus::Bus& bus);  // (언어/문법 설명) explicit: Bus 가 FrameInterpreter 로 암시적 변환되는 것을 막는다
     FrameInterpreter(bus::Bus& bus, Analyzer analyzer);
@@ -63,6 +64,7 @@ private:
         std::uint64_t policy_id = 0;
         msg::FrameKey key;
         msg::ReadingMode mode = msg::ReadingMode::None;
+        double hp_center_offset = 0;
     };
 
     /*

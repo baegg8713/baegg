@@ -81,6 +81,7 @@ struct FramePolicy {
     FrameKey key;
     int rate = 0;                        // FPS. 0=쉼, 1=한 장
     ReadingMode mode = ReadingMode::None;
+    double hp_center_offset = 0;         // Camera 판독의 몬스터 중심 = HP바 아래 끝 + 이 거리(frame px, 설정 hp_offset_px 에서 바꾼 값)
     std::optional<std::int64_t> recording;  // 전투 불가 영상 기록 ID(time_ns). 있으면 노트북도 같은 프레임을 저장한다.
     double record_until_mono = 0;
 };
@@ -173,9 +174,9 @@ struct CameraReading {
     std::map<int, std::vector<PointF>> groups; // 방향(3·6·9·12, 0) → 점들(minimap)
 };
 
-// (앱으로서 설명) 전투 화면에 보이는 적 체력바 하나. anchor(발밑점)를 기준으로 공격 클릭 위치를 정한다.
+// (앱으로서 설명) 전투 화면에 보이는 적 체력바 하나. anchor(몬스터 중심)를 기준으로 공격 클릭 위치를 정한다.
 // HealthBar 는 체력바 하나입니다(Python battle_vision.HealthBar).
-// rect 는 frame 좌표(x, y, w, h), anchor 는 발밑 추정점(frame).
+// rect 는 frame 좌표(x, y, w, h), anchor 는 몬스터 중심(frame): x 는 바 가운데, y 는 바 아래 끝 + 설정 거리(hp_offset_px).
 struct HealthBar {
     int x = 0, y = 0, w = 0, h = 0;  // (언어/문법 설명) 한 선언에 같은 타입 변수 여러 개를 각각 초기화.
     PointF anchor;

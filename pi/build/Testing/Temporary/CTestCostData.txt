@@ -1,375 +1,505 @@
-Bus delivers published messages to subscribers of that type in order 13 0.00997582
-Bus processes messages published from a handler in the same dispatch 13 0.00706933
-Bus accepts publish from another thread and wakes a waiting dispatcher 13 0.00950465
-Bus ignores messages that nobody subscribes to 13 0.00993616
-Message headers compile together and are value types 13 0.00962432
-architecture_layers 13 0.146431
-state model matches the python character state on a random record stream 12 0.0939753
-map transition character selection and player id are announced before the state changes 12 0.0161446
-events are published before the state change of the same packet 12 0.00958563
-capture restart resets the state and raises the capture epoch 12 0.0155497
-stop and start toggle the reported service state 12 0.369211
-a goto wait click sequence compiles to desktop pixels and HID button bits 11 0.0141321
-the entire sequence is validated before any input 11 0.0136044
-require_wait false allows consecutive actions 11 0.0113377
-mouse buttons need a preceding goto 11 0.0105898
-buttons reject bool and float even when they equal a valid number 11 0.0136102
-goto bounds exclude the screen size 11 0.0131463
-wait must be an integer between 1 and 3600000 11 0.012948
-empty and oversized sequences are rejected 11 0.018298
-combos merge modifiers and drop duplicate keys 11 0.0142422
-unknown keys are quoted like Python repr 11 0.0139033
-korean text is typed as two-set jamo strokes 11 0.0137341
-korean characters in the us layout point to ko_2set 11 0.0119248
-mouse and keyboard needs follow the commands used 11 0.018586
-absolute axis maps the screen edges to the HID logical range 11 0.0098045
-validate_sequence matches Python on every golden case 11 0.30722
-decode matches the Python golden results for every opcode and length branch 11 0.313117
-MonitorDecoder emits the same records as Python for reordered, duplicated and wrapped TCP streams 11 0.331417
-read_pcapng parses the golden capture like the Python reader 11 0.18574
-MonitorDecoder offline mode decodes the golden pcapng like Python 11 0.19233
-read_pcapng rejects a truncated block 11 0.196493
-local_time formats milliseconds and the fixed offset like Python 11 0.176922
-Client battle rejection notice decodes the two masked values 11 0.215942
-Client rejection notice requires the captured direction port and message size 11 0.209989
-Battle result snapshot compact entries next to the player record are recovered in offset order 11 0.16449
-Speech with an empty text never crashes and is reported as a format error 11 0.323312
-PacketInterpreter publishes typed packet events with the first segment's capture time 11 0.191352
-PacketInterpreter reports a server FIN or RST on port 8000 as ConnectionClosed 11 0.216083
-PacketInterpreter ignores packets of an older capture 11 0.218083
-PacketInterpreter flushes an unfinished message as a tcp fragment when the capture ends 11 0.190582
-PacketInterpreter does not interpret a live stream whose SYN was missed 11 0.178104
-PacketInterpreter turns a field event followed by response 14 into a battle rejection 11 0.212744
-PacketInterpreter reports an interpretation crash once and ignores the rest of that capture 11 0.23714
-PacketInterpreter logs when the lookup table cannot be read 11 0.181713
-Minimap rectangle uses the real bottom when unit dots extend the bounds 11 0.185644
-Dim minimap group is found only with dim directions and the white viewport is not counted 11 0.182371
-Opening pattern keeps a compact merged ally group 11 0.238679
-Camera reads a full size viewport with one faint side 11 0.197613
-Detects two bar sizes including a partly depleted bar 11 0.253888
-Center overlay suppresses health bar aim 11 0.187191
+Bus delivers published messages to subscribers of that type in order 19 0.0151839
+Bus processes messages published from a handler in the same dispatch 19 0.00915527
+Bus accepts publish from another thread and wakes a waiting dispatcher 19 0.0160024
+Bus ignores messages that nobody subscribes to 19 0.0155097
+Message headers compile together and are value types 19 0.0152633
+architecture_layers 19 0.141842
+state model matches the python character state on a random record stream 18 0.098596
+map transition character selection and player id are announced before the state changes 18 0.0199821
+events are published before the state change of the same packet 18 0.0112609
+capture restart resets the state and raises the capture epoch 18 0.0165176
+stop and start toggle the reported service state 18 0.358194
+a goto wait click sequence compiles to desktop pixels and HID button bits 17 0.0196615
+the entire sequence is validated before any input 17 0.0143096
+require_wait false allows consecutive actions 17 0.0150475
+mouse buttons need a preceding goto 17 0.0144892
+buttons reject bool and float even when they equal a valid number 17 0.0156685
+goto bounds exclude the screen size 17 0.0155214
+wait must be an integer between 1 and 3600000 17 0.0165411
+empty and oversized sequences are rejected 17 0.0199297
+combos merge modifiers and drop duplicate keys 17 0.0161906
+unknown keys are quoted like Python repr 17 0.0175986
+korean text is typed as two-set jamo strokes 17 0.0150613
+korean characters in the us layout point to ko_2set 17 0.0154022
+mouse and keyboard needs follow the commands used 17 0.0191158
+absolute axis maps the screen edges to the HID logical range 17 0.0150127
+validate_sequence matches Python on every golden case 17 0.304004
+decode matches the Python golden results for every opcode and length branch 17 0.313891
+MonitorDecoder emits the same records as Python for reordered, duplicated and wrapped TCP streams 17 0.331599
+read_pcapng parses the golden capture like the Python reader 17 0.180625
+MonitorDecoder offline mode decodes the golden pcapng like Python 17 0.189794
+read_pcapng rejects a truncated block 17 0.188899
+local_time formats milliseconds and the fixed offset like Python 17 0.170261
+Client battle rejection notice decodes the two masked values 17 0.220455
+Client rejection notice requires the captured direction port and message size 17 0.216958
+Battle result snapshot compact entries next to the player record are recovered in offset order 17 0.158662
+Speech with an empty text never crashes and is reported as a format error 17 0.268756
+PacketInterpreter publishes typed packet events with the first segment's capture time 17 0.202239
+PacketInterpreter reports a server FIN or RST on port 8000 as ConnectionClosed 17 0.21612
+PacketInterpreter ignores packets of an older capture 17 0.207005
+PacketInterpreter flushes an unfinished message as a tcp fragment when the capture ends 17 0.191266
+PacketInterpreter does not interpret a live stream whose SYN was missed 17 0.169387
+PacketInterpreter turns a field event followed by response 14 into a battle rejection 17 0.206617
+PacketInterpreter reports an interpretation crash once and ignores the rest of that capture 17 0.330544
+PacketInterpreter logs when the lookup table cannot be read 17 0.173085
+Minimap rectangle uses the real bottom when unit dots extend the bounds 17 0.17072
+Dim minimap group is found only with dim directions and the white viewport is not counted 17 0.189224
+Opening pattern keeps a compact merged ally group 17 0.347253
+Camera reads a full size viewport with one faint side 17 0.188864
+Detects two bar sizes including a partly depleted bar 17 0.264203
+Center overlay suppresses health bar aim 17 0.177074
 Opening patterns allow only me and two other groups 11 0.314022
-Reads health bars near the right edge of the playfield 11 0.204939
-Frames that are not 1280x720 are rejected with the Python reason 11 0.209297
-Pattern numbers follow the sorted allowed placements 11 0.180708
-Direction is undefined near the diamond center and split by normalized axes 11 0.187093
-Retreat mode reports the overlay with the Python detail text 11 0.276469
-Initial pattern requires two consecutive matching results 11 0.244812
-Exception placement confirmed twice becomes an exception pattern without other groups 11 0.257432
-A policy change resets the two frame pattern confirmation 11 0.37443
-A frame without a pattern between two matching frames breaks the confirmation 11 0.176806
-Latest pending frame replaces the previous one while analysis is busy 11 0.197676
-Frame from a previous request is not published 11 0.192231
-Frames from an older connection or after a disconnect are dropped 11 0.172619
-Frames without a reading mode or game window are published without analysis 11 0.15875
-Reason frames do not take the reading slot 11 0.179709
-Analysis errors become a detail message and the worker keeps running 11 0.184742
-Reading time comes from the latest tick and timing fields are kept 11 0.182245
-Retreat mode publishes the overlay and its detail text from real JPEG analysis 11 0.21319
-Stop finishes the pending frame and can be called twice 11 0.173696
-Golden data covers real captures, synthetic frames, retreat dialogs and odd inputs 11 0.292477
-classify_battle_frame matches Python for every golden frame and mode 11 7.96566
-Minimap, health bar and retreat functions match Python on decoded golden frames 11 4.8056
-Frame reading time per mode is reported 11 8.98091
-client battle rejection notice shows the two values for five seconds 11 0.0135014
-rejection notice outside client port 8000 is not shown 11 0.0162445
-field without satiety or combat mode is battle ready and only whisper or combat off change it 11 0.0108374
-display cycle goes through request rejection entry end and satiety zero 11 0.0108134
-login steps and manual observations are reflected 11 0.0134877
-other entity combat mode is ignored and only own mode or connection close change phase 11 0.00996762
-battle end immediately returns to field and keeps the field position 11 0.0144131
-battle entry timer uses capture time and duplicate entry does not reset it 11 0.0126087
-each end signal returns to field without a next position packet 11 0.0193045
-field monster movement ends battle without experience packet 11 0.0108508
-field monster container is applied after inferred end 11 0.0157078
-end without known player still reports general field 11 0.011989
-map transition and reconnect invalidate permissions 11 0.0127257
-first sighting and unchanged refresh are not movement 2 0.0150904
-stale position packets do not overwrite coordinates or movement time 11 0.0142124
-direct wait signal records a two second engagement that movement within hold keeps 11 0.0129058
-other player pair stays engaged until movement after the hold 11 0.0118701
-pair outside twenty milliseconds is not an engagement 11 0.0175596
-entity update and map transition clear motion and engagement 11 0.0132181
+Reads health bars near the right edge of the playfield 17 0.206938
+Frames that are not 1280x720 are rejected with the Python reason 17 0.215069
+Pattern numbers follow the sorted allowed placements 17 0.176629
+Direction is undefined near the diamond center and split by normalized axes 17 0.174541
+Retreat mode reports the overlay with the Python detail text 17 0.253504
+Initial pattern requires two consecutive matching results 17 0.345886
+Exception placement confirmed twice becomes an exception pattern without other groups 17 0.257139
+A policy change resets the two frame pattern confirmation 17 0.322525
+A frame without a pattern between two matching frames breaks the confirmation 17 0.171988
+Latest pending frame replaces the previous one while analysis is busy 17 0.177466
+Frame from a previous request is not published 17 0.193404
+Frames from an older connection or after a disconnect are dropped 17 0.176319
+Frames without a reading mode or game window are published without analysis 17 0.152134
+Reason frames do not take the reading slot 17 0.173942
+Analysis errors become a detail message and the worker keeps running 17 0.200951
+Reading time comes from the latest tick and timing fields are kept 17 0.189541
+Retreat mode publishes the overlay and its detail text from real JPEG analysis 17 0.212445
+Stop finishes the pending frame and can be called twice 17 0.168847
+Golden data covers real captures, synthetic frames, retreat dialogs and odd inputs 17 0.292272
+classify_battle_frame matches Python for every golden frame and mode 11 0
+Minimap, health bar and retreat functions match Python on decoded golden frames 11 0
+Frame reading time per mode is reported 17 9.06929
+client battle rejection notice shows the two values for five seconds 17 0.015082
+rejection notice outside client port 8000 is not shown 17 0.0183138
+field without satiety or combat mode is battle ready and only whisper or combat off change it 17 0.0140514
+display cycle goes through request rejection entry end and satiety zero 17 0.0150736
+login steps and manual observations are reflected 17 0.0163602
+other entity combat mode is ignored and only own mode or connection close change phase 17 0.0156606
+battle end immediately returns to field and keeps the field position 17 0.0207623
+battle entry timer uses capture time and duplicate entry does not reset it 17 0.0185653
+each end signal returns to field without a next position packet 17 0.0195644
+field monster movement ends battle without experience packet 17 0.0113695
+field monster container is applied after inferred end 17 0.0187555
+end without known player still reports general field 17 0.0177195
+map transition and reconnect invalidate permissions 17 0.0180106
+first sighting and unchanged refresh are not movement 2 0.045219
+stale position packets do not overwrite coordinates or movement time 17 0.0193239
+direct wait signal records a two second engagement that movement within hold keeps 17 0.0181628
+other player pair stays engaged until movement after the hold 17 0.0145968
+pair outside twenty milliseconds is not an engagement 17 0.0168959
+entity update and map transition clear motion and engagement 17 0.014308
 field type memory expires after thirty seconds and cannot cross map transition 11 0.0107731
-position only return within thirty seconds restores the verified type 11 0.0143059
-first end result repopulates matching compact monsters of the own map group 11 0.0191101
-position only return recovers verified field type without reusing coordinates 11 0.0157228
-manual battle confirms the target paired with the own character only 11 0.0115731
-two own pairs leave the battle target unconfirmed 11 0.0180556
-client movement packets produce a snapshot whose cause names the destination 11 0.011267
-own position updates set seen to the packet time and other entities do not 11 0.0112995
-battle start is visible to the corner record through the snapshot 11 0.0124758
-rejection from another session is not announced 11 0.0101697
-acknowledge rejection clears the rejected flag 11 0.0142126
-packets of an earlier capture or after capture end are ignored 11 0.0131329
-packet events queued behind the capture end are applied before the capture goes offline 11 0.0113727
-entities keep first seen order and battle end restores the own entity first 11 0.0139554
-monster type candidates match the python constant 11 0.0171834
-plan_approach presses an arrow only to bring the projected target into view 11 0.0177176
-startup sequence presses q and six then right clicks the inward point of my side 11 0.0139355
-attack order is clockwise from my side with the opposite group last 11 0.0136828
-camera uses fresh feedback frames and relearns a different map scale 11 0.0129267
-feedback frame updates the group but keeps the opening own center 11 0.0110967
-no camera movement switches to another axis and does not learn a zero rate 11 0.0176259
-attack retry keeps the remaining wait and does not resend e 11 0.0127216
-attack retry does not repeat a press accepted before the keyup failed 11 0.0141715
-saved battle inputs apply to each group without replacing queued inputs and invalid values are rejected 11 0.0217958
-each group is attacked and returned from once before the retreat starts 11 0.0127126
-battle exits after six seconds without a pattern or target 11 0.0127088
-watchdog retreat moves to the next step without frames only after a successful input 11 0.0103919
-opening search uses each fresh frame only once 11 0.0126104
-watchdog waits for the pending movement and then exits only once 11 0.0137709
-retreat waits for new menu and confirmation frames 11 0.00983812
-missing system menu retries escape once and then fails without clicking 11 0.013141
-missing confirmation retries the click only while the menu is visible 11 0.0137528
-later group is tracked across sectors without reseeding the opening candidates 11 0.0110845
-off-center enemy is attacked with mouse aim without measuring or panning 11 0.0127776
-camera pans toward an off-screen enemy and stops when its bar appears at the edge 11 0.0112351
-camera holds when the estimated target is in view but not confirmed 11 0.0131536
-health bar aims at a group that left its opening sector 11 0.0142314
-centered bar attack needs a fresh frame, an enemy bar and a mouse 11 0.0158406
-next group is planned only after the previous attack and return finish 11 0.015183
-missing dots keep the last group guide for the camera search 11 0.013728
-candidate guide uses the whole group and my center uses my dots 11 0.0113331
-camera aims once at the average of the visible monsters 11 0.0107303
-sixteen second limit starts at battle entry and preempts even a pending attack 11 0.0126869
-bad group count sends escape before starting the battle sequence 11 0.0108201
-an earlier retreat failure is retried when the absolute limit arrives 11 0.014711
+position only return within thirty seconds restores the verified type 17 0.015898
+first end result repopulates matching compact monsters of the own map group 17 0.0183271
+position only return recovers verified field type without reusing coordinates 17 0.0169888
+manual battle confirms the target paired with the own character only 17 0.0146742
+two own pairs leave the battle target unconfirmed 17 0.0188364
+client movement packets produce a snapshot whose cause names the destination 17 0.0160189
+own position updates set seen to the packet time and other entities do not 17 0.0131387
+battle start is visible to the corner record through the snapshot 17 0.0175073
+rejection from another session is not announced 17 0.0157101
+acknowledge rejection clears the rejected flag 17 0.017076
+packets of an earlier capture or after capture end are ignored 17 0.0177168
+packet events queued behind the capture end are applied before the capture goes offline 17 0.0145774
+entities keep first seen order and battle end restores the own entity first 17 0.0181121
+monster type candidates match the python constant 17 0.0209186
+plan_approach presses an arrow only to bring the projected target into view 12 0.0191629
+startup sequence presses q and six then right clicks the inward point of my side 17 0.0176038
+attack order is clockwise from my side with the opposite group last 17 0.0157936
+camera uses fresh feedback frames and relearns a different map scale 12 0.0145399
+feedback frame updates the group but keeps the opening own center 16 0.0114624
+no camera movement switches to another axis and does not learn a zero rate 12 0.0174607
+attack retry keeps the remaining wait and does not resend e 16 0.0195731
+attack retry does not repeat a press accepted before the keyup failed 16 0.0165241
+saved battle inputs apply to each group without replacing queued inputs and invalid values are rejected 16 0.0195903
+each group is attacked and returned from once before the retreat starts 16 0.0189409
+battle exits after six seconds without a pattern or target 17 0.0155641
+watchdog retreat moves to the next step without frames only after a successful input 17 0.0151592
+opening search uses each fresh frame only once 17 0.0225828
+watchdog waits for the pending movement and then exits only once 17 0.0159223
+retreat waits for new menu and confirmation frames 17 0.0145246
+missing system menu retries escape once and then fails without clicking 17 0.0179712
+missing confirmation retries the click only while the menu is visible 17 0.0185791
+later group is tracked across sectors without reseeding the opening candidates 16 0.0132526
+off-center enemy is attacked with mouse aim without measuring or panning 16 0.0202514
+camera pans toward an off-screen enemy and stops when its bar appears at the edge 16 0.0130395
+camera holds when the estimated target is in view but not confirmed 17 0.0156716
+health bar aims at a group that left its opening sector 16 0.0183719
+centered bar attack needs a fresh frame, an enemy bar and a mouse 16 0.0178834
+next group is planned only after the previous attack and return finish 16 0.0168304
+missing dots keep the last group guide for the camera search 16 0.016965
+candidate guide uses the whole group and my center uses my dots 17 0.0156658
+camera aims once at the average of the visible monsters 16 0.0118995
+sixteen second limit starts at battle entry and preempts even a pending attack 17 0.0212514
+bad group count sends escape before starting the battle sequence 17 0.0158578
+an earlier retreat failure is retried when the absolute limit arrives 17 0.0167868
 rejection notice requests a single twenty second recording 11 0.017173
 rejection 14 stops all automation until the user rearms the hunter 15 0.0117719
 every rejection 14 requests one reason photo even while already paused 15 0.0106758
-start hunting checks its preconditions in the Python order with the same messages 11 0.0126923
+start hunting checks its preconditions in the Python order with the same messages 17 0.0156019
 manual sequences are refused while other inputs own the HID 11 0.0167268
-manual sequences during a battle run without jitter 11 0.012078
-old full screen calibration is dropped on load but the click offset is kept 11 0.0115278
-broken battle input settings fall back to the defaults with a log line 11 0.0135325
-click offset, reset and corner records are saved through the storage adapter 11 0.0133475
-corner recording through commands saves a record and reports it like Python 11 0.0124234
-character or map change cancels only the running corner record 11 0.0207507
-stop capture cancels the corner record and the hunter without replying 11 0.0177904
-preview moves the cursor to the projected entity without clicking 11 0.0170572
-automatic video rate follows the display stage and battles request readings 11 0.0122906
-single shot mode keeps its request key until the shot number changes 11 0.0216451
-display stages use the Python texts 11 0.0189314
-entity rows explain why each object is or is not a click candidate 11 0.0151043
-battle frames open a diagnostic trace and leaving the battle closes it 11 0.018255
-stopping inputs during a battle keeps automatic battle input off for that battle 11 0.0129164
-ui view carries the status header and input state at ten hertz 11 0.0139384
-bar association belongs to the selected enemy and not to another group 11 0.0114528
-aim center averages every visible enemy bar of the active group 11 0.0141462
-lead uses desktop pixels toward me without passing me or the playfield 11 0.0150052
-covered or missing scenes never match a group 11 0.0139174
-nearest index breaks distance ties by rank and then by input order 11 0.0124602
-nearest_index matches Python for random candidates 11 0.071626
-lead_cursor and attack_cursor match Python for random segments 11 0.0724413
-screen projection helpers match Python for random points 11 0.0676356
-visible_enemy_group matches Python for random scenes 11 0.0714962
-plan_approach matches Python for random projections, rates and blocked arrows 11 0.099424
-ScreenMapping fit, project and click_target match Python 11 0.0914132
-CornerCalibration apply matches Python for random record sets 11 0.10541
-battle input composition and validation match Python 11 0.0816741
-BattleCamera replays random battle scenarios exactly like Python 11 0.11828
+manual sequences during a battle run without jitter 17 0.0165098
+old full screen calibration is dropped on load but the click offset is kept 17 0.01681
+broken battle input settings fall back to the defaults with a log line 17 0.0172104
+click offset, reset and corner records are saved through the storage adapter 17 0.021318
+corner recording through commands saves a record and reports it like Python 17 0.0174592
+character or map change cancels only the running corner record 17 0.0192433
+stop capture cancels the corner record and the hunter without replying 17 0.0175061
+preview moves the cursor to the projected entity without clicking 17 0.0197233
+automatic video rate follows the display stage and battles request readings 17 0.0166703
+single shot mode keeps its request key until the shot number changes 17 0.0194229
+display stages use the Python texts 17 0.0205989
+entity rows explain why each object is or is not a click candidate 17 0.019414
+battle frames open a diagnostic trace and leaving the battle closes it 17 0.0197148
+stopping inputs during a battle keeps automatic battle input off for that battle 17 0.0146962
+ui view carries the status header and input state at ten hertz 17 0.0189563
+bar association belongs to the selected enemy and not to another group 17 0.0156117
+aim center averages every visible enemy bar of the active group 17 0.0176721
+lead uses desktop pixels toward me without passing me or the playfield 17 0.0174517
+covered or missing scenes never match a group 17 0.0153439
+nearest index breaks distance ties by rank and then by input order 17 0.0182192
+nearest_index matches Python for random candidates 17 0.0714414
+lead_cursor and attack_cursor match Python for random segments 17 0.0717418
+screen projection helpers match Python for random points 17 0.0679058
+visible_enemy_group matches Python for random scenes 17 0.0723336
+plan_approach matches Python for random projections, rates and blocked arrows 12 0.0960403
+ScreenMapping fit, project and click_target match Python 17 0.0942022
+CornerCalibration apply matches Python for random record sets 17 0.111339
+battle input composition and validation match Python 17 0.0845974
+BattleCamera replays random battle scenarios exactly like Python 12 0.119098
 Hunter replays random field scenarios exactly like Python 11 0.17327
 hunter clicks the nearest monster with the y offset and waits for the jittered interval 11 0.0129714
-clicked monster type survives a battle and rejects closer different or unknown monsters 11 0.0181889
-first result after a battle repopulates a matching moving monster as the next target 11 0.0121246
-position only return recovers a verified field type without reusing old coordinates 11 0.0126654
-confirmed manual battle adopts the new monster type and ignores other players' targets 11 0.014753
-hunter sends nothing for low satiety, missing BLE, closed connection or after stop 11 0.0126743
-battle cancels the running click without disarming the hunter 11 0.0176457
-movement freshness expiring during the cursor wait does not cancel the click 11 0.018991
-transport failure disables the hunter 11 0.0177732
-unconfirmed cursor skips one click without disabling or locking the type 11 0.0117656
-stationary entities do not expire and unknown satiety allows clicking 11 0.0135952
+clicked monster type survives a battle and rejects closer different or unknown monsters 17 0.0196965
+first result after a battle repopulates a matching moving monster as the next target 17 0.0161035
+position only return recovers a verified field type without reusing old coordinates 17 0.0169994
+confirmed manual battle adopts the new monster type and ignores other players' targets 17 0.0175612
+hunter sends nothing for low satiety, missing BLE, closed connection or after stop 17 0.0165531
+battle cancels the running click without disarming the hunter 17 0.0183389
+movement freshness expiring during the cursor wait does not cancel the click 17 0.0189386
+transport failure disables the hunter 17 0.0173421
+unconfirmed cursor skips one click without disabling or locking the type 17 0.0165478
+stationary entities do not expire and unknown satiety allows clicking 17 0.0183414
 unknown combat mode presses a then waits for my packet and prepares with f before clicking 11 0.0147681
-explicitly disabled combat mode never clicks and retries a at the retry interval 11 0.0216548
-satiety recovery rolls once per lower band and uses the satiety json 11 0.0110091
+explicitly disabled combat mode never clicks and retries a at the retry interval 17 0.0193247
+satiety recovery rolls once per lower band and uses the satiety json 17 0.0145766
 five minutes on the field runs escape twice and then the satiety sequence 11 0.0201535
-hunter clicks only the nearest eligible monster and cancels when it gets a battle signal 11 0.0181405
-first sighting and unchanged refresh are not movement 2 0.0150904
-only movement inside the half second window makes a candidate 11 0.0170324
-users are excluded and unclassified objects are monster candidates 11 0.0198998
-battle signals exclude even a recently moving monster 11 0.0192688
-fitted affine mapping keeps the projection, y offset and viewport bounds 11 0.0145544
-collinear samples are rejected and leave the coefficients empty 11 0.0212259
-player projects to the screen center and the y offset is added only to clicks 11 0.016144
-anchor stays fixed even with a bad legacy intercept 11 0.0134006
-monster click bounds apply after the offset and include the endpoints 11 0.0195601
-mapping json round trip keeps fields and refits from samples 11 0.0121487
-independent corner records are kept, never auto applied, and survive a save and load 11 0.0113272
-corner apply needs three records 11 0.0127077
-moves before arming and packets to another server are ignored 11 0.0129034
-several movement markers do not cancel the record 11 0.0120879
-missing client marker still tracks my position and allows a manual finish 11 0.012723
-manual finish rejects a stale or missing own position 11 0.0141023
-other entity updates do not count as my position 11 0.0112285
-no automatic finish or timeout and the latest position is saved 11 0.0191693
-battle cancels only the running record and keeps the completed ones 11 0.012668
-inconsistent corner records are rejected 11 0.0114912
-reversed world axes are measured instead of assumed 11 0.0112533
-conflicting axis directions are rejected with a clear error 11 0.0133744
-y offset affects neither the records nor the calibration 11 0.0138956
-corner record loading rejects records from another screen layout 11 0.0196271
+hunter clicks only the nearest eligible monster and cancels when it gets a battle signal 17 0.0188351
+first sighting and unchanged refresh are not movement 2 0.045219
+only movement inside the half second window makes a candidate 17 0.0197365
+users are excluded and unclassified objects are monster candidates 17 0.0191096
+battle signals exclude even a recently moving monster 17 0.0189653
+fitted affine mapping keeps the projection, y offset and viewport bounds 17 0.0166384
+collinear samples are rejected and leave the coefficients empty 17 0.0201084
+player projects to the screen center and the y offset is added only to clicks 17 0.0195043
+anchor stays fixed even with a bad legacy intercept 17 0.0148572
+monster click bounds apply after the offset and include the endpoints 17 0.017436
+mapping json round trip keeps fields and refits from samples 17 0.0148357
+independent corner records are kept, never auto applied, and survive a save and load 17 0.0161771
+corner apply needs three records 17 0.0179901
+moves before arming and packets to another server are ignored 17 0.0151859
+several movement markers do not cancel the record 17 0.0161001
+missing client marker still tracks my position and allows a manual finish 17 0.0164129
+manual finish rejects a stale or missing own position 17 0.0173305
+other entity updates do not count as my position 17 0.0154391
+no automatic finish or timeout and the latest position is saved 17 0.0206597
+battle cancels only the running record and keeps the completed ones 17 0.0168542
+inconsistent corner records are rejected 17 0.0154269
+reversed world axes are measured instead of assumed 17 0.0119694
+conflicting axis directions are rejected with a clear error 17 0.020707
+y offset affects neither the records nor the calibration 17 0.0162049
+corner record loading rejects records from another screen layout 17 0.0201604
 Snapshot keeps last fifty raw segments in capture order 11 0.180088
-Captured packets carry pcap time, steady time, frame number and capture generation 11 0.194233
-Capture filter keeps only game ports and the given server host 11 0.162628
-Linux cooked capture files are read through libpcap 11 0.213593
-Frame parser handles Ethernet with VLAN tags, SLL, SLL2 and raw IP 11 0.181603
-Frame parser drops later IP fragments, IPv6, UDP and truncated headers 11 0.18927
-Start is rejected while a capture is active and stop ends it with an empty reason 11 0.201626
-Decode failure for the current capture stops it with the decode reason 11 0.214688
-Opening a missing capture file ends the capture with a readable error 11 0.184081
-Start validates interface and server address 11 0.174661
-Saving with no packets fails with the Python message 11 0.212265
+Captured packets carry pcap time, steady time, frame number and capture generation 17 0.178434
+Capture filter keeps only game ports and the given server host 17 0.163876
+Linux cooked capture files are read through libpcap 17 0.197676
+Frame parser handles Ethernet with VLAN tags, SLL, SLL2 and raw IP 17 0.171498
+Frame parser drops later IP fragments, IPv6, UDP and truncated headers 17 0.189061
+Start is rejected while a capture is active and stop ends it with an empty reason 17 0.203354
+Decode failure for the current capture stops it with the decode reason 17 0.211319
+Opening a missing capture file ends the capture with a readable error 17 0.189084
+Start validates interface and server address 17 0.178903
+Saving with no packets fails with the Python message 17 0.192936
 A new capture clears the recent packet buffer 11 0.204535
-Listing interfaces answers with a list or a readable error 11 0.213412
-Local time matches Python isoformat with milliseconds and offset 11 0.190707
-keyboard, mouse and text reports execute in order on one CPU 11 0.848719
-cancelling a wait releases held input and a submit while running is busy 11 0.733656
-click and key wait for the desktop cursor confirmation 11 0.926055
-an unconfirmed cursor never sends the dependent input 11 0.21036
-a stale cursor answer is ignored and the check times out 11 1.45911
-cancelling while waiting for the cursor sends no press 11 0.183503
-a submit before the service starts fails once 11 0.24651
-an invalid sequence fails with the validation message 11 0.204861
-status is republished periodically 11 1.32002
-shutdown cancels the running sequence and stops the service 15 0.257527
-right click sends move, press and neutral release reports 11 0.425392
-battle waits use exact requested intervals without jitter 11 0.585381
-cancelling during a click releases the mouse 11 0.359182
-a cancel before submit does not carry over to the next sequence 11 0.202509
-a failed release report is retried only for the mouse 11 0.427552
-an unaccepted mouse report fails the sequence 11 0.192881
-a failed final release turns a completed sequence into a failure 11 0.192999
-keyboard combos are held for the pulse and released 11 0.346101
-keyboard_string types shifted characters and waits only between characters 11 0.616053
-keyboard_string is refused while keys are held 11 0.187228
-every report runs on the pinned CPU 11 0.350173
-a second submit while running is refused 11 0.184958
-destroying the worker cancels the running sequence and still reports it 11 0.264865
-First request is sent even at rate zero and the header is parsed 11 0.555682
-Rate one asks for exactly one frame per policy 11 0.777846
-A frame keeps the policy it was requested under even if the policy changed meanwhile 11 0.354586
-Empty NONE and FAIL replies carry no JPEG and the single shot is retried 11 0.710639
-Recording requests use R with a big-endian id only after desktop control is seen 11 0.262842
-Recording without desktop control sends F but still marks the frame 11 0.265103
-After the recording window the rate drops to ten with a reading mode and to rest without 11 0.533277
-Requests follow the rate with at most half an interval of catch up 11 0.623855
-An invalid header drops the connection and a new connection is accepted 11 0.214311
-Oversized and zero sized JPEG headers drop the connection 11 0.502443
-Unexpected bytes while resting drop the connection 11 0.623907
-Reason frame is requested once and delivered with the reason mark 11 0.669242
-Cursor check succeeds within three pixels 11 0.25819
-Cursor check asks again until the deadline and then fails 11 0.691343
-Cursor check stops at an invalid position reply 11 0.450023
-Cursor check fails at once with an old sender 11 0.429632
-Cursor check without a sender expires as not connected 11 0.624759
-Cursor check queue holds four requests and rejects the fifth 11 0.750073
-A silent cursor reply fails the check and drops the connection 11 0.719054
-Shutdown closes the connection 11 0.1983
-Bind failure is reported as a feed status 11 0.204853
-Saved configs round trip through reload in Python indent format 11 0.248453
-Python indent dump matches json.dumps indent 2 11 0.213462
-Battle inputs get a trailing newline and null data deletes the file 11 0.193939
-Atomic save replaces the old file and failures keep it 11 0.284555
+Listing interfaces answers with a list or a readable error 17 0.20156
+Local time matches Python isoformat with milliseconds and offset 17 0.174486
+keyboard, mouse and text reports execute in order on one CPU 17 0.854733
+cancelling a wait releases held input and a submit while running is busy 17 0.748765
+click and key wait for the desktop cursor confirmation 17 0.912381
+an unconfirmed cursor never sends the dependent input 17 0.215715
+a stale cursor answer is ignored and the check times out 17 1.45941
+cancelling while waiting for the cursor sends no press 17 0.175952
+a submit before the service starts fails once 17 0.361259
+an invalid sequence fails with the validation message 17 0.204826
+status is republished periodically 17 1.32725
+shutdown cancels the running sequence and stops the service 21 0.262184
+right click sends move, press and neutral release reports 17 0.413976
+battle waits use exact requested intervals without jitter 17 0.526559
+cancelling during a click releases the mouse 17 0.325693
+a cancel before submit does not carry over to the next sequence 17 0.200735
+a failed release report is retried only for the mouse 17 0.398888
+an unaccepted mouse report fails the sequence 17 0.188962
+a failed final release turns a completed sequence into a failure 17 0.190203
+keyboard combos are held for the pulse and released 17 0.349787
+keyboard_string types shifted characters and waits only between characters 17 0.577867
+keyboard_string is refused while keys are held 17 0.193369
+every report runs on the pinned CPU 17 0.353552
+a second submit while running is refused 17 0.193545
+destroying the worker cancels the running sequence and still reports it 17 0.266981
+First request is sent even at rate zero and the header is parsed 17 0.542287
+Rate one asks for exactly one frame per policy 17 0.745895
+A frame keeps the policy it was requested under even if the policy changed meanwhile 17 0.348825
+Empty NONE and FAIL replies carry no JPEG and the single shot is retried 17 0.723038
+Recording requests use R with a big-endian id only after desktop control is seen 17 0.259269
+Recording without desktop control sends F but still marks the frame 17 0.258362
+After the recording window the rate drops to ten with a reading mode and to rest without 17 0.542577
+Requests follow the rate with at most half an interval of catch up 17 0.601916
+An invalid header drops the connection and a new connection is accepted 17 0.204762
+Oversized and zero sized JPEG headers drop the connection 17 0.489385
+Unexpected bytes while resting drop the connection 17 0.573086
+Reason frame is requested once and delivered with the reason mark 17 0.672502
+Cursor check succeeds within three pixels 17 0.26072
+Cursor check asks again until the deadline and then fails 17 0.67951
+Cursor check stops at an invalid position reply 17 0.420106
+Cursor check fails at once with an old sender 17 0.434269
+Cursor check without a sender expires as not connected 17 0.591734
+Cursor check queue holds four requests and rejects the fifth 17 0.750428
+A silent cursor reply fails the check and drops the connection 17 0.679726
+Shutdown closes the connection 17 0.189093
+Bind failure is reported as a feed status 17 0.194446
+Saved configs round trip through reload in Python indent format 17 0.249638
+Python indent dump matches json.dumps indent 2 17 0.220185
+Battle inputs get a trailing newline and null data deletes the file 17 0.204255
+Atomic save replaces the old file and failures keep it 17 0.268795
 Satiety sequence is read only, BOM tolerant and reloaded when it changes 11 3.22051
-Arbitrary JSON files are read and written atomically 11 0.230338
-Trace writes start, frame and end lines with Python field order 11 0.363675
-Trace keeps at most 240 unnamed images per folder 11 0.26561
-Trace queue overflow drops entries and reports the count 11 0.263847
-Recording frames are archived with sequence and sender time names and sha256 11 0.20317
-Sha256 matches hashlib 11 0.198299
-Reason frame is saved as PNG and the post process runs 11 0.334026
-A hanging post process is killed after the timeout 11 0.59045
-Post process exit code and spawn failure are logged 11 0.275093
-An undecodable reason frame is not saved and runs nothing 11 0.339793
-Log lines are appended to application.log with the local clock 11 0.169032
-Shutdown flushes queued trace entries and ignores later ones 11 0.18005
-the engine thread publishes ticks and storage delivers the saved settings at start 15 0.533119
+Arbitrary JSON files are read and written atomically 17 0.218281
+Trace writes start, frame and end lines with Python field order 17 0.349166
+Trace keeps at most 240 unnamed images per folder 17 0.278995
+Trace queue overflow drops entries and reports the count 17 0.269147
+Recording frames are archived with sequence and sender time names and sha256 17 0.209124
+Sha256 matches hashlib 17 0.186061
+Reason frame is saved as PNG and the post process runs 17 0.296578
+A hanging post process is killed after the timeout 17 0.0862238
+Post process exit code and spawn failure are logged 17 0.281714
+An undecodable reason frame is not saved and runs nothing 17 0.329476
+Log lines are appended to application.log with the local clock 17 0.176919
+Shutdown flushes queued trace entries and ignores later ones 17 0.194829
+the engine thread publishes ticks and storage delivers the saved settings at start 21 0.549945
 a live capture flows through interpretation, state and decision into a HID sequence and back 15 0.545162
 a battle rejection 14 in the capture pauses inputs and asks the laptop for the reason picture 15 0.521965
-the stop inputs command cancels a running manual sequence through the HID adapter 15 0.571451
-a frame from the laptop sender reaches the decision layer as a reading 14 0.550083
-shutdown cancels the running input, releases the HID and ends every thread 14 0.399515
-stop without an explicit shutdown still runs the shutdown path 15 0.563711
-first sighting and unchanged refresh are not movement 2 0.0150904
-PacketInterpreter acknowledges current capture packets in batches with a cumulative count 9 0.214817
-PacketInterpreter keeps acknowledging packets it ignores after an interpretation crash 9 0.169093
-first sighting and unchanged refresh are not movement 2 0.0150904
-Capture stops sending at the backlog limit until interpretation is acknowledged 9 0.990996
-Stop command releases a capture waiting on the backlog 9 0.251232
-Adapter stop releases a capture waiting on the backlog without the engine 9 0.237078
-A new capture starts the backlog count from zero 9 0.25842
-Application runs headless frames with sample messages and publishes Shutdown at the end 9 0.27451
-Application loads the CJK font headless when it is installed 9 0.301116
-Application falls back to headless when the video driver has no OpenGL 9 0.319635
-Application stops without publishing another Shutdown when one arrives from elsewhere 9 0.220397
-Sequence builder mode runs headless without the main window 9 0.23037
-python_int accepts whitespace, sign and digit underscores like Python int 9 0.193971
-python_float parses like Python float and reports the Python message 9 0.196166
-format_plus_g matches Python plus g formatting 9 0.21763
-make_step converts editor arguments to the JSON value of each command 9 0.212443
-make_step reports goto argument errors with the Python messages 9 0.220408
-SequenceEditorModel lists steps as numbered Python json dumps lines 9 0.190581
-SequenceEditorModel select fills the inputs in the editing format 9 0.232537
-SequenceEditorModel replace changes the selected step and keeps the selection 9 0.198141
-SequenceEditorModel keeps steps unchanged when the argument is invalid 9 0.238784
-SequenceEditorModel moves and removes the selected step 9 0.200379
-SequenceEditorModel default check requires a wait between actions 9 0.223241
-SequenceEditorModel replace_steps keeps the current steps when the new ones fail the check 9 0.188731
-SequenceEditorModel help text names the extra goto points 9 0.209728
-validate_battle_inputs accepts the default settings and joined attack without waits 9 0.220194
-validate_battle_inputs reports the same messages as Python BattleInputs.validate 9 0.190422
+the stop inputs command cancels a running manual sequence through the HID adapter 21 0.557977
+a frame from the laptop sender reaches the decision layer as a reading 20 0.569477
+shutdown cancels the running input, releases the HID and ends every thread 20 0.526619
+stop without an explicit shutdown still runs the shutdown path 21 0.545744
+first sighting and unchanged refresh are not movement 2 0.045219
+PacketInterpreter acknowledges current capture packets in batches with a cumulative count 15 0.220514
+PacketInterpreter keeps acknowledging packets it ignores after an interpretation crash 15 0.16854
+first sighting and unchanged refresh are not movement 2 0.045219
+Capture stops sending at the backlog limit until interpretation is acknowledged 15 0.984992
+Stop command releases a capture waiting on the backlog 15 0.252305
+Adapter stop releases a capture waiting on the backlog without the engine 15 0.339766
+A new capture starts the backlog count from zero 15 0.23354
+Application runs headless frames with sample messages and publishes Shutdown at the end 15 0.194524
+Application loads the CJK font headless when it is installed 15 0.228081
+Application falls back to headless when the video driver has no OpenGL 15 0.206426
+Application stops without publishing another Shutdown when one arrives from elsewhere 15 0.149508
+Sequence builder mode runs headless without the main window 15 0.150249
+python_int accepts whitespace, sign and digit underscores like Python int 15 0.125346
+python_float parses like Python float and reports the Python message 15 0.125635
+format_plus_g matches Python plus g formatting 15 0.137848
+make_step converts editor arguments to the JSON value of each command 15 0.137968
+make_step reports goto argument errors with the Python messages 15 0.138696
+SequenceEditorModel lists steps as numbered Python json dumps lines 15 0.123699
+SequenceEditorModel select fills the inputs in the editing format 15 0.148656
+SequenceEditorModel replace changes the selected step and keeps the selection 15 0.127043
+SequenceEditorModel keeps steps unchanged when the argument is invalid 15 0.152257
+SequenceEditorModel moves and removes the selected step 15 0.12665
+SequenceEditorModel default check requires a wait between actions 15 0.140645
+SequenceEditorModel replace_steps keeps the current steps when the new ones fail the check 15 0.119969
+SequenceEditorModel help text names the extra goto points 15 0.137087
+validate_battle_inputs accepts the default settings and joined attack without waits 15 0.138862
+validate_battle_inputs reports the same messages as Python BattleInputs.validate 15 0.121772
 fit_within shrinks keeping the aspect ratio and never enlarges 9 0.222222
 decode_jpeg_rgba decodes a JPEG to RGBA and rejects garbage 9 0.228992
-Inbox copies UI messages in order and skips unrelated configs 9 0.216566
+Inbox copies UI messages in order and skips unrelated configs 15 0.137809
 start asks for interfaces and announces the initial video mode 9 0.217267
-toggle_hunt sends StartHunting with the minimum satiety and logs on success 9 0.200815
-toggle_hunt shows an error and sends nothing when the satiety is not a number 9 0.20371
-toggle_hunt stops inputs while hunting 9 0.198245
-a failed CommandReply logs the error and opens a popup with the command title 9 0.434456
-CommandReply for an unknown request is ignored 9 0.200596
-InterfacesListed selects the eth0 interface first 9 0.223309
+toggle_hunt sends StartHunting with the minimum satiety and logs on success 15 0.125871
+toggle_hunt shows an error and sends nothing when the satiety is not a number 15 0.130713
+toggle_hunt stops inputs while hunting 15 0.125466
+a failed CommandReply logs the error and opens a popup with the command title 15 0.267324
+CommandReply for an unknown request is ignored 15 0.128815
+InterfacesListed selects the eth0 interface first 15 0.145497
 start_capture requires an adapter and sends the trimmed server address 9 0.234424
-stop_capture cancels the corner record, stops inputs and stops the capture in that order 9 0.425668
-ble_disconnect stops inputs and stops the HID service 9 0.411422
-test_mouse runs a single goto to the screen center 9 0.246001
+stop_capture cancels the corner record, stops inputs and stops the capture in that order 15 0.267634
+ble_disconnect stops inputs and stops the HID service 15 0.254894
+test_mouse runs a single goto to the screen center 15 0.153992
 video mode is published only when it changes and a shot request bumps the counter 9 0.235953
 show_frame asks to wait until a preview arrives 9 0.204127
-status line joins stage, rejection tag, reason and header like Python 9 0.215
-a stage change is not logged again by the ui because the decision layer logs it 9 0.224154
-rejection pause overrides the reason line 9 0.204003
-the hunting reason stays visible when hunting stops by itself 9 0.224813
-BLE line uses HidStatus with Python bool words and waits for the CPU 9 0.219251
+status line joins stage, rejection tag, reason and header like Python 15 0.134672
+a stage change is not logged again by the ui because the decision layer logs it 15 0.140777
+rejection pause overrides the reason line 15 0.136581
+the hunting reason stays visible when hunting stops by itself 15 0.142578
+BLE line uses HidStatus with Python bool words and waits for the CPU 15 0.138931
 screen detail shows the feed text and the requested rate 9 0.241662
-mapping and corner lines follow the view 9 0.199734
-click offset is validated, sent and logged with a signed value 9 0.23554
-reset_mapping sends ResetMapping and restores the default offset text 9 0.232982
-preview needs a selected entity and the selection clears when the entity disappears 9 0.221054
-corner record deletion uses the selected index and clearing cancels first 9 0.247146
-manual flag buttons toggle without a value 9 0.231993
-log window keeps at most 600 lines by dropping the oldest 99 9 0.246117
-request_close publishes Shutdown once 9 0.256615
-sequence buttons load valid lists and reject the whole file on one bad item 9 0.211447
-add_button is refused while the button file is broken or not yet read 9 0.229177
-a new button is saved through SaveConfig and appears after ConfigSaved 9 0.207983
-a failed button save keeps the edit window open and shows the error 9 0.21626
-pressing a sequence button runs its steps 9 0.229328
+mapping and corner lines follow the view 15 0.124641
+click offset is validated, sent and logged with a signed value 15 0.150702
+reset_mapping sends ResetMapping and restores the default offset text 15 0.147437
+preview needs a selected entity and the selection clears when the entity disappears 15 0.142037
+corner record deletion uses the selected index and clearing cancels first 15 0.153207
+manual flag buttons toggle without a value 15 0.148365
+log window keeps at most 600 lines by dropping the oldest 99 15 0.154577
+request_close publishes Shutdown once 15 0.161241
+sequence buttons load valid lists and reject the whole file on one bad item 15 0.137067
+add_button is refused while the button file is broken or not yet read 15 0.149035
+a new button is saved through SaveConfig and appears after ConfigSaved 15 0.137357
+a failed button save keeps the edit window open and shows the error 15 0.138163
+pressing a sequence button runs its steps 15 0.147712
 battle number fields show the first two targets and save keeps the third 9 0.212665
-battle number save shows the validation message and sends nothing 9 0.249334
-the start sequence editor accepts inward and saves the whole settings 9 0.186343
-the attack editor checks the attack joined with aim and return 9 0.182656
-editor open reads the resolved path and replaces the steps only when they pass the check 9 0.185503
-editor save checks first and reports write failures 9 0.188091
-editor run sends the checked steps and shows run errors 9 0.203411
-editor validate reports success as an information popup 9 0.188412
-first sighting and unchanged refresh are not movement 2 0.0150904
-first sighting and unchanged refresh are not movement 2 0.0150904
-first sighting and unchanged refresh are not movement 2 0.0150904
-first sighting and unchanged refresh are not movement 2 0.0150904
-first sighting and unchanged refresh are not movement 2 0.0150904
-first sighting and unchanged refresh are not movement 2 0.0150904
-first sighting and unchanged refresh are not movement 2 0.0150904
-first sighting and unchanged refresh are not movement 2 0.0150904
-first sighting and unchanged refresh are not movement 1 0.0147331
+battle number save shows the validation message and sends nothing 15 0.159291
+the start sequence editor accepts inward and saves the whole settings 15 0.118973
+the attack editor checks the attack joined with aim and return 15 0.119654
+editor open reads the resolved path and replaces the steps only when they pass the check 15 0.118529
+editor save checks first and reports write failures 15 0.120931
+editor run sends the checked steps and shows run errors 15 0.135537
+editor validate reports success as an information popup 15 0.12052
+first sighting and unchanged refresh are not movement 2 0.045219
+first sighting and unchanged refresh are not movement 2 0.045219
+first sighting and unchanged refresh are not movement 2 0.045219
+first sighting and unchanged refresh are not movement 2 0.045219
+first sighting and unchanged refresh are not movement 2 0.045219
+first sighting and unchanged refresh are not movement 2 0.045219
+first sighting and unchanged refresh are not movement 2 0.045219
+first sighting and unchanged refresh are not movement 2 0.045219
+first sighting and unchanged refresh are not movement 2 0.045219
+default input settings keep the former hardcoded sequences and priorities 6 0.0234776
+input settings fill missing keys with defaults and keep retreat fixed 6 0.0173792
+input settings reject out of range priorities, unknown keys and broken sequences 6 0.0113229
+hunter click sequence needs a target goto that resolves to the chosen point 6 0.0177172
+input settings round trip through json 6 0.0171188
+old reconnect files without enabled are read as enabled with no delays 6 0.0258687
+reconnect settings validate interval, command and delays 6 0.0182369
+reconnect settings round trip through json 6 0.0108953
+relative reconnect paths resolve against the pi directory 6 0.0223352
+sequence buttons are parsed all or nothing 6 0.0229291
+without a slot file the first five buttons fill the phone slots 6 0.0164001
+slot names resolve to buttons by name and keep missing names 6 0.0203133
+mobile slots round trip and reject wrong shapes 6 0.018256
+saving a slot that names a missing button is refused 6 0.0167314
+Short response 14 following 0x30DF triggers the rejection photo 6 0.249997
+Opening patterns allow me and two or three other groups 6 0.300335
+camera reconstructs the missing side at either horizontal ROI boundary 6 0.203928
+one full horizontal or vertical viewport edge identifies a unique map center 6 0.175376
+portrait brightness is measured even without visible borders 0 0
+first sighting and unchanged refresh are not movement 2 0.045219
+field type memory expires after two minutes and cannot cross map transition 6 0.0178002
+field type memory restores the type after a battle longer than thirty seconds 6 0.0173622
+an untyped monster takes the type of a known monster with the same name 6 0.0172328
+name type memory does not cross a map transition 6 0.0185456
+an opening without a camera center never sends an inward recovery on fresh frames 6 0.0246158
+battle inputs upgrade and both edited opening stages run in order 6 0.018392
+a single visible flank can trigger an attack on a spread group 5 0.0357497
+aim uses the saved desktop pixel distance below the HP bar 1 0.0830621
+three enemy groups are kept in the battle plan 6 0.0179016
+0x30DE reports the notice without starting a recording 6 0.0175015
+rejection 14 pauses automation and restores it after processing 6 0.0272356
+field login arms hunting before HID and mapping and respects an explicit stop 6 0.0249688
+mobile manual mode owns input across battles until explicitly released 0 0
+field battle alarm requires fifty consecutive seconds outside battle wait 6 0.0159076
+one login sends Tab once and counts only its confirmed retreats 6 0.0166583
+login tab holds pattern reading until the tab finishes and settles 6 0.017096
+login tab preempts a running hunter sequence at battle start 6 0.0179548
+failed login tab is sent again 6 0.0310132
+local rejection test starts the photo workflow and emits a separate alarm 6 0.0172881
+a dark notice 14 photo starts shuffle and waits for its result sequence 6 0.0181684
+reconnect waits for logout, fresh snapshot and script success before login input 6 0.0182268
+reconnect waits the configured delays before the photo and before sequence 2 6 0.0183628
+saving reconnect settings stores them and resolves relative sequence paths 6 0.0167396
+reconnect settings with an out of range delay are refused 6 0.0159302
+rejection 14 requests one reason photo per completed workflow 6 0.018372
+shuffle owns HID until its matching result sequence finishes 6 0.0188854
+saving input settings validates, stores and applies them 6 0.017821
+invalid input settings are refused without changing anything 6 0.0161544
+broken input settings file falls back to the defaults with a log line 6 0.0172514
+hunter clicks the nearest monster with the y offset and waits the jittered interval 6 0.0233153
+monsters with an unknown subtype or the same name match the clicked type 6 0.0189077
+unknown combat mode presses a then waits for my packet before clicking without f 6 0.0197776
+20 idle field seconds drain input then run two left clicks and enter exclusively 6 0.0198976
+activation feeds once before requesting the first brightness sample 6 0.0135624
+portrait death includes exactly 80 percent but excludes 81 percent 6 0.0174601
+return to field waits for fresh coordinates and another second before requesting a portrait 6 0.0282675
+leader death runs two left clicks and enter then resumes hunting 6 0.0277532
+member death feeds and refreshes brightness after one second 6 0.0174199
+healthy portraits end the check and continue clicking 6 0.0237596
+an isolated low HP reading does not run recovery 6 0.0198881
+activation schedules the initial feed again 6 0.0179543
+manual sequence preempts the running hunter click and runs right after its cancel result 6 0.0175039
+preempting input is dropped when the cancel takes longer than a second 6 0.0310729
+input priorities from settings decide whether a manual sequence can preempt the hunter 6 0.0259683
+simultaneous deaths prioritize leader recovery without toggling portraits 6 0.0194501
+Snapshot keeps the last hundred game messages without movement 6 0.18784
+A new capture clears the recent message list and ignores late messages of the old capture 6 0.196672
+notice photo move waits for the last configured goto even without a click 6 0.276911
+a cancel for another submission id leaves the running sequence alone 6 0.427327
+a cancel for the running submission id cancels it 6 0.313555
+Satiety sequence is BOM tolerant and reloaded when it changes 6 3.25315
+Satiety sequence can be saved and the change is reloaded 6 1.23679
+Notice pixel at the inclusive threshold selects shuffle 6 0.188468
+Reason image path is passed and notice collection survives diagnostic failure 6 0.238314
+Saving phone slots writes the file and announces the new contents 6 0.179426
+start asks for interfaces and leaves the video mode at the engine default 6 0.0181064
+start_capture requires an adapter and sends no server filter 6 0.0284137
+laptop line shows only the connection state 6 0.0187365
+battle number fields show and save all three targets 6 0.0254997
+saving input priorities sends the edited priorities with the whole settings 6 0.0183083
+a new input settings view keeps unsaved priority edits 6 0.0358681
+the hunter click editor accepts target and closes after a successful save 6 0.0255541
+the hunter click editor refuses a sequence without the target goto 6 0.0265929
+the satiety editor sends the edited satiety sequence 6 0.0286072
+the reconnect editor reads its file and closes after the file is written 6 0.0265975
+the reconnect tab fills its fields and saves the edited settings 6 0.0260447
+the reconnect tab refuses a non numeric delay 6 0.0201724
+without a slot file the phone tab shows the first buttons and says so 6 0.0200054
+phone slot choices are saved through SaveConfig 6 0.0316721
+a phone slot naming a missing button is not saved 6 0.0266198
+a slot change from the phone does not overwrite unsaved choices 6 0.0315515
+a button cannot take the name of another button 6 0.0260231
+renaming an assigned button moves its phone slot to the new name 6 0.0182447
+the phone panel status is kept for the phone tab 6 0.031216
+a LAN panel config gives a .local address and the ntfy topic 6 0.133394
+a remote panel config uses the https address and only web push 6 0.173437
+broken panel configs are refused before the panel starts 6 0.163125
+Monster center sits the configured distance below the middle of the health bar 5 0.295665
+first sighting and unchanged refresh are not movement 2 0.045219
+plan_view_move moves only until the target dots are inside the white box margin 5 0.023481
+plan_view_move holds each arrow for the distance over the learned rate 5 0.0236055
+plan_view_move centers a group wider than the inner box 4 0.0125959
+arrow_press holds two arrows together for their own durations 5 0.0193132
+arrow_holds sums the time each arrow was held 5 0.00956815
+first sighting and unchanged refresh are not movement 2 0.045219
+camera uses fresh feedback frames and presses the remaining distance with the learned rate 4 0.0157616
+no camera movement blocks the pressed arrows and does not learn a zero rate 4 0.0257401
+aim uses the monster center from the health bar reading as is 4 0.0196823
+lead pulls toward my opening position moved toward the map center 4 0.0168692
+an unreadable opening minimap presses Tab once and then retreats 3 0.0153
+a readable minimap frame resets the unread timer 4 0.0284117
+the health bar center offset is sent with camera readings in frame pixels 4 0.0342891
+first sighting and unchanged refresh are not movement 2 0.045219
+first sighting and unchanged refresh are not movement 2 0.045219
+typing_steps toggles Hangul mode only where the script changes 1 0.0233319
+special keys and right-hand modifiers parse 1 0.0190149
+first sighting and unchanged refresh are not movement 1 0.0188671
+mobile text input switches Hangul mode from the tracked estimate 1 0.248354
+virtual keyboard hangul key flips the estimate and the phone can correct it 1 0.213787
+a joystick move refused while another input runs is retried quietly 1 0.274479
+a drag is sent as one press-move-release sequence 1 0.191009
+mobile settings merge only the edited numbers into the current settings 1 0.21146
 ---
+mobile manual mode owns input across battles until explicitly released
+manual sequences are refused while other inputs own the HID
+portrait brightness is measured even without visible borders
+Hunter replays random field scenarios exactly like Python
+a live capture flows through interpretation, state and decision into a HID sequence and back
+Minimap, health bar and retreat functions match Python on decoded golden frames
+classify_battle_frame matches Python for every golden frame and mode
+a battle rejection 14 in the capture pauses inputs and asks the laptop for the reason picture

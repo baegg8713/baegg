@@ -24,6 +24,7 @@
 
 #include <opencv2/core.hpp>
 
+#include "common/screen_geometry.hpp"
 #include "messages/frame.hpp"
 
 namespace pi::interpret::vision {
@@ -40,7 +41,7 @@ inline constexpr int kCameraX2 = 379;
 
 // kViewportHeight 는 1280×720 에서 흰 시야 사각형의 원래 높이(픽셀)입니다.
 // 사각형 아래 변이 잘렸거나 점이 붙어 부풀었을 때 아래 변 위치를 추정하는 데만 쓴다.
-inline constexpr int kViewportHeight = 45;
+inline constexpr int kViewportHeight = common::kViewportBoxHeight;
 
 // kSlotOrder 는 방향을 다루는 고정 순서(3 → 6 → 9 → 12)입니다.
 // 패턴 번호와 처리 순서를 결정적으로 만들기 위해 둔다.

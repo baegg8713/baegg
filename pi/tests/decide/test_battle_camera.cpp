@@ -54,6 +54,15 @@ struct Battle {
         return next_id;
     }
     void finish(const msg::SequenceResult& result) { REQUIRE(plan->deliver(next_id, result)); }
+    // start 는 시작 시퀀스를 받고 50ms 뒤 끝난 것으로 처리한다(엔진은 모든 입력의 완료를 알려 준다).
+    std::optional<json> start(double now) {
+        auto sequence = plan->next_sequence(std::nullopt, now, true, true, std::nullopt, std::nullopt);
+        if (!sequence) return sequence;
+        submit();
+        plan->input_finished_at = now + .05;
+        finish(ok_result());
+        return sequence;
+    }
     std::optional<json> next(std::optional<Observation> observation, double now,
                              std::optional<msg::BattleScene> scene = std::nullopt, bool mouse_ready = true,
                              std::optional<RetreatView> retreat = std::nullopt) {
@@ -72,29 +81,62 @@ void validate(const json& steps) { common::validate_sequence(steps, 1920, 1080);
 
 }  // namespace
 
-// (앱으로서 설명) 계산한 대상 위치가 화면 밖일 때만 화살표를 눌러 시점을 옮긴다.
-TEST_CASE("plan_approach presses an arrow only to bring the projected target into view") {
-    struct Case {
-        msg::PointF center, target;
-        const char* expected;
-    };
-    for (const Case& c : {Case{P(176, 61), P(117, 86), "left"}, Case{P(117, 86), P(117, 61), "up"},
-                          Case{P(117, 31), P(117, 61), "down"}}) {
-        const auto move = plan_approach(project_target(c.center, c.target), {}, {}, 50);
-        REQUIRE(move);
-        CHECK(*move == ApproachMove{c.expected, 50, std::nullopt});
-    }
-    CHECK_FALSE(plan_approach(P(840, 420), {}, {}, 50));
-    // At three o'clock left and down are needed, even though the vertical overflow is larger.
-    const auto inward = plan_approach(P(310, 900), {}, {}, 50, false, P(176, 61));
-    REQUIRE(inward);
-    CHECK(inward->arrow == "down");
-    const auto tied = plan_approach(P(320-15.5, 516), {}, {}, 50, false, P(176,61));
-    REQUIRE(tied);
-    CHECK(tied->arrow == "left");
-    const auto alternate = plan_approach(P(310, 900), {}, {"left"}, 50, false, P(176, 61));
-    REQUIRE(alternate);
-    CHECK(alternate->arrow == "down");
+// (앱으로서 설명) 대상 점이 흰 사각형(사방 15% 여유를 뺀 안쪽)에 있으면 움직이지 않고, 밖이면 들어올 만큼 축마다 화살표를 고른다.
+TEST_CASE("plan_view_move moves only until the target dots are inside the white box margin") {
+    const ViewMoveInput input{.15, 50, 15.5 / 16.0};
+    CHECK(plan_view_move(P(117, 61), {P(117, 61)}, {}, {}, input).empty());
+    // 안쪽 반폭은 가로 32×0.7=22.4, 세로 22.5×0.7=15.75 px 다. 경계 바로 안은 움직이지 않는다.
+    CHECK(plan_view_move(P(117, 61), {P(139, 76)}, {}, {}, input).empty());
+    // 속도를 모르면 설정 시간(pan_ms)으로 한 번 재 본다. 가로·세로가 모두 밖이면 두 화살표를 함께 누른다.
+    CHECK(plan_view_move(P(176, 61), {P(117, 86)}, {}, {}, input) ==
+          std::vector<ApproachMove>{{"left", 50, std::nullopt}, {"down", 50, std::nullopt}});
+}
+
+// (앱으로서 설명) 누를 시간은 남은 거리 / 학습 속도다. 경계에서 안쪽 폭의 절반만큼 더 들어가게 잡고, 한 축 속도만 알면 배율 비로 다른 축을 추정한다.
+TEST_CASE("plan_view_move holds each arrow for the distance over the learned rate") {
+    const ViewMoveInput input{.15, 50, 15.5 / 16.0};
+    // 가로: 점 117, 시점 176 → 오른쪽 경계 밖으로 59-22.4=36.6px, 안쪽으로 11.2px 더 → 47.8px / 0.1 = 478ms.
+    // 세로: 86-61-15.75=9.25px + 7.875px = 17.125px / (0.1×15.5/16) = 177ms.
+    const auto moves = plan_view_move(P(176, 61), {P(117, 86)}, {{"left", .1}}, {}, input);
+    REQUIRE(moves.size() == 2);
+    CHECK(moves[0].arrow == "left");
+    CHECK(moves[0].hold_ms == 478);
+    CHECK(moves[1].arrow == "down");
+    CHECK(moves[1].hold_ms == 177);
+    // 막힌 방향(맵 끝)은 누르지 않는다.
+    CHECK(plan_view_move(P(176, 61), {P(117, 86)}, {{"left", .1}}, {"left"}, input) ==
+          std::vector<ApproachMove>{{"down", 177, .1 * 15.5 / 16.0}});
+    // 너무 먼 거리는 상한(1500ms)에서 끊고 다음 프레임에서 다시 계산한다.
+    CHECK(plan_view_move(P(176, 61), {P(20, 61)}, {{"left", .01}}, {}, input).at(0).hold_ms == kMaxPanMs);
+}
+
+// (앱으로서 설명) 부대가 안쪽 영역보다 넓게 퍼져 있으면 전부 넣을 수 없으므로 부대 중앙만 넣는다.
+TEST_CASE("plan_view_move centers a group wider than the inner box") {
+    const ViewMoveInput input{.15, 50, 1};
+    CHECK(plan_view_move(P(117, 61), {P(90, 61), P(144, 61)}, {}, {}, input).empty());
+    const auto moves = plan_view_move(P(117, 61), {P(130, 61), P(184, 61)}, {{"right", .1}}, {}, input);
+    REQUIRE(moves.size() == 1);
+    CHECK(moves[0].arrow == "right");
+}
+
+// (앱으로서 설명) 두 화살표는 긴 쪽을 먼저 누르고 짧은 쪽을 먼저 떼어, 둘 다 각자의 시간만큼 눌린다(대각선 이동).
+TEST_CASE("arrow_press holds two arrows together for their own durations") {
+    CHECK(arrow_press({{"left", 80, std::nullopt}}) == arrow_pulse("left", 80));
+    const json chord = arrow_press({{"down", 177, std::nullopt}, {"left", 478, std::nullopt}});
+    CHECK(chord == json::array({json{{"keydown", "left"}}, json{{"wait", 10}}, json{{"keydown", "down"}},
+                                json{{"wait", 177}}, json{{"keyup", "down"}}, json{{"wait", 291}},
+                                json{{"keyup", "left"}}}));
+    validate(chord);
+    validate(arrow_press({{"down", 100, std::nullopt}, {"left", 100, std::nullopt}}));
+}
+
+// (앱으로서 설명) 시작 시퀀스에서 화살표를 누르고 있던 시간만 화살표별로 모은다(한 번 누름 keyboard 는 세지 않는다).
+TEST_CASE("arrow_holds sums the time each arrow was held") {
+    CHECK(arrow_holds(opening_steps(3)) == std::vector<ApproachMove>{{"left", 100, std::nullopt}});
+    const json steps = json::array({json{{"keydown", "up"}}, json{{"wait", 40}}, json{{"keyboard", "left"}},
+                                    json{{"wait", 20}}, json{{"keyup", "up"}}, json{{"wait", 5}},
+                                    json{{"keydown", "up"}}, json{{"wait", 30}}, json{{"keyup", "up"}}});
+    CHECK(arrow_holds(steps) == std::vector<ApproachMove>{{"up", 90, std::nullopt}});
 }
 
 // (앱으로서 설명) 전투 시작 시퀀스: q, 6 을 누른 뒤 내 진영 안쪽 지점을 우클릭한다.
@@ -122,7 +164,7 @@ TEST_CASE("an opening without a camera center never sends an inward recovery on 
     for (auto [side, arrow] : std::map<int, std::string>{{3, "left"}, {6, "up"}, {9, "right"}, {12, "down"}}) {
         Battle battle(1);
         battle->set_pattern(side, {side == 6 ? 3 : 6}, {P(175, 61)}, obs(1, std::nullopt));
-        REQUIRE(battle.next(std::nullopt, 1));
+        REQUIRE(battle.start(1));
         battle.submit();
         battle.finish(ok_result());
         CHECK_FALSE(battle.next(obs(1.1, std::nullopt), 1.2));
@@ -150,14 +192,15 @@ TEST_CASE("attack order is clockwise from my side with the opposite group last")
     }
 }
 
-// (앱으로서 설명) 화살표 입력 뒤의 새 프레임으로 이동량을 재고, 맵 축척이 다르면 속도를 다시 배운다.
-TEST_CASE("camera uses fresh feedback frames and relearns a different map scale") {
+// (앱으로서 설명) 화살표 입력 뒤의 새 프레임으로 이동량을 재고, 배운 속도로 남은 거리를 한 번에 누른다(맵 축척이 다르면 다시 배운다).
+TEST_CASE("camera uses fresh feedback frames and presses the remaining distance with the learned rate") {
     for (double displacement : {4.0, 8.0}) {
         Battle battle(1);
         const auto center = P(117, 80);
-        const Groups points{{12, {P(117, 80 - displacement - 10)}}};
+        const Groups points{{12, {P(117, 40)}}};
         battle->set_pattern(6, {12}, {center}, obs(1, center, points));
-        battle.next(std::nullopt, 1);
+        battle.start(1);
+        // 점이 흰 사각형 위로 벗어났다(안쪽 반높이 15.75px). 속도를 모르니 pan_ms(50) 로 재 본다.
         CHECK(battle.next(obs(2, center, points), 2) == pulse("up"));
         CHECK(battle->movement_rates().empty());
         battle.submit();
@@ -165,15 +208,18 @@ TEST_CASE("camera uses fresh feedback frames and relearns a different map scale"
         CHECK_FALSE(battle.next(obs(2.05, after, points), 2.05));
         battle->input_finished_at = 2.11;
         battle.finish(ok_result());
+        // 입력 완료 직후(kCameraSettle 안) 프레임은 재지 않는다.
         CHECK_FALSE(battle.next(obs(2.12, after, points), 2.12));
-        CHECK(battle.next(obs(2.2, after, points), 2.2) == pulse("up"));
+        // 남은 거리 = 40-(80-d)+15.75 → 안쪽으로 7.875 더: (24.25-d+7.875) / (d/50).
+        const long long remaining = std::llround((32.125 - displacement) / (displacement / 50));
+        CHECK(battle.next(obs(2.2, after, points), 2.2) == pulse("up", remaining));
         CHECK(battle->last_feedback["sample_px_per_ms"].get<double>() == displacement / 50);
         CHECK(battle->last_feedback["sample_px_per_press"].get<double>() == displacement);
         battle.submit();
         battle->input_finished_at = 2.41;
         battle.finish(ok_result());
-        const auto centered = P(117, after.y - displacement);
-        CHECK(battle.next(obs(2.5, centered, points), 2.5, actor_at()) == attack_at());
+        const auto inside = P(117, 42);
+        CHECK(battle.next(obs(2.5, inside, points), 2.5, actor_at()) == attack_at());
     }
 }
 
@@ -183,7 +229,7 @@ TEST_CASE("feedback frame updates the group but keeps the opening own center") {
     const auto before = P(117, 80);
     const Groups opening{{6, {before}}, {12, {P(117, 61)}}};
     battle->set_pattern(6, {12}, {before}, obs(1, before, opening));
-    battle.next(std::nullopt, 1);
+    battle.start(1);
     CHECK(battle.next(obs(2, before, opening), 2) == pulse("up"));
     battle.submit();
     battle->input_finished_at = 2.15;
@@ -197,18 +243,23 @@ TEST_CASE("feedback frame updates the group but keeps the opening own center") {
 }
 
 // (앱으로서 설명) 화살표를 눌러도 화면이 움직이지 않으면 다른 축으로 바꾸고 속도 0 을 배우지 않는다.
-TEST_CASE("no camera movement switches to another axis and does not learn a zero rate") {
+TEST_CASE("no camera movement blocks the pressed arrows and does not learn a zero rate") {
     Battle battle(1);
     const auto center = P(175, 61), target = P(117, 85);
     const Groups points{{6, {target}}};
     battle->set_pattern(3, {6}, {center}, obs(1, center, points));
-    battle.next(std::nullopt, 1);
-    CHECK(battle.next(obs(2, center, points), 2) == pulse("left"));
+    battle.start(1);
+    // 가로·세로 모두 벗어나 왼쪽·아래를 함께 누른다(대각선).
+    const json chord = arrow_press({{"left", 50, std::nullopt}, {"down", 50, std::nullopt}});
+    CHECK(battle.next(obs(2, center, points), 2) == chord);
     battle.submit();
     battle->input_finished_at = 2.11;
     battle.finish(ok_result());
+    // 0.24초까지는 늦은 렌더링일 수 있어 기다린다.
     CHECK_FALSE(battle.next(obs(2.2, center, points), 2.2));
-    CHECK(battle.next(obs(2.4, center, points), 2.4) == pulse("down"));
+    // 그 뒤에도 그대로면 두 방향을 막힘으로 보고(맵 끝), 막힌 방향은 다시 누르지 않는다.
+    CHECK_FALSE(battle.next(obs(2.4, center, points), 2.4));
+    CHECK(battle->blocked_arrows == std::set<std::string>{"down", "left"});
     CHECK(battle->movement_rates().empty());
     CHECK(battle->last_feedback["sample_px_per_ms"].is_null());
 }
@@ -222,7 +273,7 @@ TEST_CASE("attack retry keeps the remaining wait and does not resend e") {
         Battle battle(1);
         const Groups points{{3, {P(140, 61)}}, {12, {P(117, 30)}}};
         battle->set_pattern(6, {3, 12}, {P(60, 61)}, obs(1, P(60, 61), points));
-        battle.next(std::nullopt, 1);
+        battle.start(1);
         CHECK(battle.next(obs(2, P(140, 61), points), 2, actor_at()) == attack_at(960, 540, true));
         battle.submit();
         battle.finish(failed_result(completed));
@@ -236,7 +287,7 @@ TEST_CASE("attack retry does not repeat a press accepted before the keyup failed
     Battle battle(0);
     const Groups points{{3, {P(140, 61)}}};
     battle->set_pattern(9, {3}, {P(59, 61)}, obs(1, P(59, 61), points));
-    battle.next(std::nullopt, 1);
+    battle.start(1);
     CHECK(battle.next(obs(2, P(140, 61), points), 2, actor_at()) == attack_at());
     battle.submit();
     auto failure = failed_result(2);
@@ -270,7 +321,7 @@ TEST_CASE("saved battle inputs apply to each group without replacing queued inpu
         data["targets"][index]["attack"] = json::array({json{{"keyboard", "e"}}, json{{"wait", 2100 + index}}});
     }
     save(data);
-    CHECK((*battle.next(std::nullopt, 1))[7] == json{{"wait", 29}});
+    CHECK((*battle.start(1))[7] == json{{"wait", 29}});
 
     const std::vector<int> order = *battle->groups;
     for (std::size_t index = 0; index < order.size(); ++index) {
@@ -280,7 +331,8 @@ TEST_CASE("saved battle inputs apply to each group without replacing queued inpu
         const auto before = order[index] == 12 ? own : P(own.x, target.y);
         const auto move = battle.next(obs(frame_time, before, opening), frame_time);
         REQUIRE(move);
-        CHECK((*move)[1] == json{{"wait", data["targets"][index]["pan_ms"]}});
+        // 시작 화살표(위 100ms)로 세로 속도를 배웠으므로 가로도 배율 비로 추정한 시간만큼 누른다(pan_ms 는 속도를 모를 때만).
+        CHECK((*move)[0].contains("keydown"));
         battle.submit();
         battle->input_finished_at = frame_time + .08;
         battle.finish(ok_result());
@@ -313,7 +365,7 @@ TEST_CASE("each group is attacked and returned from once before the retreat star
         for (int d : directions) opening.push_back({d, {points.at(d)}});
         battle->set_pattern(6, std::vector<int>(directions.rbegin(), directions.rend()), {P(117, 86)},
                             obs(.5, P(117, 86), opening));
-        const auto startup = battle.next(std::nullopt, 1);
+        const auto startup = battle.start(1);
         REQUIRE(startup);
         validate(*startup);
         double now = 2.0;
@@ -452,7 +504,7 @@ TEST_CASE("later group is tracked across sectors without reseeding the opening c
     const Groups opening{{3, {P(150, 60)}}, {9, {P(82, 60), P(74, 60)}}};
     battle->set_pattern(12, {3, 9}, {P(100, 80)}, obs(1, P(100, 60), opening));
     CHECK(battle->group(9)->candidates == std::vector<msg::PointF>{P(82, 60), P(74, 60)});
-    battle.next(std::nullopt, 1);
+    battle.start(1);
     CHECK(battle.next(obs(1.1, P(150, 60), opening), 1.1, actor_at()) == attack_at(960, 540, true));
     battle.submit();
     battle->observe(obs(2, P(150, 60), {{3, {P(150, 60)}}, {0, {P(85, 60)}}, {9, {P(76, 60)}}}));
@@ -472,7 +524,7 @@ TEST_CASE("off-center enemy is attacked with mouse aim without measuring or pann
     Battle battle(1);
     const Groups groups{{3, {P(143, 70)}}, {9, {P(68, 61)}}};
     battle->set_pattern(9, {3}, {P(68, 61)}, obs(1, P(117, 61), groups));
-    battle.next(std::nullopt, 1);
+    battle.start(1);
     const auto sequence = battle.next(obs(2, P(117, 61), groups), 2, actor_at(1040, 504));
     CHECK(sequence == attack_at(1560, 756));
     CHECK(battle->last_aim["desktop_target"] == json::array({1560, 756}));
@@ -486,7 +538,7 @@ TEST_CASE("camera pans toward an off-screen enemy and stops when its bar appears
     Battle battle(1);
     const Groups groups{{3, {P(153, 61)}}, {9, {P(70, 61)}}};
     battle->set_pattern(9, {3}, {P(70, 61)}, obs(1, P(117, 61), groups));
-    battle.next(std::nullopt, 1);
+    battle.start(1);
     CHECK(battle.next(obs(2, P(117, 61), groups), 2) == pulse("right"));
     battle.submit();
     CHECK_FALSE(battle.next(obs(2.05, P(123, 61), groups), 2.05, actor_at(1104, 360)));
@@ -500,7 +552,7 @@ TEST_CASE("camera holds when the estimated target is in view but not confirmed")
     Battle battle(1);
     const Groups groups{{3, {P(132, 61)}}, {9, {P(68, 61)}}};
     battle->set_pattern(9, {3}, {P(68, 61)}, obs(1, P(117, 61), groups));
-    battle.next(std::nullopt, 1);
+    battle.start(1);
     CHECK_FALSE(battle.next(obs(2, P(117, 61), groups), 2));
     msg::BattleScene covered;
     covered.center_overlay = true;
@@ -513,7 +565,7 @@ TEST_CASE("health bar aims at a group that left its opening sector") {
     Battle battle(1);
     const Groups original{{9, {P(85, 61)}}, {3, {P(154, 61)}}};
     battle->set_pattern(3, {9}, {P(154, 61)}, obs(1, P(90, 61), original));
-    battle.next(std::nullopt, 1);
+    battle.start(1);
     const Groups updated{{0, {P(96, 61)}}, {3, {P(154, 61)}}};
     CHECK(battle.next(obs(2, P(96, 61), updated), 2, actor_at()) == attack_at());
     CHECK(battle->target == P(96, 61));
@@ -525,7 +577,7 @@ TEST_CASE("centered bar attack needs a fresh frame, an enemy bar and a mouse") {
     Battle battle(1);
     const Groups opening{{3, {P(140, 61)}}, {9, {P(134, 61)}}};
     battle->set_pattern(9, {3}, {P(134, 61)}, obs(1, P(134, 61), opening));
-    battle.next(std::nullopt, 1);
+    battle.start(1);
     CHECK_FALSE(battle.next(obs(2, P(134, 61), opening), 2, actor_at()));
     CHECK_FALSE(battle.next(obs(2.24, P(140, 61), opening), 2.46, actor_at()));
     CHECK_FALSE(battle.next(obs(2.50, P(140, 61), opening), 2.50, actor_at(), false));
@@ -537,10 +589,10 @@ TEST_CASE("next group is planned only after the previous attack and return finis
     Battle battle(1);
     const Groups points{{3, {P(150, 60)}}, {9, {P(60, 60)}}};
     battle->set_pattern(12, {3, 9}, {P(100, 84)}, obs(1, P(100, 84), points));
-    battle.next(std::nullopt, 1);
+    battle.start(1);
     CHECK(battle.next(obs(2, P(150, 60), points), 2, actor_at()) == attack_at(960, 540, true));
     battle.submit();
-    // Python 은 plan_approach 를 막아 두고 확인했다. 여기서는 이동 계획의 흔적(측정 대기·화살표)이 없는지로 본다.
+    // 여기서는 이동 계획의 흔적(측정 대기·화살표)이 없는지로 본다.
     CHECK_FALSE(battle.next(obs(2.2, P(150, 60), points), 2.2));
     battle->input_finished_at = 5.2;
     battle.finish(ok_result());
@@ -559,7 +611,7 @@ TEST_CASE("missing dots keep the last group guide for the camera search") {
     Battle battle(1);
     const Groups opening{{12, {P(120, 32)}}, {9, {P(70, 60), P(64, 63)}}};
     battle->set_pattern(12, {9}, {P(120, 32)}, obs(1, P(117, 61), opening));
-    battle.next(std::nullopt, 1);
+    battle.start(1);
     CHECK(battle.next(obs(2, P(117, 61), {{12, {P(120, 32)}}}), 2) == pulse("left"));
     CHECK(battle->last_aim["minimap_guide"] == point_json(P(67, 61.5)));
     CHECK(battle->last_aim["live_group_points"] == json::array());
@@ -585,7 +637,7 @@ TEST_CASE("camera aims once at the average of the visible monsters") {
     const std::vector<msg::PointF> own{P(80, 61)};
     const Groups opening{{9, own}, {3, {P(126, 61), P(134, 63)}}};
     battle->set_pattern(9, {3}, own, obs(1, camera, opening));
-    battle.next(std::nullopt, 1);
+    battle.start(1);
     msg::BattleScene scene = actor_at(780, 360);
     scene.bars.push_back(actor_at(900, 392).bars[0]);
     CHECK(battle.next(obs(2, camera, opening), 2, scene) == attack_at(1260, 564));
@@ -613,20 +665,39 @@ TEST_CASE("a single visible flank can trigger an attack on a spread group") {
     const auto camera = P(117,61);
     const Groups groups{{3,{P(120,61),P(138,61)}},{9,{P(65,61)}}};
     battle->set_pattern(9, {3}, {P(65,61)}, obs(1,camera,groups));
-    REQUIRE(battle.next(std::nullopt,1));
+    REQUIRE(battle.start(1));
     CHECK(battle.next(obs(2,camera,groups),2,actor_at(686,360)) == attack_at(1029,540));
 }
 
-TEST_CASE("aim uses the saved desktop pixel distance below the HP bar") {
-    for (int offset : {100, 160}) {
-        Battle battle(1);
-        battle.settings.data["hp_offset_px"] = offset;
-        const auto center = P(117,61);
-        const Groups groups{{9,{P(70,61)}},{3,{center}}};
-        battle->set_pattern(9, {3}, {P(70,61)}, obs(1,center,groups));
-        REQUIRE(battle.next(std::nullopt,1));
-        auto scene = actor_at();
-        scene.bars.front().y = 294; // HP바 하단 300 frame px = 450 desktop px
-        CHECK(battle.next(obs(2,center,groups),2,scene) == attack_at(960,450+offset));
+TEST_CASE("aim uses the monster center from the health bar reading as is") {
+    // 몬스터 중심 y(HP바 아래 거리)는 판독 단계가 설정값으로 정한다. 판단은 받은 중심을 그대로 조준한다.
+    Battle battle(1);
+    const auto center = P(117,61);
+    const Groups groups{{9,{P(70,61)}},{3,{center}}};
+    battle->set_pattern(9, {3}, {P(70,61)}, obs(1,center,groups));
+    REQUIRE(battle.start(1));
+    auto scene = actor_at();
+    scene.bars.front().anchor = P(640, 300 + 70);
+    CHECK(battle.next(obs(2,center,groups),2,scene) == attack_at(960, 555));
+}
+
+// (앱으로서 설명) 조준을 당기는 기준(아군)은 시작 때 아군 위치를 맵 정중앙 쪽으로 설정 거리만큼 옮긴 점이다.
+TEST_CASE("lead pulls toward my opening position moved toward the map center") {
+    for (const auto& [shift, expected_x] : std::vector<std::pair<int, int>>{{0, 1360}, {20, 1360}, {200, 1160}}) {
+        Battle battle(1, false);
+        battle.settings.data["ally_center_px"] = shift;
+        for (auto& target : battle.settings.data["targets"]) target["lead_px"] = 100;
+        // 아군은 3시(175,61)에서 시작했고, 대상은 지금 화면 중앙 오른쪽에 보인다.
+        const auto camera = P(117, 61);
+        const Groups groups{{3, {P(175, 61)}}, {9, {P(130, 61)}}};
+        battle->set_pattern(3, {9}, {P(175, 61)}, obs(1, camera, groups));
+        REQUIRE(battle.start(1));
+        // 몬스터 중심은 프레임 (840,360) = 데스크톱 (1260,540). 아군 기준점이 오른쪽에 있으면 오른쪽으로 100px 당긴다.
+        // 200px 보정은 맵 중앙(117,61 = 화면 640)에서 멈추므로 기준점이 몬스터 왼쪽이 되어 왼쪽으로 당긴다.
+        const auto sequence = battle.next(obs(2, camera, groups), 2, actor_at(840, 360));
+        REQUIRE(sequence);
+        CHECK((*sequence)[0] == json{{"goto", {{"x", expected_x}, {"y", 540}}}});
+        INFO("shift " << shift);
+        CHECK(battle->last_aim["own_reference"][0].get<double>() == Approx(std::max(117.0, 175.0 - shift)));
     }
 }

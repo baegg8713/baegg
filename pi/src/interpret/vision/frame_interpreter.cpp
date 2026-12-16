@@ -67,7 +67,7 @@ void FrameInterpreter::stop() {
 void FrameInterpreter::on_policy(const msg::FramePolicy& policy) {
     std::lock_guard lock(mutex_);
     if (policy_ && policy_->policy_id == policy.policy_id) return;  // (앱으로서 설명) 같은 조건이면 무시. policy_id 는 판단 계층이 조건이 바뀔 때만 올리는 세대 번호
-    policy_ = Policy{policy.policy_id, policy.key, policy.mode};
+    policy_ = Policy{policy.policy_id, policy.key, policy.mode, policy.hp_center_offset};
     // 이전 조건으로 요청한 대기 프레임은 해석할 가치가 없다(Python 은 작업 스레드가 꺼낸 뒤 버린다. 결과는 같다).
     pending_.reset();
 }
@@ -135,7 +135,7 @@ msg::FrameReading FrameInterpreter::interpret(const msg::FrameReceived& frame, c
     // 판독 모드가 있고, JPEG 가 있으며, 거상 창 프레임(GSC1)일 때만 판독한다. 바탕화면 프레임은 보여 주기만 한다.
     if (policy.mode != msg::ReadingMode::None && frame.jpeg && !frame.jpeg->empty() && frame.game_visible) {
         try {
-            auto analysis = analyzer_(*frame.jpeg, policy.mode);  // (언어/문법 설명) frame.jpeg 는 shared_ptr<const vector<uint8_t>>(msg::Bytes). * 로 벡터를 꺼내 복사 없이 참조로 넘긴다
+            auto analysis = analyzer_(*frame.jpeg, policy.mode, policy.hp_center_offset);  // (언어/문법 설명) frame.jpeg 는 shared_ptr<const vector<uint8_t>>(msg::Bytes). * 로 벡터를 꺼내 복사 없이 참조로 넘긴다
             reading.detail = analysis.detail;
             reading.portraits = analysis.portraits;
             reading.direction = analysis.direction;

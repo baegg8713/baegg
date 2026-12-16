@@ -81,12 +81,17 @@ extern const PlayfieldBounds kPlayfield;
 /*
  * (앱으로서 설명) 미니맵의 한 점(적 부대 위치)을 지금 화면(프레임)의 어디쯤인지로 옮깁니다. 미니맵의 흰 사각형은
  *   현재 보고 있는 시야이고 그 중심(camera)이 프레임 중심(640,360)에 대응합니다.
- * (개발지식을 위한 설명) 선형 변환: frame = 프레임중심 + (point - camera) × 배율(kViewportScale).
+ * (개발지식을 위한 설명) 선형 변환: frame = 프레임중심 + (point - camera) × 배율(설정 viewport_scale_x·y).
  *   역변환은 visible_enemy_group 안에서 화면 → 미니맵 방향으로 씁니다.
  */
 // project_target 은 미니맵 점을 현재 시야(흰 사각형 중심 camera) 기준 프레임 좌표로 옮깁니다.
-// 화면 밖 대상도 어느 쪽 화살표를 누를지 정하려면 위치를 예측해야 해서 둡니다. 결과는 프레임 범위를 벗어날 수 있다.
-msg::PointF project_target(const msg::PointF& camera, const msg::PointF& point);
+// 조준 기준점(아군)과 화면 밖 대상의 위치를 프레임에서 다루려고 둡니다. 결과는 프레임 범위를 벗어날 수 있다.
+// scale 은 미니맵 1px 의 프레임 px(설정 viewport_scale_x·y)다. 전투마다 비율이 달라 상수로 두지 않는다.
+msg::PointF project_target(const msg::PointF& camera, const msg::PointF& point, const msg::PointF& scale);
+
+// toward 는 from 에서 to 쪽으로 distance 만큼 옮긴 점입니다(to 를 넘지 않는다).
+// 아군 기준점을 맵 중앙 쪽으로 정해진 거리만큼 보정하는 데 쓴다. 거리가 0 이하이면 from 그대로다.
+msg::PointF toward(const msg::PointF& from, const msg::PointF& to, double distance);
 
 // desktop_cursor 는 프레임 좌표를 데스크톱 정수 좌표로 늘립니다(round(pixel × 1920 / 1280)).
 // HID 마우스와 같은 단위로 진단 기록을 남기려고 둡니다.
@@ -109,7 +114,7 @@ msg::PointF mean_point(const std::vector<msg::PointF>& points);
  *   center(화면 좌표)는 조준점 계산에, position(미니맵 좌표)은 부대 추적 갱신에 씁니다.
  */
 // ScreenGroup 은 대상 부대로 묶인 화면 체력바의 요약입니다(battle_vision.ScreenGroup).
-// center 는 발밑점 평균(프레임 px), position 은 그 점들의 미니맵 평균, association_error 는 미니맵 px 평균 오차다.
+// center 는 몬스터 중심(anchor) 평균(프레임 px), position 은 그 점들의 미니맵 평균, association_error 는 미니맵 px 평균 오차다.
 struct ScreenGroup {
     msg::PointF center;
     msg::PointF position;
@@ -126,9 +131,9 @@ struct ScreenGroup {
  */
 // visible_enemy_group 은 화면 체력바 중 대상 부대(group_points)에 속하는 것만 골라 요약합니다(없으면 비어 있음).
 // 화면에 내 부대·다른 부대 체력바도 보이므로 미니맵 점과의 거리로 소속을 가려야 엉뚱한 부대를 치지 않는다.
-// camera 는 흰 사각형 중심(미니맵 px), excluded 는 내 부대·다른 부대 점이다.
+// camera 는 흰 사각형 중심(미니맵 px), excluded 는 내 부대·다른 부대 점, scale 은 project_target 과 같은 배율이다.
 std::optional<ScreenGroup> visible_enemy_group(const std::optional<msg::BattleScene>& scene, const msg::PointF& camera,
                                                const std::vector<msg::PointF>& group_points,
-                                               const std::vector<msg::PointF>& excluded);
+                                               const std::vector<msg::PointF>& excluded, const msg::PointF& scale);
 
 }  // namespace pi::decide

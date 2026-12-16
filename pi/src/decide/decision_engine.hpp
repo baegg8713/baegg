@@ -52,6 +52,10 @@ namespace pi::decide {
 // Tab 이 미니맵 대비를 바꾸기 전에 찍힌 프레임으로 패턴을 읽으면 못 읽거나 잘못 읽어 퇴각한다.
 inline constexpr double kLoginTabSettleSeconds = 0.3;
 
+// kPatternUnreadSeconds 는 전투 시작 미니맵을 이 시간(초) 동안 계속 못 읽으면 Tab 을 누르고, Tab 뒤에도 못 읽으면 퇴각하는 기준입니다.
+// 미니맵 대비가 낮으면(Tab 꺼짐) 흰 사각형을 못 찾는다. 전투 진입 직후 화면 전환 중의 몇 장 때문에 Tab 을 누르지 않도록 여유를 둔다.
+inline constexpr double kPatternUnreadSeconds = 1.5;
+
 // kPendingInputMaxSeconds 는 선점 입력이 앞 입력의 취소를 기다릴 수 있는 최대 시간(초)입니다.
 // 취소는 보통 수십 ms 안에 끝난다. 그보다 오래 걸려 화면이 바뀐 뒤 늦게 실행되는 일이 없게 넘으면 버리고 다시 판단하게 한다.
 inline constexpr double kPendingInputMaxSeconds = 1.0;
@@ -172,7 +176,9 @@ private:
     void cancel_corner();
     // run_sequence 는 검사(check_run)를 거쳐 수동 칸의 입력을 요청하고 제출 id 를 돌려줍니다.
     // 낮은 우선순위 입력이 실행 중이면 그것을 취소하고 이어서 실행하고, 같거나 높은 입력이 있으면 DecisionError 다.
-    std::int64_t run_sequence(const nlohmann::json& steps, common::InputKind kind, bool allow_during_hunt = false);
+    // log_start 가 false 면 '시퀀스 실행 시작' 로그를 남기지 않는다(휴대폰 조이스틱처럼 잦은 입력이 로그를 덮지 않게).
+    std::int64_t run_sequence(const nlohmann::json& steps, common::InputKind kind, bool allow_during_hunt = false,
+                              bool log_start = true);
     // request_input 은 우선순위에 따라 입력을 바로 제출하거나, 낮은 입력을 취소한 뒤 실행하도록 대기 칸에 둡니다.
     // HID 는 한 번에 하나만 실행하고 실행 중 제출은 busy 로 버려지므로, 겹침을 엔진에서 미리 풀어 높은 입력이 무시되지 않게 한다.
     // 받으면 제출 id, 받을 수 없으면(같거나 높은 입력이 있음) 비어 있다. 사냥이 아닌 입력은 수동 칸에도 기록한다.
@@ -262,6 +268,21 @@ private:
     VideoPolicy video_;
     BattleTraceRecorder trace_;
     std::unique_ptr<BattleCamera> battle_camera_;
+    // 이전 전투에서 배운 화살표 속도(미니맵 px/ms). 흰 사각형 크기가 고정이라 전투가 바뀌어도 같은 값이어서,
+    // 새 전투의 첫 이동부터 거리만큼 한 번에 누르도록 넘겨준다.
+    decltype(BattleCamera::rates) camera_rates_;
+    // keep_camera_rates 는 지금 전투의 화살표 속도를 다음 전투용으로 보관합니다.
+    // 전투 계획을 버리거나 바꾸기 직전에 불러, 배운 속도가 계획과 함께 사라지지 않게 한다.
+    void keep_camera_rates();
+    // check_pattern_unread 는 전투 시작 미니맵을 계속 못 읽는지 보고 Tab 요청이나 퇴각 사유를 정합니다.
+    // 미니맵 대비가 낮아(Tab 꺼짐) 배치를 못 읽는 전투가 6초 정체 감시까지 아무것도 못 하고 기다리지 않게 한다.
+    void check_pattern_unread(BattleCamera& plan, const msg::FrameReading& frame);
+    // 전투 시작 미니맵을 못 읽기 시작한 프레임 시각(요청 시각)과, 판독 실패로 Tab 을 이미 누른 전투.
+    // 못 읽으면 Tab → 다시 판독 → 그래도 못 읽으면 퇴각한다(Tab 은 전투마다 한 번).
+    std::optional<double> pattern_unread_since_;
+    std::int64_t pattern_unread_frame_ = 0;
+    std::optional<BattleKey> pattern_tab_key_;
+    bool pattern_tab_requested_ = false;  // 대기 중인 Tab 이 접속 후 Tab 이 아니라 판독 실패 재시도다(로그 문구용)
     std::map<std::int64_t, BattleSubmission> battle_submissions_;  // (언어/문법 설명) std::map: 키 순으로 정렬된 연관 컨테이너(레드블랙 트리). 제출 id 로 진단 연결 정보를 찾는다.
     std::vector<Deferred> deferred_;
 

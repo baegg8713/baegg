@@ -48,7 +48,7 @@
 | `std::optional<T>` | "값이 없을 수도 있음". `nullopt`, `value_or`, `has_value` | `decide/targeting.cpp`, `adapters/capture/frame_parse.*`, `state/character_state.hpp`(`optional<bool>`) |
 | `std::variant<A,B,...>` + `std::get_if` / `holds_alternative` / `std::visit` | 여러 타입 중 하나(합 타입). 사건 종류 표현 | `messages/packet.hpp` `Decoded`, `state/world.cpp`, `ui/inbox.hpp` `InboxItem` |
 | `std::span` | 배열 일부를 복사 없이 가리킴 | `interpret/packet/bytes.hpp` |
-| `std::tuple`, `std::pair` | 여러 값 묶기. tuple 끼리 `<` 는 사전식 비교 | `decide/battle_camera.cpp` `plan_approach`, `interpret/vision/minimap.cpp` |
+| `std::tuple`, `std::pair` | 여러 값 묶기. tuple 끼리 `<` 는 사전식 비교 | `decide/battle_camera.cpp` `set_pattern`, `interpret/vision/minimap.cpp` |
 | `std::function` | 아무 호출 가능한 것을 담는 함수 객체 | `bus/bus.hpp` `subscribe`, `decide/trace_recorder.hpp` |
 | `std::shared_ptr`, `std::unique_ptr`, `make_shared` | 공유 소유 / 단독 소유 스마트 포인터 | `messages/common.hpp` `Bytes`, `app/app.hpp` |
 | `unique_ptr<T, 삭제자>` | C 라이브러리 자원을 사용자 삭제자로 해제 | `adapters/hid/bluez_transport.cpp` `Variant` |

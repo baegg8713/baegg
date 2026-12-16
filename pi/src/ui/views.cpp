@@ -366,7 +366,7 @@ void draw_mobile_tab(UiModel& model) {
 // draw_battle_tab 은 전투 탭(전투 입력 설정·최소 포만감·수동 상태 버튼)입니다.
 /*
  * (앱으로서 설명) 전투 탭. 전투(게임의 턴/실시간 전투 화면)에서 자동으로 할 입력을 정한다:
- *   시작 시퀀스, 대상별 '앞쪽 거리'(조준점을 적 부대에서 내 쪽으로 당길 px)와 '화살표 1회(ms)'(시점 이동 키 누름 시간),
+ *   시작 시퀀스, 대상별 '앞쪽 거리'(조준점을 적 부대에서 내 쪽으로 당길 px)와 '속도 측정 화살표(ms)'(이동 속도를 모를 때 한 번 누르는 시간),
  *   대상별 공격·시점 복귀 시퀀스, 퇴각 3단계(메뉴 열기/선택/확인)와 단계 간격.
  *   아래 '최소 포만감'은 자동 사냥 켜기 때 함께 보내는 값이고, 귓속말/사망 버튼은 사람이 상태를 표시하는 토글이다.
  * (언어/문법 설명) auto& fields : 참조로 받아 InputText 가 model.battle_targets 의 원소를 직접 고치게 한다(auto 만 쓰면 복사본을 고친다).
@@ -385,14 +385,23 @@ void draw_battle_tab(UiModel& model) {
         }
         if (ImGui::Button("전투 시작 시퀀스 2")) model.open_battle_edit("전투 시작 시퀀스 2", "/start");
         ImGui::SetNextItemWidth(80);
-        ImGui::InputText("HP바 아래 거리 (노트북 px)", &model.hp_offset_text);
+        ImGui::InputText("HP바 아래 몬스터 중심 (노트북 px)", &model.hp_offset_text);
+        ImGui::SetNextItemWidth(80);
+        ImGui::InputText("##scale_x", &model.scale_x_text);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(80);
+        ImGui::InputText("미니맵 1px → 화면 px (가로·세로)", &model.scale_y_text);
+        ImGui::SetNextItemWidth(80);
+        ImGui::InputText("흰 사각형 안쪽 여유 (%)", &model.view_margin_text);
+        ImGui::SetNextItemWidth(80);
+        ImGui::InputText("아군 위치 맵 중앙 보정 (미니맵 px)", &model.ally_center_text);
         if (ImGui::BeginTable("battle_inputs", 5, ImGuiTableFlags_SizingFixedFit)) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
             ImGui::TableNextColumn();
             ImGui::TextUnformatted("앞쪽 거리 (노트북 px)");
             ImGui::TableNextColumn();
-            ImGui::TextUnformatted("화살표 1회 (ms)");
+            ImGui::TextUnformatted("속도 측정 화살표 (ms)");
             for (int i = 0; i < static_cast<int>(model.battle_targets.size()); i++) {
                 auto& fields = model.battle_targets[static_cast<std::size_t>(i)];
                 std::string label = std::to_string(i + 1) + "번째 대상";

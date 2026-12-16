@@ -185,13 +185,13 @@ msg::RetreatOverlay detect_retreat_overlay(const cv::Mat& frame) {
  * (언어/문법 설명) cv::Mat(1, n, CV_8U, ptr) 은 기존 메모리를 감싸는 "복사 없는" 1×n 행렬입니다. OpenCV API 가 non-const 포인터를 받아서
  *   const_cast 로 const 를 떼지만, imdecode 는 입력을 읽기만 하므로 안전합니다.
  */
-FrameAnalysis classify_battle_frame(const std::vector<std::uint8_t>& jpeg, msg::ReadingMode mode) {
+FrameAnalysis classify_battle_frame(const std::vector<std::uint8_t>& jpeg, msg::ReadingMode mode, double hp_center_offset) {
     cv::Mat frame;
     if (!jpeg.empty()) {
         frame = cv::imdecode(cv::Mat(1, static_cast<int>(jpeg.size()), CV_8U, const_cast<std::uint8_t*>(jpeg.data())),
                              cv::IMREAD_COLOR);  // (언어/문법 설명) IMREAD_COLOR: 항상 3채널 BGR 로 디코드
     }
-    return classify_decoded(frame, mode);
+    return classify_decoded(frame, mode, hp_center_offset);
 }
 
 /*
@@ -203,7 +203,7 @@ FrameAnalysis classify_battle_frame(const std::vector<std::uint8_t>& jpeg, msg::
  * (언어/문법 설명) .clone() 은 픽셀까지 복사하는 깊은 복사입니다. 이후 판독이 ROI 를 연속 메모리로 다루고 원본 frame 과 분리하려고 씁니다.
  *   std::move(camera) 는 camera 의 내용을 result.camera 로 "옮겨" 복사 비용을 줄입니다(이후 camera 는 쓰지 않는다).
  */
-FrameAnalysis classify_decoded(const cv::Mat& frame, msg::ReadingMode mode) {
+FrameAnalysis classify_decoded(const cv::Mat& frame, msg::ReadingMode mode, double hp_center_offset) {
     FrameAnalysis result;
     if (mode == msg::ReadingMode::Portraits && !frame.empty()) {
         cv::Mat view;
@@ -231,7 +231,7 @@ FrameAnalysis classify_decoded(const cv::Mat& frame, msg::ReadingMode mode) {
             result.detail = retreat_text(result.retreat);
             return result;
         }
-        result.scene = observe_battle_scene(frame);
+        result.scene = observe_battle_scene(frame, hp_center_offset);
         // Python 은 center 튜플의 참거짓을 보는데, 튜플은 비어 있지 않아 center 가 있으면 항상 참이다.
         result.detail = result.camera->center ? "미니맵 추적 중" : "흰 사각형 미검출";  // (언어/문법 설명) optional 의 -> 는 안의 값 멤버에 접근. center 자체도 optional 이라 bool 로 "있음" 을 검사한다
         return result;

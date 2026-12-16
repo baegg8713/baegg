@@ -92,6 +92,18 @@ std::vector<CompiledStep> validate_sequence(const Json& sequence, int width = kD
 // parse_combo 는 'ctrl+shift+a' 같은 조합 문자열을 KeyCombo 로 바꿉니다. 모르는 키면 SequenceError.
 KeyCombo parse_combo(const std::string& text);
 
+// TypingPlan 은 typing_steps 의 결과입니다(보낼 시퀀스와, 다 친 뒤 노트북 입력 모드가 한글인지).
+// 호출자(휴대폰 패널)가 노트북 입력 모드 추정값을 이어서 쓰도록 끝난 모드를 함께 돌려준다.
+struct TypingPlan {
+    Json steps;
+    bool korean = false;
+};
+
+// typing_steps 는 문자열을 지금 노트북 입력 모드(korean)에서 그대로 찍히도록 keyboard_string 단계로 나누고,
+// 한글·영문 글자가 바뀌는 곳에만 한/영(hangul) 키를 끼웁니다. 비어 있으면 SequenceError.
+// HID 는 글자가 아니라 키 위치를 보내서, 노트북 IME 가 한글 모드면 'g' 가 'ㅎ' 으로 바뀐다. 숫자·기호는 두 모드에서 같아 모드를 바꾸지 않는다.
+TypingPlan typing_steps(const std::string& text, bool korean, int interval_ms);
+
 // needs_mouse·needs_keyboard 는 시퀀스가 마우스·키보드 보고서를 쓰는지 돌려줍니다.
 // 쓰는 쪽의 BLE 구독만 요구하려고 존재합니다(Python run_sequence).
 bool needs_mouse(const std::vector<CompiledStep>& steps);

@@ -1,10 +1,10 @@
 /*
  * [파일 개요] src/interpret/vision/battle_scene.cpp
  * (앱으로서 설명) 전투 화면에서 적 체력바를 찾는 판독(observe_battle_scene)의 구현입니다.
- *   판독 스레드(FrameInterpreter::run)에서 Camera 모드일 때 classify_battle_frame 이 부릅니다. 결과 bars[].foot 는
+ *   판독 스레드(FrameInterpreter::run)에서 Camera 모드일 때 classify_battle_frame 이 부릅니다. 결과 bars[].anchor(몬스터 중심) 는
  *   판단 계층(decide/battle_camera.cpp)이 미니맵 부대 점과 대조해 "지금 조준할 적" 을 고르는 데 씁니다.
  *   처리 순서: 중앙 배너 확인 → 전투 영역(playfield) 자르기 → HSV 붉은색 마스크 → 막대 모양 거르기 → 아래 파란 띠 확인
- *   → 띠로 원래 너비 복원 → 발밑점 계산.
+ *   → 띠로 원래 너비 복원 → 몬스터 중심(바 가운데 x, 설정 거리 아래 y) 계산.
  * (개발지식을 위한 설명) 하나의 단서(붉은색)만으로는 오탐이 많아 "두 번째 독립 단서(파란 띠)" 로 교차 확인하는 것이 핵심 설계입니다.
  *   수치(색 범위, 크기, 비율)는 실제 캡처로 맞춘 경험값이며 BATTLE_VISION.md §6 에 정리돼 있습니다.
  * (언어/문법 설명) 익명 namespace(namespace { ... })에 둔 함수는 이 .cpp 안에서만 보입니다(내부 연결, C 의 static 함수와 같은 효과).
@@ -13,7 +13,7 @@
 #include "interpret/vision/battle_scene.hpp"
 
 #include <algorithm>
-#include <cmath>    // (언어/문법 설명) std::nearbyint, std::abs
+#include <cmath>    // (언어/문법 설명) std::abs
 #include <cstdint>  // (언어/문법 설명) std::uint8_t 같은 고정 폭 정수 타입
 #include <vector>
 
@@ -26,8 +26,8 @@ namespace pi::interpret::vision {
 namespace {  // (언어/문법 설명) 익명 namespace: 아래 함수들은 다른 파일에서 보이지 않는다
 
 // in_playfield 는 frame 좌표가 전투 영역 안(오른쪽·아래 배타)인지 돌려줍니다.
-// UI 패널 위의 발밑점을 대상으로 삼으면 조준 클릭이 UI 를 누르므로 판독 단계에서 거른다.
-bool in_playfield(int x, int y) {
+// UI 패널 위의 몬스터 중심을 대상으로 삼으면 조준 클릭이 UI 를 누르므로 판독 단계에서 거른다.
+bool in_playfield(double x, double y) {
     return common::kPlayfieldLeft <= x && x < common::kPlayfieldRight && common::kPlayfieldTop <= y &&
            y < common::kPlayfieldBottom;
 }
@@ -70,7 +70,7 @@ bool center_banner(const cv::Mat& frame) {
  *   4) 연결 성분 + 통계: 붙어 있는 흰 픽셀 덩어리마다 외접 사각형과 면적을 얻어 모양으로 거릅니다.
  * (언어/문법 설명) stats.at<int>(i, cv::CC_STAT_LEFT) 는 i 번째 성분의 통계 행렬 값을 int 로 읽습니다. 라벨 0 은 배경이라 i=1 부터 돕니다.
  */
-msg::BattleScene observe_battle_scene(const cv::Mat& frame) {
+msg::BattleScene observe_battle_scene(const cv::Mat& frame, double center_offset) {
     msg::BattleScene scene;
     if (center_banner(frame)) {
         scene.center_overlay = true;  // (앱으로서 설명) 판단 계층은 이 플래그를 보면 공격을 미룬다
@@ -144,11 +144,10 @@ msg::BattleScene observe_battle_scene(const cv::Mat& frame) {
         if (width < 37) continue;
         x += left;  // (개발지식을 위한 설명) ROI 기준 좌표를 frame 전체 좌표로 되돌린다
         y += top;
-        // 발밑점은 바 아래에 있다. 바 크기가 두 종류라 아래 거리를 바 너비에 비례(×1.16)시켜 둘 다 맞춘다(Python round = 짝수 반올림).
-        const int foot_x = x + width / 2;  // (언어/문법 설명) 정수 나눗셈은 소수점 아래를 버린다(양수일 때 내림)
-        const int foot_y = y + h + static_cast<int>(std::nearbyint(width * 1.16));  // (언어/문법 설명) std::nearbyint 는 기본 반올림 모드(짝수 반올림)로 정수 값에 맞춘다. std::round(0.5 는 올림)와 다르다
-        if (in_playfield(foot_x, foot_y)) {
-            scene.bars.push_back(msg::HealthBar{x, y, width, h, msg::PointF{double(foot_x), double(foot_y)}});  // (언어/문법 설명) double(foot_x) 는 함수형 캐스트. 집합 초기화로 HealthBar 를 바로 만들어 넣는다
+        // 몬스터 중심: x 는 (띠로 복원한) HP바의 가운데, y 는 HP바 아래 끝에서 설정 거리만큼 아래다.
+        const msg::PointF anchor{x + width / 2.0, y + h + center_offset};
+        if (in_playfield(anchor.x, anchor.y)) {
+            scene.bars.push_back(msg::HealthBar{x, y, width, h, anchor});
         }
     }
     return scene;  // (언어/문법 설명) 지역 객체 반환은 복사 생략(NRVO) 또는 이동으로 처리되어 비용이 거의 없다

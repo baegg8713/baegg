@@ -85,9 +85,36 @@ build libpi_bus.a: CXX_STATIC_LIBRARY_LINKER__pi_bus_Release CMakeFiles/pi_bus.d
 
 build cmake_object_order_depends_target_pi_common: phony || .
 
+build CMakeFiles/pi_common.dir/src/common/input_settings.cpp.o: CXX_COMPILER__pi_common_unscanned_Release /home/ai-baegyounggeun/bom_builder_refactor/pi/src/common/input_settings.cpp || cmake_object_order_depends_target_pi_common
+  CONFIG = Release
+  DEP_FILE = CMakeFiles/pi_common.dir/src/common/input_settings.cpp.o.d
+  FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src
+  OBJECT_DIR = CMakeFiles/pi_common.dir
+  OBJECT_FILE_DIR = CMakeFiles/pi_common.dir/src/common
+  TARGET_SUPPORT_DIR = CMakeFiles/pi_common.dir
+
+build CMakeFiles/pi_common.dir/src/common/reconnect_settings.cpp.o: CXX_COMPILER__pi_common_unscanned_Release /home/ai-baegyounggeun/bom_builder_refactor/pi/src/common/reconnect_settings.cpp || cmake_object_order_depends_target_pi_common
+  CONFIG = Release
+  DEP_FILE = CMakeFiles/pi_common.dir/src/common/reconnect_settings.cpp.o.d
+  FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src
+  OBJECT_DIR = CMakeFiles/pi_common.dir
+  OBJECT_FILE_DIR = CMakeFiles/pi_common.dir/src/common
+  TARGET_SUPPORT_DIR = CMakeFiles/pi_common.dir
+
 build CMakeFiles/pi_common.dir/src/common/sequence.cpp.o: CXX_COMPILER__pi_common_unscanned_Release /home/ai-baegyounggeun/bom_builder_refactor/pi/src/common/sequence.cpp || cmake_object_order_depends_target_pi_common
   CONFIG = Release
   DEP_FILE = CMakeFiles/pi_common.dir/src/common/sequence.cpp.o.d
+  FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src
+  OBJECT_DIR = CMakeFiles/pi_common.dir
+  OBJECT_FILE_DIR = CMakeFiles/pi_common.dir/src/common
+  TARGET_SUPPORT_DIR = CMakeFiles/pi_common.dir
+
+build CMakeFiles/pi_common.dir/src/common/sequence_buttons.cpp.o: CXX_COMPILER__pi_common_unscanned_Release /home/ai-baegyounggeun/bom_builder_refactor/pi/src/common/sequence_buttons.cpp || cmake_object_order_depends_target_pi_common
+  CONFIG = Release
+  DEP_FILE = CMakeFiles/pi_common.dir/src/common/sequence_buttons.cpp.o.d
   FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter
   INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src
   OBJECT_DIR = CMakeFiles/pi_common.dir
@@ -102,7 +129,7 @@ build CMakeFiles/pi_common.dir/src/common/sequence.cpp.o: CXX_COMPILER__pi_commo
 #############################################
 # Link the static library libpi_common.a
 
-build libpi_common.a: CXX_STATIC_LIBRARY_LINKER__pi_common_Release CMakeFiles/pi_common.dir/src/common/sequence.cpp.o
+build libpi_common.a: CXX_STATIC_LIBRARY_LINKER__pi_common_Release CMakeFiles/pi_common.dir/src/common/input_settings.cpp.o CMakeFiles/pi_common.dir/src/common/reconnect_settings.cpp.o CMakeFiles/pi_common.dir/src/common/sequence.cpp.o CMakeFiles/pi_common.dir/src/common/sequence_buttons.cpp.o
   CONFIG = Release
   LANGUAGE_COMPILE_FLAGS = -O3 -DNDEBUG
   OBJECT_DIR = CMakeFiles/pi_common.dir
@@ -503,7 +530,16 @@ build CMakeFiles/pi_adapter_screen.dir/src/adapters/screen/screen_adapter.cpp.o:
   CONFIG = Release
   DEP_FILE = CMakeFiles/pi_adapter_screen.dir/src/adapters/screen/screen_adapter.cpp.o.d
   FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter
-  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/opencv4
+  OBJECT_DIR = CMakeFiles/pi_adapter_screen.dir
+  OBJECT_FILE_DIR = CMakeFiles/pi_adapter_screen.dir/src/adapters/screen
+  TARGET_SUPPORT_DIR = CMakeFiles/pi_adapter_screen.dir
+
+build CMakeFiles/pi_adapter_screen.dir/src/adapters/screen/shuffle_process.cpp.o: CXX_COMPILER__pi_adapter_screen_unscanned_Release /home/ai-baegyounggeun/bom_builder_refactor/pi/src/adapters/screen/shuffle_process.cpp || cmake_object_order_depends_target_pi_adapter_screen
+  CONFIG = Release
+  DEP_FILE = CMakeFiles/pi_adapter_screen.dir/src/adapters/screen/shuffle_process.cpp.o.d
+  FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/opencv4
   OBJECT_DIR = CMakeFiles/pi_adapter_screen.dir
   OBJECT_FILE_DIR = CMakeFiles/pi_adapter_screen.dir/src/adapters/screen
   TARGET_SUPPORT_DIR = CMakeFiles/pi_adapter_screen.dir
@@ -516,7 +552,7 @@ build CMakeFiles/pi_adapter_screen.dir/src/adapters/screen/screen_adapter.cpp.o:
 #############################################
 # Link the static library libpi_adapter_screen.a
 
-build libpi_adapter_screen.a: CXX_STATIC_LIBRARY_LINKER__pi_adapter_screen_Release CMakeFiles/pi_adapter_screen.dir/src/adapters/screen/screen_adapter.cpp.o || libpi_bus.a libpi_common.a
+build libpi_adapter_screen.a: CXX_STATIC_LIBRARY_LINKER__pi_adapter_screen_Release CMakeFiles/pi_adapter_screen.dir/src/adapters/screen/screen_adapter.cpp.o CMakeFiles/pi_adapter_screen.dir/src/adapters/screen/shuffle_process.cpp.o || libpi_bus.a libpi_common.a
   CONFIG = Release
   LANGUAGE_COMPILE_FLAGS = -O3 -DNDEBUG
   OBJECT_DIR = CMakeFiles/pi_adapter_screen.dir
@@ -647,7 +683,7 @@ build CMakeFiles/pi_ui.dir/src/ui/application.cpp.o: CXX_COMPILER__pi_ui_unscann
   CONFIG = Release
   DEP_FILE = CMakeFiles/pi_ui.dir/src/ui/application.cpp.o.d
   FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -D_REENTRANT
-  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb -isystem /usr/include/opencv4
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb
   OBJECT_DIR = CMakeFiles/pi_ui.dir
   OBJECT_FILE_DIR = CMakeFiles/pi_ui.dir/src/ui
   TARGET_SUPPORT_DIR = CMakeFiles/pi_ui.dir
@@ -656,7 +692,7 @@ build CMakeFiles/pi_ui.dir/src/ui/battle_inputs_check.cpp.o: CXX_COMPILER__pi_ui
   CONFIG = Release
   DEP_FILE = CMakeFiles/pi_ui.dir/src/ui/battle_inputs_check.cpp.o.d
   FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -D_REENTRANT
-  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb -isystem /usr/include/opencv4
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb
   OBJECT_DIR = CMakeFiles/pi_ui.dir
   OBJECT_FILE_DIR = CMakeFiles/pi_ui.dir/src/ui
   TARGET_SUPPORT_DIR = CMakeFiles/pi_ui.dir
@@ -665,7 +701,7 @@ build CMakeFiles/pi_ui.dir/src/ui/inbox.cpp.o: CXX_COMPILER__pi_ui_unscanned_Rel
   CONFIG = Release
   DEP_FILE = CMakeFiles/pi_ui.dir/src/ui/inbox.cpp.o.d
   FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -D_REENTRANT
-  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb -isystem /usr/include/opencv4
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb
   OBJECT_DIR = CMakeFiles/pi_ui.dir
   OBJECT_FILE_DIR = CMakeFiles/pi_ui.dir/src/ui
   TARGET_SUPPORT_DIR = CMakeFiles/pi_ui.dir
@@ -674,16 +710,7 @@ build CMakeFiles/pi_ui.dir/src/ui/model.cpp.o: CXX_COMPILER__pi_ui_unscanned_Rel
   CONFIG = Release
   DEP_FILE = CMakeFiles/pi_ui.dir/src/ui/model.cpp.o.d
   FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -D_REENTRANT
-  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb -isystem /usr/include/opencv4
-  OBJECT_DIR = CMakeFiles/pi_ui.dir
-  OBJECT_FILE_DIR = CMakeFiles/pi_ui.dir/src/ui
-  TARGET_SUPPORT_DIR = CMakeFiles/pi_ui.dir
-
-build CMakeFiles/pi_ui.dir/src/ui/preview.cpp.o: CXX_COMPILER__pi_ui_unscanned_Release /home/ai-baegyounggeun/bom_builder_refactor/pi/src/ui/preview.cpp || cmake_object_order_depends_target_pi_ui
-  CONFIG = Release
-  DEP_FILE = CMakeFiles/pi_ui.dir/src/ui/preview.cpp.o.d
-  FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -D_REENTRANT
-  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb -isystem /usr/include/opencv4
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb
   OBJECT_DIR = CMakeFiles/pi_ui.dir
   OBJECT_FILE_DIR = CMakeFiles/pi_ui.dir/src/ui
   TARGET_SUPPORT_DIR = CMakeFiles/pi_ui.dir
@@ -692,7 +719,7 @@ build CMakeFiles/pi_ui.dir/src/ui/sequence_editor_model.cpp.o: CXX_COMPILER__pi_
   CONFIG = Release
   DEP_FILE = CMakeFiles/pi_ui.dir/src/ui/sequence_editor_model.cpp.o.d
   FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -D_REENTRANT
-  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb -isystem /usr/include/opencv4
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb
   OBJECT_DIR = CMakeFiles/pi_ui.dir
   OBJECT_FILE_DIR = CMakeFiles/pi_ui.dir/src/ui
   TARGET_SUPPORT_DIR = CMakeFiles/pi_ui.dir
@@ -701,7 +728,7 @@ build CMakeFiles/pi_ui.dir/src/ui/text.cpp.o: CXX_COMPILER__pi_ui_unscanned_Rele
   CONFIG = Release
   DEP_FILE = CMakeFiles/pi_ui.dir/src/ui/text.cpp.o.d
   FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -D_REENTRANT
-  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb -isystem /usr/include/opencv4
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb
   OBJECT_DIR = CMakeFiles/pi_ui.dir
   OBJECT_FILE_DIR = CMakeFiles/pi_ui.dir/src/ui
   TARGET_SUPPORT_DIR = CMakeFiles/pi_ui.dir
@@ -710,7 +737,7 @@ build CMakeFiles/pi_ui.dir/src/ui/views.cpp.o: CXX_COMPILER__pi_ui_unscanned_Rel
   CONFIG = Release
   DEP_FILE = CMakeFiles/pi_ui.dir/src/ui/views.cpp.o.d
   FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -D_REENTRANT
-  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb -isystem /usr/include/opencv4
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb
   OBJECT_DIR = CMakeFiles/pi_ui.dir
   OBJECT_FILE_DIR = CMakeFiles/pi_ui.dir/src/ui
   TARGET_SUPPORT_DIR = CMakeFiles/pi_ui.dir
@@ -723,7 +750,7 @@ build CMakeFiles/pi_ui.dir/src/ui/views.cpp.o: CXX_COMPILER__pi_ui_unscanned_Rel
 #############################################
 # Link the static library libpi_ui.a
 
-build libpi_ui.a: CXX_STATIC_LIBRARY_LINKER__pi_ui_Release CMakeFiles/pi_ui.dir/src/ui/application.cpp.o CMakeFiles/pi_ui.dir/src/ui/battle_inputs_check.cpp.o CMakeFiles/pi_ui.dir/src/ui/inbox.cpp.o CMakeFiles/pi_ui.dir/src/ui/model.cpp.o CMakeFiles/pi_ui.dir/src/ui/preview.cpp.o CMakeFiles/pi_ui.dir/src/ui/sequence_editor_model.cpp.o CMakeFiles/pi_ui.dir/src/ui/text.cpp.o CMakeFiles/pi_ui.dir/src/ui/views.cpp.o || libpi_bus.a libpi_common.a
+build libpi_ui.a: CXX_STATIC_LIBRARY_LINKER__pi_ui_Release CMakeFiles/pi_ui.dir/src/ui/application.cpp.o CMakeFiles/pi_ui.dir/src/ui/battle_inputs_check.cpp.o CMakeFiles/pi_ui.dir/src/ui/inbox.cpp.o CMakeFiles/pi_ui.dir/src/ui/model.cpp.o CMakeFiles/pi_ui.dir/src/ui/sequence_editor_model.cpp.o CMakeFiles/pi_ui.dir/src/ui/text.cpp.o CMakeFiles/pi_ui.dir/src/ui/views.cpp.o || libpi_bus.a libpi_common.a
   CONFIG = Release
   LANGUAGE_COMPILE_FLAGS = -O3 -DNDEBUG
   OBJECT_DIR = CMakeFiles/pi_ui.dir
@@ -744,20 +771,50 @@ build cmake_object_order_depends_target_pi_app_core: phony || cmake_object_order
 
 build CMakeFiles/pi_app_core.dir/src/app/app.cpp.o: CXX_COMPILER__pi_app_core_unscanned_Release /home/ai-baegyounggeun/bom_builder_refactor/pi/src/app/app.cpp || cmake_object_order_depends_target_pi_app_core
   CONFIG = Release
-  DEFINES = -DPI_APP_ROOT_DEFAULT=\"/home/ai-baegyounggeun/bom_builder_refactor/pi\"
+  DEFINES = -DPI_APP_ROOT_DEFAULT=\"/home/ai-baegyounggeun/bom_builder_refactor/pi\" -DPI_MOBILE_HTTP
   DEP_FILE = CMakeFiles/pi_app_core.dir/src/app/app.cpp.o.d
-  FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -pthread
-  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/opencv4 -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6
+  FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -DCPPHTTPLIB_OPENSSL_SUPPORT -DCPPHTTPLIB_ZLIB_SUPPORT -DCPPHTTPLIB_BROTLI_SUPPORT -DCPPHTTPLIB_USE_NON_BLOCKING_GETADDRINFO -pthread
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/p11-kit-1 -isystem /usr/include/mit-krb5 -isystem /usr/include/opencv4 -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6
   OBJECT_DIR = CMakeFiles/pi_app_core.dir
   OBJECT_FILE_DIR = CMakeFiles/pi_app_core.dir/src/app
   TARGET_SUPPORT_DIR = CMakeFiles/pi_app_core.dir
 
 build CMakeFiles/pi_app_core.dir/src/app/app_options.cpp.o: CXX_COMPILER__pi_app_core_unscanned_Release /home/ai-baegyounggeun/bom_builder_refactor/pi/src/app/app_options.cpp || cmake_object_order_depends_target_pi_app_core
   CONFIG = Release
-  DEFINES = -DPI_APP_ROOT_DEFAULT=\"/home/ai-baegyounggeun/bom_builder_refactor/pi\"
+  DEFINES = -DPI_APP_ROOT_DEFAULT=\"/home/ai-baegyounggeun/bom_builder_refactor/pi\" -DPI_MOBILE_HTTP
   DEP_FILE = CMakeFiles/pi_app_core.dir/src/app/app_options.cpp.o.d
-  FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -pthread
-  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/opencv4 -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6
+  FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -DCPPHTTPLIB_OPENSSL_SUPPORT -DCPPHTTPLIB_ZLIB_SUPPORT -DCPPHTTPLIB_BROTLI_SUPPORT -DCPPHTTPLIB_USE_NON_BLOCKING_GETADDRINFO -pthread
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/p11-kit-1 -isystem /usr/include/mit-krb5 -isystem /usr/include/opencv4 -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6
+  OBJECT_DIR = CMakeFiles/pi_app_core.dir
+  OBJECT_FILE_DIR = CMakeFiles/pi_app_core.dir/src/app
+  TARGET_SUPPORT_DIR = CMakeFiles/pi_app_core.dir
+
+build CMakeFiles/pi_app_core.dir/src/app/mobile_config.cpp.o: CXX_COMPILER__pi_app_core_unscanned_Release /home/ai-baegyounggeun/bom_builder_refactor/pi/src/app/mobile_config.cpp || cmake_object_order_depends_target_pi_app_core
+  CONFIG = Release
+  DEFINES = -DPI_APP_ROOT_DEFAULT=\"/home/ai-baegyounggeun/bom_builder_refactor/pi\" -DPI_MOBILE_HTTP
+  DEP_FILE = CMakeFiles/pi_app_core.dir/src/app/mobile_config.cpp.o.d
+  FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -DCPPHTTPLIB_OPENSSL_SUPPORT -DCPPHTTPLIB_ZLIB_SUPPORT -DCPPHTTPLIB_BROTLI_SUPPORT -DCPPHTTPLIB_USE_NON_BLOCKING_GETADDRINFO -pthread
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/p11-kit-1 -isystem /usr/include/mit-krb5 -isystem /usr/include/opencv4 -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6
+  OBJECT_DIR = CMakeFiles/pi_app_core.dir
+  OBJECT_FILE_DIR = CMakeFiles/pi_app_core.dir/src/app
+  TARGET_SUPPORT_DIR = CMakeFiles/pi_app_core.dir
+
+build CMakeFiles/pi_app_core.dir/src/app/mobile_notifier.cpp.o: CXX_COMPILER__pi_app_core_unscanned_Release /home/ai-baegyounggeun/bom_builder_refactor/pi/src/app/mobile_notifier.cpp || cmake_object_order_depends_target_pi_app_core
+  CONFIG = Release
+  DEFINES = -DPI_APP_ROOT_DEFAULT=\"/home/ai-baegyounggeun/bom_builder_refactor/pi\" -DPI_MOBILE_HTTP
+  DEP_FILE = CMakeFiles/pi_app_core.dir/src/app/mobile_notifier.cpp.o.d
+  FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -DCPPHTTPLIB_OPENSSL_SUPPORT -DCPPHTTPLIB_ZLIB_SUPPORT -DCPPHTTPLIB_BROTLI_SUPPORT -DCPPHTTPLIB_USE_NON_BLOCKING_GETADDRINFO -pthread
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/p11-kit-1 -isystem /usr/include/mit-krb5 -isystem /usr/include/opencv4 -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6
+  OBJECT_DIR = CMakeFiles/pi_app_core.dir
+  OBJECT_FILE_DIR = CMakeFiles/pi_app_core.dir/src/app
+  TARGET_SUPPORT_DIR = CMakeFiles/pi_app_core.dir
+
+build CMakeFiles/pi_app_core.dir/src/app/mobile_panel.cpp.o: CXX_COMPILER__pi_app_core_unscanned_Release /home/ai-baegyounggeun/bom_builder_refactor/pi/src/app/mobile_panel.cpp || cmake_object_order_depends_target_pi_app_core
+  CONFIG = Release
+  DEFINES = -DPI_APP_ROOT_DEFAULT=\"/home/ai-baegyounggeun/bom_builder_refactor/pi\" -DPI_MOBILE_HTTP
+  DEP_FILE = CMakeFiles/pi_app_core.dir/src/app/mobile_panel.cpp.o.d
+  FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -DCPPHTTPLIB_OPENSSL_SUPPORT -DCPPHTTPLIB_ZLIB_SUPPORT -DCPPHTTPLIB_BROTLI_SUPPORT -DCPPHTTPLIB_USE_NON_BLOCKING_GETADDRINFO -pthread
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/p11-kit-1 -isystem /usr/include/mit-krb5 -isystem /usr/include/opencv4 -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6
   OBJECT_DIR = CMakeFiles/pi_app_core.dir
   OBJECT_FILE_DIR = CMakeFiles/pi_app_core.dir/src/app
   TARGET_SUPPORT_DIR = CMakeFiles/pi_app_core.dir
@@ -770,7 +827,7 @@ build CMakeFiles/pi_app_core.dir/src/app/app_options.cpp.o: CXX_COMPILER__pi_app
 #############################################
 # Link the static library libpi_app_core.a
 
-build libpi_app_core.a: CXX_STATIC_LIBRARY_LINKER__pi_app_core_Release CMakeFiles/pi_app_core.dir/src/app/app.cpp.o CMakeFiles/pi_app_core.dir/src/app/app_options.cpp.o || libpi_adapter_capture.a libpi_adapter_hid.a libpi_adapter_screen.a libpi_adapter_storage.a libpi_bus.a libpi_common.a libpi_decide.a libpi_interpret.a libpi_state.a
+build libpi_app_core.a: CXX_STATIC_LIBRARY_LINKER__pi_app_core_Release CMakeFiles/pi_app_core.dir/src/app/app.cpp.o CMakeFiles/pi_app_core.dir/src/app/app_options.cpp.o CMakeFiles/pi_app_core.dir/src/app/mobile_config.cpp.o CMakeFiles/pi_app_core.dir/src/app/mobile_notifier.cpp.o CMakeFiles/pi_app_core.dir/src/app/mobile_panel.cpp.o || libpi_adapter_capture.a libpi_adapter_hid.a libpi_adapter_screen.a libpi_adapter_storage.a libpi_bus.a libpi_common.a libpi_decide.a libpi_interpret.a libpi_state.a
   CONFIG = Release
   LANGUAGE_COMPILE_FLAGS = -O3 -DNDEBUG
   OBJECT_DIR = CMakeFiles/pi_app_core.dir
@@ -807,12 +864,12 @@ build CMakeFiles/pi_app.dir/src/app/main.cpp.o: CXX_COMPILER__pi_app_unscanned_R
 #############################################
 # Link the executable pi_app
 
-build pi_app: CXX_EXECUTABLE_LINKER__pi_app_Release CMakeFiles/pi_app.dir/src/app/main.cpp.o | libpi_app_core.a libpi_ui.a libpi_interpret.a libpi_state.a libpi_decide.a libpi_adapter_capture.a /usr/lib/x86_64-linux-gnu/libpcap.so libpi_adapter_screen.a libpi_adapter_hid.a /usr/lib/x86_64-linux-gnu/libgio-2.0.so /usr/lib/x86_64-linux-gnu/libgobject-2.0.so /usr/lib/x86_64-linux-gnu/libglib-2.0.so libpi_adapter_storage.a libpi_bus.a libpi_common.a /usr/lib/x86_64-linux-gnu/libSDL2.so /usr/lib/x86_64-linux-gnu/libimgui.a /usr/lib/x86_64-linux-gnu/libstb.so /usr/lib/x86_64-linux-gnu/libopencv_stitching.so /usr/lib/x86_64-linux-gnu/libopencv_alphamat.so /usr/lib/x86_64-linux-gnu/libopencv_aruco.so /usr/lib/x86_64-linux-gnu/libopencv_bgsegm.so /usr/lib/x86_64-linux-gnu/libopencv_bioinspired.so /usr/lib/x86_64-linux-gnu/libopencv_ccalib.so /usr/lib/x86_64-linux-gnu/libopencv_cvv.so /usr/lib/x86_64-linux-gnu/libopencv_dnn_objdetect.so /usr/lib/x86_64-linux-gnu/libopencv_dnn_superres.so /usr/lib/x86_64-linux-gnu/libopencv_dpm.so /usr/lib/x86_64-linux-gnu/libopencv_face.so /usr/lib/x86_64-linux-gnu/libopencv_freetype.so /usr/lib/x86_64-linux-gnu/libopencv_fuzzy.so /usr/lib/x86_64-linux-gnu/libopencv_hdf.so /usr/lib/x86_64-linux-gnu/libopencv_hfs.so /usr/lib/x86_64-linux-gnu/libopencv_img_hash.so /usr/lib/x86_64-linux-gnu/libopencv_intensity_transform.so /usr/lib/x86_64-linux-gnu/libopencv_line_descriptor.so /usr/lib/x86_64-linux-gnu/libopencv_mcc.so /usr/lib/x86_64-linux-gnu/libopencv_quality.so /usr/lib/x86_64-linux-gnu/libopencv_rapid.so /usr/lib/x86_64-linux-gnu/libopencv_reg.so /usr/lib/x86_64-linux-gnu/libopencv_rgbd.so /usr/lib/x86_64-linux-gnu/libopencv_saliency.so /usr/lib/x86_64-linux-gnu/libopencv_shape.so /usr/lib/x86_64-linux-gnu/libopencv_signal.so /usr/lib/x86_64-linux-gnu/libopencv_stereo.so /usr/lib/x86_64-linux-gnu/libopencv_structured_light.so /usr/lib/x86_64-linux-gnu/libopencv_phase_unwrapping.so /usr/lib/x86_64-linux-gnu/libopencv_superres.so /usr/lib/x86_64-linux-gnu/libopencv_optflow.so /usr/lib/x86_64-linux-gnu/libopencv_surface_matching.so /usr/lib/x86_64-linux-gnu/libopencv_tracking.so /usr/lib/x86_64-linux-gnu/libopencv_highgui.so /usr/lib/x86_64-linux-gnu/libopencv_datasets.so /usr/lib/x86_64-linux-gnu/libopencv_text.so /usr/lib/x86_64-linux-gnu/libopencv_plot.so /usr/lib/x86_64-linux-gnu/libopencv_ml.so /usr/lib/x86_64-linux-gnu/libopencv_videostab.so /usr/lib/x86_64-linux-gnu/libopencv_videoio.so /usr/lib/x86_64-linux-gnu/libopencv_viz.so /usr/lib/x86_64-linux-gnu/libopencv_wechat_qrcode.so /usr/lib/x86_64-linux-gnu/libopencv_ximgproc.so /usr/lib/x86_64-linux-gnu/libopencv_video.so /usr/lib/x86_64-linux-gnu/libopencv_xobjdetect.so /usr/lib/x86_64-linux-gnu/libopencv_objdetect.so /usr/lib/x86_64-linux-gnu/libopencv_calib3d.so /usr/lib/x86_64-linux-gnu/libopencv_imgcodecs.so /usr/lib/x86_64-linux-gnu/libopencv_features2d.so /usr/lib/x86_64-linux-gnu/libopencv_dnn.so /usr/lib/x86_64-linux-gnu/libopencv_flann.so /usr/lib/x86_64-linux-gnu/libopencv_xphoto.so /usr/lib/x86_64-linux-gnu/libopencv_photo.so /usr/lib/x86_64-linux-gnu/libopencv_imgproc.so /usr/lib/x86_64-linux-gnu/libopencv_core.so /usr/lib/x86_64-linux-gnu/libGL.so || libpi_adapter_capture.a libpi_adapter_hid.a libpi_adapter_screen.a libpi_adapter_storage.a libpi_app_core.a libpi_bus.a libpi_common.a libpi_decide.a libpi_interpret.a libpi_state.a libpi_ui.a
+build pi_app: CXX_EXECUTABLE_LINKER__pi_app_Release CMakeFiles/pi_app.dir/src/app/main.cpp.o | libpi_app_core.a libpi_ui.a /usr/lib/x86_64-linux-gnu/libcpp-httplib.so /usr/lib/x86_64-linux-gnu/libcurl.so libpi_interpret.a libpi_state.a libpi_decide.a libpi_adapter_capture.a /usr/lib/x86_64-linux-gnu/libpcap.so libpi_adapter_screen.a libpi_adapter_hid.a /usr/lib/x86_64-linux-gnu/libgio-2.0.so /usr/lib/x86_64-linux-gnu/libgobject-2.0.so /usr/lib/x86_64-linux-gnu/libglib-2.0.so libpi_adapter_storage.a /usr/lib/x86_64-linux-gnu/libopencv_stitching.so /usr/lib/x86_64-linux-gnu/libopencv_alphamat.so /usr/lib/x86_64-linux-gnu/libopencv_aruco.so /usr/lib/x86_64-linux-gnu/libopencv_bgsegm.so /usr/lib/x86_64-linux-gnu/libopencv_bioinspired.so /usr/lib/x86_64-linux-gnu/libopencv_ccalib.so /usr/lib/x86_64-linux-gnu/libopencv_cvv.so /usr/lib/x86_64-linux-gnu/libopencv_dnn_objdetect.so /usr/lib/x86_64-linux-gnu/libopencv_dnn_superres.so /usr/lib/x86_64-linux-gnu/libopencv_dpm.so /usr/lib/x86_64-linux-gnu/libopencv_face.so /usr/lib/x86_64-linux-gnu/libopencv_freetype.so /usr/lib/x86_64-linux-gnu/libopencv_fuzzy.so /usr/lib/x86_64-linux-gnu/libopencv_hdf.so /usr/lib/x86_64-linux-gnu/libopencv_hfs.so /usr/lib/x86_64-linux-gnu/libopencv_img_hash.so /usr/lib/x86_64-linux-gnu/libopencv_intensity_transform.so /usr/lib/x86_64-linux-gnu/libopencv_line_descriptor.so /usr/lib/x86_64-linux-gnu/libopencv_mcc.so /usr/lib/x86_64-linux-gnu/libopencv_quality.so /usr/lib/x86_64-linux-gnu/libopencv_rapid.so /usr/lib/x86_64-linux-gnu/libopencv_reg.so /usr/lib/x86_64-linux-gnu/libopencv_rgbd.so /usr/lib/x86_64-linux-gnu/libopencv_saliency.so /usr/lib/x86_64-linux-gnu/libopencv_shape.so /usr/lib/x86_64-linux-gnu/libopencv_signal.so /usr/lib/x86_64-linux-gnu/libopencv_stereo.so /usr/lib/x86_64-linux-gnu/libopencv_structured_light.so /usr/lib/x86_64-linux-gnu/libopencv_phase_unwrapping.so /usr/lib/x86_64-linux-gnu/libopencv_superres.so /usr/lib/x86_64-linux-gnu/libopencv_optflow.so /usr/lib/x86_64-linux-gnu/libopencv_surface_matching.so /usr/lib/x86_64-linux-gnu/libopencv_tracking.so /usr/lib/x86_64-linux-gnu/libopencv_highgui.so /usr/lib/x86_64-linux-gnu/libopencv_datasets.so /usr/lib/x86_64-linux-gnu/libopencv_text.so /usr/lib/x86_64-linux-gnu/libopencv_plot.so /usr/lib/x86_64-linux-gnu/libopencv_ml.so /usr/lib/x86_64-linux-gnu/libopencv_videostab.so /usr/lib/x86_64-linux-gnu/libopencv_videoio.so /usr/lib/x86_64-linux-gnu/libopencv_viz.so /usr/lib/x86_64-linux-gnu/libopencv_wechat_qrcode.so /usr/lib/x86_64-linux-gnu/libopencv_ximgproc.so /usr/lib/x86_64-linux-gnu/libopencv_video.so /usr/lib/x86_64-linux-gnu/libopencv_xobjdetect.so /usr/lib/x86_64-linux-gnu/libopencv_objdetect.so /usr/lib/x86_64-linux-gnu/libopencv_calib3d.so /usr/lib/x86_64-linux-gnu/libopencv_imgcodecs.so /usr/lib/x86_64-linux-gnu/libopencv_features2d.so /usr/lib/x86_64-linux-gnu/libopencv_dnn.so /usr/lib/x86_64-linux-gnu/libopencv_flann.so /usr/lib/x86_64-linux-gnu/libopencv_xphoto.so /usr/lib/x86_64-linux-gnu/libopencv_photo.so /usr/lib/x86_64-linux-gnu/libopencv_imgproc.so /usr/lib/x86_64-linux-gnu/libopencv_core.so libpi_bus.a libpi_common.a /usr/lib/x86_64-linux-gnu/libSDL2.so /usr/lib/x86_64-linux-gnu/libimgui.a /usr/lib/x86_64-linux-gnu/libstb.so /usr/lib/x86_64-linux-gnu/libGL.so || libpi_adapter_capture.a libpi_adapter_hid.a libpi_adapter_screen.a libpi_adapter_storage.a libpi_app_core.a libpi_bus.a libpi_common.a libpi_decide.a libpi_interpret.a libpi_state.a libpi_ui.a
   CONFIG = Release
   DEP_FILE = CMakeFiles/pi_app.dir/link.d
   FLAGS = -O3 -DNDEBUG
   LINK_FLAGS = -Wl,--dependency-file=CMakeFiles/pi_app.dir/link.d
-  LINK_LIBRARIES = libpi_app_core.a  libpi_ui.a  libpi_interpret.a  libpi_state.a  libpi_decide.a  libpi_adapter_capture.a  /usr/lib/x86_64-linux-gnu/libpcap.so  libpi_adapter_screen.a  libpi_adapter_hid.a  /usr/lib/x86_64-linux-gnu/libgio-2.0.so  /usr/lib/x86_64-linux-gnu/libgobject-2.0.so  /usr/lib/x86_64-linux-gnu/libglib-2.0.so  libpi_adapter_storage.a  libpi_bus.a  libpi_common.a  /usr/lib/x86_64-linux-gnu/libSDL2.so  /usr/lib/x86_64-linux-gnu/libimgui.a  /usr/lib/x86_64-linux-gnu/libstb.so  /usr/lib/x86_64-linux-gnu/libopencv_stitching.so  /usr/lib/x86_64-linux-gnu/libopencv_alphamat.so  /usr/lib/x86_64-linux-gnu/libopencv_aruco.so  /usr/lib/x86_64-linux-gnu/libopencv_bgsegm.so  /usr/lib/x86_64-linux-gnu/libopencv_bioinspired.so  /usr/lib/x86_64-linux-gnu/libopencv_ccalib.so  /usr/lib/x86_64-linux-gnu/libopencv_cvv.so  /usr/lib/x86_64-linux-gnu/libopencv_dnn_objdetect.so  /usr/lib/x86_64-linux-gnu/libopencv_dnn_superres.so  /usr/lib/x86_64-linux-gnu/libopencv_dpm.so  /usr/lib/x86_64-linux-gnu/libopencv_face.so  /usr/lib/x86_64-linux-gnu/libopencv_freetype.so  /usr/lib/x86_64-linux-gnu/libopencv_fuzzy.so  /usr/lib/x86_64-linux-gnu/libopencv_hdf.so  /usr/lib/x86_64-linux-gnu/libopencv_hfs.so  /usr/lib/x86_64-linux-gnu/libopencv_img_hash.so  /usr/lib/x86_64-linux-gnu/libopencv_intensity_transform.so  /usr/lib/x86_64-linux-gnu/libopencv_line_descriptor.so  /usr/lib/x86_64-linux-gnu/libopencv_mcc.so  /usr/lib/x86_64-linux-gnu/libopencv_quality.so  /usr/lib/x86_64-linux-gnu/libopencv_rapid.so  /usr/lib/x86_64-linux-gnu/libopencv_reg.so  /usr/lib/x86_64-linux-gnu/libopencv_rgbd.so  /usr/lib/x86_64-linux-gnu/libopencv_saliency.so  /usr/lib/x86_64-linux-gnu/libopencv_shape.so  /usr/lib/x86_64-linux-gnu/libopencv_signal.so  /usr/lib/x86_64-linux-gnu/libopencv_stereo.so  /usr/lib/x86_64-linux-gnu/libopencv_structured_light.so  /usr/lib/x86_64-linux-gnu/libopencv_phase_unwrapping.so  /usr/lib/x86_64-linux-gnu/libopencv_superres.so  /usr/lib/x86_64-linux-gnu/libopencv_optflow.so  /usr/lib/x86_64-linux-gnu/libopencv_surface_matching.so  /usr/lib/x86_64-linux-gnu/libopencv_tracking.so  /usr/lib/x86_64-linux-gnu/libopencv_highgui.so  /usr/lib/x86_64-linux-gnu/libopencv_datasets.so  /usr/lib/x86_64-linux-gnu/libopencv_text.so  /usr/lib/x86_64-linux-gnu/libopencv_plot.so  /usr/lib/x86_64-linux-gnu/libopencv_ml.so  /usr/lib/x86_64-linux-gnu/libopencv_videostab.so  /usr/lib/x86_64-linux-gnu/libopencv_videoio.so  /usr/lib/x86_64-linux-gnu/libopencv_viz.so  /usr/lib/x86_64-linux-gnu/libopencv_wechat_qrcode.so  /usr/lib/x86_64-linux-gnu/libopencv_ximgproc.so  /usr/lib/x86_64-linux-gnu/libopencv_video.so  /usr/lib/x86_64-linux-gnu/libopencv_xobjdetect.so  /usr/lib/x86_64-linux-gnu/libopencv_objdetect.so  /usr/lib/x86_64-linux-gnu/libopencv_calib3d.so  /usr/lib/x86_64-linux-gnu/libopencv_imgcodecs.so  /usr/lib/x86_64-linux-gnu/libopencv_features2d.so  /usr/lib/x86_64-linux-gnu/libopencv_dnn.so  /usr/lib/x86_64-linux-gnu/libopencv_flann.so  /usr/lib/x86_64-linux-gnu/libopencv_xphoto.so  /usr/lib/x86_64-linux-gnu/libopencv_photo.so  /usr/lib/x86_64-linux-gnu/libopencv_imgproc.so  /usr/lib/x86_64-linux-gnu/libopencv_core.so  /usr/lib/x86_64-linux-gnu/libGL.so
+  LINK_LIBRARIES = libpi_app_core.a  libpi_ui.a  /usr/lib/x86_64-linux-gnu/libcpp-httplib.so  /usr/lib/x86_64-linux-gnu/libcurl.so  libpi_interpret.a  libpi_state.a  libpi_decide.a  libpi_adapter_capture.a  /usr/lib/x86_64-linux-gnu/libpcap.so  libpi_adapter_screen.a  libpi_adapter_hid.a  /usr/lib/x86_64-linux-gnu/libgio-2.0.so  /usr/lib/x86_64-linux-gnu/libgobject-2.0.so  /usr/lib/x86_64-linux-gnu/libglib-2.0.so  libpi_adapter_storage.a  /usr/lib/x86_64-linux-gnu/libopencv_stitching.so  /usr/lib/x86_64-linux-gnu/libopencv_alphamat.so  /usr/lib/x86_64-linux-gnu/libopencv_aruco.so  /usr/lib/x86_64-linux-gnu/libopencv_bgsegm.so  /usr/lib/x86_64-linux-gnu/libopencv_bioinspired.so  /usr/lib/x86_64-linux-gnu/libopencv_ccalib.so  /usr/lib/x86_64-linux-gnu/libopencv_cvv.so  /usr/lib/x86_64-linux-gnu/libopencv_dnn_objdetect.so  /usr/lib/x86_64-linux-gnu/libopencv_dnn_superres.so  /usr/lib/x86_64-linux-gnu/libopencv_dpm.so  /usr/lib/x86_64-linux-gnu/libopencv_face.so  /usr/lib/x86_64-linux-gnu/libopencv_freetype.so  /usr/lib/x86_64-linux-gnu/libopencv_fuzzy.so  /usr/lib/x86_64-linux-gnu/libopencv_hdf.so  /usr/lib/x86_64-linux-gnu/libopencv_hfs.so  /usr/lib/x86_64-linux-gnu/libopencv_img_hash.so  /usr/lib/x86_64-linux-gnu/libopencv_intensity_transform.so  /usr/lib/x86_64-linux-gnu/libopencv_line_descriptor.so  /usr/lib/x86_64-linux-gnu/libopencv_mcc.so  /usr/lib/x86_64-linux-gnu/libopencv_quality.so  /usr/lib/x86_64-linux-gnu/libopencv_rapid.so  /usr/lib/x86_64-linux-gnu/libopencv_reg.so  /usr/lib/x86_64-linux-gnu/libopencv_rgbd.so  /usr/lib/x86_64-linux-gnu/libopencv_saliency.so  /usr/lib/x86_64-linux-gnu/libopencv_shape.so  /usr/lib/x86_64-linux-gnu/libopencv_signal.so  /usr/lib/x86_64-linux-gnu/libopencv_stereo.so  /usr/lib/x86_64-linux-gnu/libopencv_structured_light.so  /usr/lib/x86_64-linux-gnu/libopencv_phase_unwrapping.so  /usr/lib/x86_64-linux-gnu/libopencv_superres.so  /usr/lib/x86_64-linux-gnu/libopencv_optflow.so  /usr/lib/x86_64-linux-gnu/libopencv_surface_matching.so  /usr/lib/x86_64-linux-gnu/libopencv_tracking.so  /usr/lib/x86_64-linux-gnu/libopencv_highgui.so  /usr/lib/x86_64-linux-gnu/libopencv_datasets.so  /usr/lib/x86_64-linux-gnu/libopencv_text.so  /usr/lib/x86_64-linux-gnu/libopencv_plot.so  /usr/lib/x86_64-linux-gnu/libopencv_ml.so  /usr/lib/x86_64-linux-gnu/libopencv_videostab.so  /usr/lib/x86_64-linux-gnu/libopencv_videoio.so  /usr/lib/x86_64-linux-gnu/libopencv_viz.so  /usr/lib/x86_64-linux-gnu/libopencv_wechat_qrcode.so  /usr/lib/x86_64-linux-gnu/libopencv_ximgproc.so  /usr/lib/x86_64-linux-gnu/libopencv_video.so  /usr/lib/x86_64-linux-gnu/libopencv_xobjdetect.so  /usr/lib/x86_64-linux-gnu/libopencv_objdetect.so  /usr/lib/x86_64-linux-gnu/libopencv_calib3d.so  /usr/lib/x86_64-linux-gnu/libopencv_imgcodecs.so  /usr/lib/x86_64-linux-gnu/libopencv_features2d.so  /usr/lib/x86_64-linux-gnu/libopencv_dnn.so  /usr/lib/x86_64-linux-gnu/libopencv_flann.so  /usr/lib/x86_64-linux-gnu/libopencv_xphoto.so  /usr/lib/x86_64-linux-gnu/libopencv_photo.so  /usr/lib/x86_64-linux-gnu/libopencv_imgproc.so  /usr/lib/x86_64-linux-gnu/libopencv_core.so  libpi_bus.a  libpi_common.a  /usr/lib/x86_64-linux-gnu/libSDL2.so  /usr/lib/x86_64-linux-gnu/libimgui.a  /usr/lib/x86_64-linux-gnu/libstb.so  /usr/lib/x86_64-linux-gnu/libGL.so
   OBJECT_DIR = CMakeFiles/pi_app.dir
   POST_BUILD = :
   PRE_LINK = :
@@ -1087,10 +1144,40 @@ build test_bus test_bus-b12d07c_tests.cmake | ${cmake_ninja_workdir}test_bus-b12
 
 build cmake_object_order_depends_target_test_common: phony || cmake_object_order_depends_target_pi_common
 
+build CMakeFiles/test_common.dir/tests/common/test_input_settings.cpp.o: CXX_COMPILER__test_common_unscanned_Release /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/common/test_input_settings.cpp || cmake_object_order_depends_target_test_common
+  CONFIG = Release
+  DEFINES = -DPI_SOURCE_DIR=\"/home/ai-baegyounggeun/bom_builder_refactor/pi\" -DPI_TEST_DATA=\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\"
+  DEP_FILE = CMakeFiles/test_common.dir/tests/common/test_input_settings.cpp.o.d
+  FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src
+  OBJECT_DIR = CMakeFiles/test_common.dir
+  OBJECT_FILE_DIR = CMakeFiles/test_common.dir/tests/common
+  TARGET_SUPPORT_DIR = CMakeFiles/test_common.dir
+
+build CMakeFiles/test_common.dir/tests/common/test_reconnect_settings.cpp.o: CXX_COMPILER__test_common_unscanned_Release /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/common/test_reconnect_settings.cpp || cmake_object_order_depends_target_test_common
+  CONFIG = Release
+  DEFINES = -DPI_SOURCE_DIR=\"/home/ai-baegyounggeun/bom_builder_refactor/pi\" -DPI_TEST_DATA=\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\"
+  DEP_FILE = CMakeFiles/test_common.dir/tests/common/test_reconnect_settings.cpp.o.d
+  FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src
+  OBJECT_DIR = CMakeFiles/test_common.dir
+  OBJECT_FILE_DIR = CMakeFiles/test_common.dir/tests/common
+  TARGET_SUPPORT_DIR = CMakeFiles/test_common.dir
+
 build CMakeFiles/test_common.dir/tests/common/test_sequence.cpp.o: CXX_COMPILER__test_common_unscanned_Release /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/common/test_sequence.cpp || cmake_object_order_depends_target_test_common
   CONFIG = Release
   DEFINES = -DPI_SOURCE_DIR=\"/home/ai-baegyounggeun/bom_builder_refactor/pi\" -DPI_TEST_DATA=\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\"
   DEP_FILE = CMakeFiles/test_common.dir/tests/common/test_sequence.cpp.o.d
+  FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src
+  OBJECT_DIR = CMakeFiles/test_common.dir
+  OBJECT_FILE_DIR = CMakeFiles/test_common.dir/tests/common
+  TARGET_SUPPORT_DIR = CMakeFiles/test_common.dir
+
+build CMakeFiles/test_common.dir/tests/common/test_sequence_buttons.cpp.o: CXX_COMPILER__test_common_unscanned_Release /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/common/test_sequence_buttons.cpp || cmake_object_order_depends_target_test_common
+  CONFIG = Release
+  DEFINES = -DPI_SOURCE_DIR=\"/home/ai-baegyounggeun/bom_builder_refactor/pi\" -DPI_TEST_DATA=\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\"
+  DEP_FILE = CMakeFiles/test_common.dir/tests/common/test_sequence_buttons.cpp.o.d
   FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter
   INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src
   OBJECT_DIR = CMakeFiles/test_common.dir
@@ -1105,7 +1192,7 @@ build CMakeFiles/test_common.dir/tests/common/test_sequence.cpp.o: CXX_COMPILER_
 #############################################
 # Link the executable test_common
 
-build test_common test_common-b12d07c_tests.cmake | ${cmake_ninja_workdir}test_common-b12d07c_tests.cmake: CXX_EXECUTABLE_LINKER__test_common_Release CMakeFiles/test_common.dir/tests/common/test_sequence.cpp.o | libpi_common.a /usr/lib/libCatch2Main.a /usr/lib/libCatch2.a || libpi_common.a
+build test_common test_common-b12d07c_tests.cmake | ${cmake_ninja_workdir}test_common-b12d07c_tests.cmake: CXX_EXECUTABLE_LINKER__test_common_Release CMakeFiles/test_common.dir/tests/common/test_input_settings.cpp.o CMakeFiles/test_common.dir/tests/common/test_reconnect_settings.cpp.o CMakeFiles/test_common.dir/tests/common/test_sequence.cpp.o CMakeFiles/test_common.dir/tests/common/test_sequence_buttons.cpp.o | libpi_common.a /usr/lib/libCatch2Main.a /usr/lib/libCatch2.a || libpi_common.a
   CONFIG = Release
   DEP_FILE = CMakeFiles/test_common.dir/link.d
   FLAGS = -O3 -DNDEBUG
@@ -1386,7 +1473,7 @@ build CMakeFiles/test_adapters.dir/tests/adapters/capture/test_capture_adapter.c
   DEFINES = -DPI_SOURCE_DIR=\"/home/ai-baegyounggeun/bom_builder_refactor/pi\" -DPI_TEST_DATA=\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\"
   DEP_FILE = CMakeFiles/test_adapters.dir/tests/adapters/capture/test_capture_adapter.cpp.o.d
   FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -pthread
-  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6 -isystem /usr/include/opencv4
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/opencv4 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6
   OBJECT_DIR = CMakeFiles/test_adapters.dir
   OBJECT_FILE_DIR = CMakeFiles/test_adapters.dir/tests/adapters/capture
   TARGET_SUPPORT_DIR = CMakeFiles/test_adapters.dir
@@ -1396,7 +1483,7 @@ build CMakeFiles/test_adapters.dir/tests/adapters/hid/test_hid_adapter.cpp.o: CX
   DEFINES = -DPI_SOURCE_DIR=\"/home/ai-baegyounggeun/bom_builder_refactor/pi\" -DPI_TEST_DATA=\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\"
   DEP_FILE = CMakeFiles/test_adapters.dir/tests/adapters/hid/test_hid_adapter.cpp.o.d
   FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -pthread
-  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6 -isystem /usr/include/opencv4
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/opencv4 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6
   OBJECT_DIR = CMakeFiles/test_adapters.dir
   OBJECT_FILE_DIR = CMakeFiles/test_adapters.dir/tests/adapters/hid
   TARGET_SUPPORT_DIR = CMakeFiles/test_adapters.dir
@@ -1406,7 +1493,7 @@ build CMakeFiles/test_adapters.dir/tests/adapters/hid/test_hid_worker.cpp.o: CXX
   DEFINES = -DPI_SOURCE_DIR=\"/home/ai-baegyounggeun/bom_builder_refactor/pi\" -DPI_TEST_DATA=\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\"
   DEP_FILE = CMakeFiles/test_adapters.dir/tests/adapters/hid/test_hid_worker.cpp.o.d
   FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -pthread
-  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6 -isystem /usr/include/opencv4
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/opencv4 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6
   OBJECT_DIR = CMakeFiles/test_adapters.dir
   OBJECT_FILE_DIR = CMakeFiles/test_adapters.dir/tests/adapters/hid
   TARGET_SUPPORT_DIR = CMakeFiles/test_adapters.dir
@@ -1416,7 +1503,7 @@ build CMakeFiles/test_adapters.dir/tests/adapters/screen/test_screen_adapter.cpp
   DEFINES = -DPI_SOURCE_DIR=\"/home/ai-baegyounggeun/bom_builder_refactor/pi\" -DPI_TEST_DATA=\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\"
   DEP_FILE = CMakeFiles/test_adapters.dir/tests/adapters/screen/test_screen_adapter.cpp.o.d
   FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -pthread
-  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6 -isystem /usr/include/opencv4
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/opencv4 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6
   OBJECT_DIR = CMakeFiles/test_adapters.dir
   OBJECT_FILE_DIR = CMakeFiles/test_adapters.dir/tests/adapters/screen
   TARGET_SUPPORT_DIR = CMakeFiles/test_adapters.dir
@@ -1426,7 +1513,7 @@ build CMakeFiles/test_adapters.dir/tests/adapters/storage/test_storage_adapter.c
   DEFINES = -DPI_SOURCE_DIR=\"/home/ai-baegyounggeun/bom_builder_refactor/pi\" -DPI_TEST_DATA=\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\"
   DEP_FILE = CMakeFiles/test_adapters.dir/tests/adapters/storage/test_storage_adapter.cpp.o.d
   FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -pthread
-  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6 -isystem /usr/include/opencv4
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/opencv4 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6
   OBJECT_DIR = CMakeFiles/test_adapters.dir
   OBJECT_FILE_DIR = CMakeFiles/test_adapters.dir/tests/adapters/storage
   TARGET_SUPPORT_DIR = CMakeFiles/test_adapters.dir
@@ -1467,7 +1554,7 @@ build CMakeFiles/test_ui.dir/tests/ui/test_application_smoke.cpp.o: CXX_COMPILER
   DEFINES = -DPI_SOURCE_DIR=\"/home/ai-baegyounggeun/bom_builder_refactor/pi\" -DPI_TEST_DATA=\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\"
   DEP_FILE = CMakeFiles/test_ui.dir/tests/ui/test_application_smoke.cpp.o.d
   FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -D_REENTRANT
-  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb -isystem /usr/include/opencv4
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb
   OBJECT_DIR = CMakeFiles/test_ui.dir
   OBJECT_FILE_DIR = CMakeFiles/test_ui.dir/tests/ui
   TARGET_SUPPORT_DIR = CMakeFiles/test_ui.dir
@@ -1477,7 +1564,7 @@ build CMakeFiles/test_ui.dir/tests/ui/test_text_and_editor.cpp.o: CXX_COMPILER__
   DEFINES = -DPI_SOURCE_DIR=\"/home/ai-baegyounggeun/bom_builder_refactor/pi\" -DPI_TEST_DATA=\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\"
   DEP_FILE = CMakeFiles/test_ui.dir/tests/ui/test_text_and_editor.cpp.o.d
   FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -D_REENTRANT
-  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb -isystem /usr/include/opencv4
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb
   OBJECT_DIR = CMakeFiles/test_ui.dir
   OBJECT_FILE_DIR = CMakeFiles/test_ui.dir/tests/ui
   TARGET_SUPPORT_DIR = CMakeFiles/test_ui.dir
@@ -1487,7 +1574,7 @@ build CMakeFiles/test_ui.dir/tests/ui/test_ui_model.cpp.o: CXX_COMPILER__test_ui
   DEFINES = -DPI_SOURCE_DIR=\"/home/ai-baegyounggeun/bom_builder_refactor/pi\" -DPI_TEST_DATA=\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\"
   DEP_FILE = CMakeFiles/test_ui.dir/tests/ui/test_ui_model.cpp.o.d
   FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -D_REENTRANT
-  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb -isystem /usr/include/opencv4
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb
   OBJECT_DIR = CMakeFiles/test_ui.dir
   OBJECT_FILE_DIR = CMakeFiles/test_ui.dir/tests/ui
   TARGET_SUPPORT_DIR = CMakeFiles/test_ui.dir
@@ -1500,12 +1587,12 @@ build CMakeFiles/test_ui.dir/tests/ui/test_ui_model.cpp.o: CXX_COMPILER__test_ui
 #############################################
 # Link the executable test_ui
 
-build test_ui test_ui-b12d07c_tests.cmake | ${cmake_ninja_workdir}test_ui-b12d07c_tests.cmake: CXX_EXECUTABLE_LINKER__test_ui_Release CMakeFiles/test_ui.dir/tests/ui/test_application_smoke.cpp.o CMakeFiles/test_ui.dir/tests/ui/test_text_and_editor.cpp.o CMakeFiles/test_ui.dir/tests/ui/test_ui_model.cpp.o | libpi_ui.a /usr/lib/libCatch2Main.a libpi_bus.a libpi_common.a /usr/lib/x86_64-linux-gnu/libSDL2.so /usr/lib/x86_64-linux-gnu/libimgui.a /usr/lib/x86_64-linux-gnu/libstb.so /usr/lib/x86_64-linux-gnu/libopencv_stitching.so /usr/lib/x86_64-linux-gnu/libopencv_alphamat.so /usr/lib/x86_64-linux-gnu/libopencv_aruco.so /usr/lib/x86_64-linux-gnu/libopencv_bgsegm.so /usr/lib/x86_64-linux-gnu/libopencv_bioinspired.so /usr/lib/x86_64-linux-gnu/libopencv_ccalib.so /usr/lib/x86_64-linux-gnu/libopencv_cvv.so /usr/lib/x86_64-linux-gnu/libopencv_dnn_objdetect.so /usr/lib/x86_64-linux-gnu/libopencv_dnn_superres.so /usr/lib/x86_64-linux-gnu/libopencv_dpm.so /usr/lib/x86_64-linux-gnu/libopencv_face.so /usr/lib/x86_64-linux-gnu/libopencv_freetype.so /usr/lib/x86_64-linux-gnu/libopencv_fuzzy.so /usr/lib/x86_64-linux-gnu/libopencv_hdf.so /usr/lib/x86_64-linux-gnu/libopencv_hfs.so /usr/lib/x86_64-linux-gnu/libopencv_img_hash.so /usr/lib/x86_64-linux-gnu/libopencv_intensity_transform.so /usr/lib/x86_64-linux-gnu/libopencv_line_descriptor.so /usr/lib/x86_64-linux-gnu/libopencv_mcc.so /usr/lib/x86_64-linux-gnu/libopencv_quality.so /usr/lib/x86_64-linux-gnu/libopencv_rapid.so /usr/lib/x86_64-linux-gnu/libopencv_reg.so /usr/lib/x86_64-linux-gnu/libopencv_rgbd.so /usr/lib/x86_64-linux-gnu/libopencv_saliency.so /usr/lib/x86_64-linux-gnu/libopencv_shape.so /usr/lib/x86_64-linux-gnu/libopencv_signal.so /usr/lib/x86_64-linux-gnu/libopencv_stereo.so /usr/lib/x86_64-linux-gnu/libopencv_structured_light.so /usr/lib/x86_64-linux-gnu/libopencv_phase_unwrapping.so /usr/lib/x86_64-linux-gnu/libopencv_superres.so /usr/lib/x86_64-linux-gnu/libopencv_optflow.so /usr/lib/x86_64-linux-gnu/libopencv_surface_matching.so /usr/lib/x86_64-linux-gnu/libopencv_tracking.so /usr/lib/x86_64-linux-gnu/libopencv_highgui.so /usr/lib/x86_64-linux-gnu/libopencv_datasets.so /usr/lib/x86_64-linux-gnu/libopencv_text.so /usr/lib/x86_64-linux-gnu/libopencv_plot.so /usr/lib/x86_64-linux-gnu/libopencv_ml.so /usr/lib/x86_64-linux-gnu/libopencv_videostab.so /usr/lib/x86_64-linux-gnu/libopencv_videoio.so /usr/lib/x86_64-linux-gnu/libopencv_viz.so /usr/lib/x86_64-linux-gnu/libopencv_wechat_qrcode.so /usr/lib/x86_64-linux-gnu/libopencv_ximgproc.so /usr/lib/x86_64-linux-gnu/libopencv_video.so /usr/lib/x86_64-linux-gnu/libopencv_xobjdetect.so /usr/lib/x86_64-linux-gnu/libopencv_objdetect.so /usr/lib/x86_64-linux-gnu/libopencv_calib3d.so /usr/lib/x86_64-linux-gnu/libopencv_imgcodecs.so /usr/lib/x86_64-linux-gnu/libopencv_features2d.so /usr/lib/x86_64-linux-gnu/libopencv_dnn.so /usr/lib/x86_64-linux-gnu/libopencv_flann.so /usr/lib/x86_64-linux-gnu/libopencv_xphoto.so /usr/lib/x86_64-linux-gnu/libopencv_photo.so /usr/lib/x86_64-linux-gnu/libopencv_imgproc.so /usr/lib/x86_64-linux-gnu/libopencv_core.so /usr/lib/x86_64-linux-gnu/libGL.so /usr/lib/libCatch2.a || libpi_bus.a libpi_common.a libpi_ui.a
+build test_ui test_ui-b12d07c_tests.cmake | ${cmake_ninja_workdir}test_ui-b12d07c_tests.cmake: CXX_EXECUTABLE_LINKER__test_ui_Release CMakeFiles/test_ui.dir/tests/ui/test_application_smoke.cpp.o CMakeFiles/test_ui.dir/tests/ui/test_text_and_editor.cpp.o CMakeFiles/test_ui.dir/tests/ui/test_ui_model.cpp.o | libpi_ui.a /usr/lib/libCatch2Main.a libpi_bus.a libpi_common.a /usr/lib/x86_64-linux-gnu/libSDL2.so /usr/lib/x86_64-linux-gnu/libimgui.a /usr/lib/x86_64-linux-gnu/libstb.so /usr/lib/x86_64-linux-gnu/libGL.so /usr/lib/libCatch2.a || libpi_bus.a libpi_common.a libpi_ui.a
   CONFIG = Release
   DEP_FILE = CMakeFiles/test_ui.dir/link.d
   FLAGS = -O3 -DNDEBUG
   LINK_FLAGS = -Wl,--dependency-file=CMakeFiles/test_ui.dir/link.d
-  LINK_LIBRARIES = libpi_ui.a  /usr/lib/libCatch2Main.a  libpi_bus.a  libpi_common.a  /usr/lib/x86_64-linux-gnu/libSDL2.so  /usr/lib/x86_64-linux-gnu/libimgui.a  /usr/lib/x86_64-linux-gnu/libstb.so  /usr/lib/x86_64-linux-gnu/libopencv_stitching.so  /usr/lib/x86_64-linux-gnu/libopencv_alphamat.so  /usr/lib/x86_64-linux-gnu/libopencv_aruco.so  /usr/lib/x86_64-linux-gnu/libopencv_bgsegm.so  /usr/lib/x86_64-linux-gnu/libopencv_bioinspired.so  /usr/lib/x86_64-linux-gnu/libopencv_ccalib.so  /usr/lib/x86_64-linux-gnu/libopencv_cvv.so  /usr/lib/x86_64-linux-gnu/libopencv_dnn_objdetect.so  /usr/lib/x86_64-linux-gnu/libopencv_dnn_superres.so  /usr/lib/x86_64-linux-gnu/libopencv_dpm.so  /usr/lib/x86_64-linux-gnu/libopencv_face.so  /usr/lib/x86_64-linux-gnu/libopencv_freetype.so  /usr/lib/x86_64-linux-gnu/libopencv_fuzzy.so  /usr/lib/x86_64-linux-gnu/libopencv_hdf.so  /usr/lib/x86_64-linux-gnu/libopencv_hfs.so  /usr/lib/x86_64-linux-gnu/libopencv_img_hash.so  /usr/lib/x86_64-linux-gnu/libopencv_intensity_transform.so  /usr/lib/x86_64-linux-gnu/libopencv_line_descriptor.so  /usr/lib/x86_64-linux-gnu/libopencv_mcc.so  /usr/lib/x86_64-linux-gnu/libopencv_quality.so  /usr/lib/x86_64-linux-gnu/libopencv_rapid.so  /usr/lib/x86_64-linux-gnu/libopencv_reg.so  /usr/lib/x86_64-linux-gnu/libopencv_rgbd.so  /usr/lib/x86_64-linux-gnu/libopencv_saliency.so  /usr/lib/x86_64-linux-gnu/libopencv_shape.so  /usr/lib/x86_64-linux-gnu/libopencv_signal.so  /usr/lib/x86_64-linux-gnu/libopencv_stereo.so  /usr/lib/x86_64-linux-gnu/libopencv_structured_light.so  /usr/lib/x86_64-linux-gnu/libopencv_phase_unwrapping.so  /usr/lib/x86_64-linux-gnu/libopencv_superres.so  /usr/lib/x86_64-linux-gnu/libopencv_optflow.so  /usr/lib/x86_64-linux-gnu/libopencv_surface_matching.so  /usr/lib/x86_64-linux-gnu/libopencv_tracking.so  /usr/lib/x86_64-linux-gnu/libopencv_highgui.so  /usr/lib/x86_64-linux-gnu/libopencv_datasets.so  /usr/lib/x86_64-linux-gnu/libopencv_text.so  /usr/lib/x86_64-linux-gnu/libopencv_plot.so  /usr/lib/x86_64-linux-gnu/libopencv_ml.so  /usr/lib/x86_64-linux-gnu/libopencv_videostab.so  /usr/lib/x86_64-linux-gnu/libopencv_videoio.so  /usr/lib/x86_64-linux-gnu/libopencv_viz.so  /usr/lib/x86_64-linux-gnu/libopencv_wechat_qrcode.so  /usr/lib/x86_64-linux-gnu/libopencv_ximgproc.so  /usr/lib/x86_64-linux-gnu/libopencv_video.so  /usr/lib/x86_64-linux-gnu/libopencv_xobjdetect.so  /usr/lib/x86_64-linux-gnu/libopencv_objdetect.so  /usr/lib/x86_64-linux-gnu/libopencv_calib3d.so  /usr/lib/x86_64-linux-gnu/libopencv_imgcodecs.so  /usr/lib/x86_64-linux-gnu/libopencv_features2d.so  /usr/lib/x86_64-linux-gnu/libopencv_dnn.so  /usr/lib/x86_64-linux-gnu/libopencv_flann.so  /usr/lib/x86_64-linux-gnu/libopencv_xphoto.so  /usr/lib/x86_64-linux-gnu/libopencv_photo.so  /usr/lib/x86_64-linux-gnu/libopencv_imgproc.so  /usr/lib/x86_64-linux-gnu/libopencv_core.so  /usr/lib/x86_64-linux-gnu/libGL.so  /usr/lib/libCatch2.a
+  LINK_LIBRARIES = libpi_ui.a  /usr/lib/libCatch2Main.a  libpi_bus.a  libpi_common.a  /usr/lib/x86_64-linux-gnu/libSDL2.so  /usr/lib/x86_64-linux-gnu/libimgui.a  /usr/lib/x86_64-linux-gnu/libstb.so  /usr/lib/x86_64-linux-gnu/libGL.so  /usr/lib/libCatch2.a
   OBJECT_DIR = CMakeFiles/test_ui.dir
   POST_BUILD = cd /home/ai-baegyounggeun/bom_builder_refactor/pi/build && /usr/bin/cmake -D TEST_TARGET=test_ui -D TEST_EXECUTABLE=/home/ai-baegyounggeun/bom_builder_refactor/pi/build/test_ui -D TEST_EXECUTOR= -D TEST_WORKING_DIR=/home/ai-baegyounggeun/bom_builder_refactor/pi/build -D TEST_SPEC= -D TEST_EXTRA_ARGS= -D "TEST_PROPERTIES=SKIP_RETURN_CODE;4" -D TEST_PREFIX= -D TEST_SUFFIX= -D TEST_LIST=test_ui_TESTS -D TEST_REPORTER= -D TEST_OUTPUT_DIR= -D TEST_OUTPUT_PREFIX= -D TEST_OUTPUT_SUFFIX= -D TEST_DL_PATHS= -D TEST_DL_FRAMEWORK_PATHS= -D CTEST_FILE=/home/ai-baegyounggeun/bom_builder_refactor/pi/build/test_ui-b12d07c_tests.cmake -P /usr/lib/cmake/Catch2/CatchAddTests.cmake
   PRE_LINK = :
@@ -1525,9 +1612,29 @@ build cmake_object_order_depends_target_test_app: phony || cmake_object_order_de
 
 build CMakeFiles/test_app.dir/tests/app/test_app.cpp.o: CXX_COMPILER__test_app_unscanned_Release /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/app/test_app.cpp || cmake_object_order_depends_target_test_app
   CONFIG = Release
-  DEFINES = -DPI_SOURCE_DIR=\"/home/ai-baegyounggeun/bom_builder_refactor/pi\" -DPI_TEST_DATA=\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\"
+  DEFINES = -DPI_MOBILE_HTTP -DPI_SOURCE_DIR=\"/home/ai-baegyounggeun/bom_builder_refactor/pi\" -DPI_TEST_DATA=\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\"
   DEP_FILE = CMakeFiles/test_app.dir/tests/app/test_app.cpp.o.d
-  FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -pthread
+  FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -pthread -DCPPHTTPLIB_OPENSSL_SUPPORT -DCPPHTTPLIB_ZLIB_SUPPORT -DCPPHTTPLIB_BROTLI_SUPPORT -DCPPHTTPLIB_USE_NON_BLOCKING_GETADDRINFO
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/opencv4 -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6
+  OBJECT_DIR = CMakeFiles/test_app.dir
+  OBJECT_FILE_DIR = CMakeFiles/test_app.dir/tests/app
+  TARGET_SUPPORT_DIR = CMakeFiles/test_app.dir
+
+build CMakeFiles/test_app.dir/tests/app/test_mobile_config.cpp.o: CXX_COMPILER__test_app_unscanned_Release /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/app/test_mobile_config.cpp || cmake_object_order_depends_target_test_app
+  CONFIG = Release
+  DEFINES = -DPI_MOBILE_HTTP -DPI_SOURCE_DIR=\"/home/ai-baegyounggeun/bom_builder_refactor/pi\" -DPI_TEST_DATA=\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\"
+  DEP_FILE = CMakeFiles/test_app.dir/tests/app/test_mobile_config.cpp.o.d
+  FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -pthread -DCPPHTTPLIB_OPENSSL_SUPPORT -DCPPHTTPLIB_ZLIB_SUPPORT -DCPPHTTPLIB_BROTLI_SUPPORT -DCPPHTTPLIB_USE_NON_BLOCKING_GETADDRINFO
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/opencv4 -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6
+  OBJECT_DIR = CMakeFiles/test_app.dir
+  OBJECT_FILE_DIR = CMakeFiles/test_app.dir/tests/app
+  TARGET_SUPPORT_DIR = CMakeFiles/test_app.dir
+
+build CMakeFiles/test_app.dir/tests/app/test_mobile_panel.cpp.o: CXX_COMPILER__test_app_unscanned_Release /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/app/test_mobile_panel.cpp || cmake_object_order_depends_target_test_app
+  CONFIG = Release
+  DEFINES = -DPI_MOBILE_HTTP -DPI_SOURCE_DIR=\"/home/ai-baegyounggeun/bom_builder_refactor/pi\" -DPI_TEST_DATA=\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\"
+  DEP_FILE = CMakeFiles/test_app.dir/tests/app/test_mobile_panel.cpp.o.d
+  FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -pthread -DCPPHTTPLIB_OPENSSL_SUPPORT -DCPPHTTPLIB_ZLIB_SUPPORT -DCPPHTTPLIB_BROTLI_SUPPORT -DCPPHTTPLIB_USE_NON_BLOCKING_GETADDRINFO
   INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/opencv4 -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6
   OBJECT_DIR = CMakeFiles/test_app.dir
   OBJECT_FILE_DIR = CMakeFiles/test_app.dir/tests/app
@@ -1541,12 +1648,12 @@ build CMakeFiles/test_app.dir/tests/app/test_app.cpp.o: CXX_COMPILER__test_app_u
 #############################################
 # Link the executable test_app
 
-build test_app test_app-b12d07c_tests.cmake | ${cmake_ninja_workdir}test_app-b12d07c_tests.cmake: CXX_EXECUTABLE_LINKER__test_app_Release CMakeFiles/test_app.dir/tests/app/test_app.cpp.o | libpi_app_core.a /usr/lib/libCatch2Main.a libpi_interpret.a libpi_state.a libpi_decide.a libpi_adapter_capture.a /usr/lib/x86_64-linux-gnu/libpcap.so libpi_adapter_screen.a libpi_adapter_hid.a /usr/lib/x86_64-linux-gnu/libgio-2.0.so /usr/lib/x86_64-linux-gnu/libgobject-2.0.so /usr/lib/x86_64-linux-gnu/libglib-2.0.so libpi_adapter_storage.a libpi_bus.a libpi_common.a /usr/lib/x86_64-linux-gnu/libopencv_stitching.so /usr/lib/x86_64-linux-gnu/libopencv_alphamat.so /usr/lib/x86_64-linux-gnu/libopencv_aruco.so /usr/lib/x86_64-linux-gnu/libopencv_bgsegm.so /usr/lib/x86_64-linux-gnu/libopencv_bioinspired.so /usr/lib/x86_64-linux-gnu/libopencv_ccalib.so /usr/lib/x86_64-linux-gnu/libopencv_cvv.so /usr/lib/x86_64-linux-gnu/libopencv_dnn_objdetect.so /usr/lib/x86_64-linux-gnu/libopencv_dnn_superres.so /usr/lib/x86_64-linux-gnu/libopencv_dpm.so /usr/lib/x86_64-linux-gnu/libopencv_face.so /usr/lib/x86_64-linux-gnu/libopencv_freetype.so /usr/lib/x86_64-linux-gnu/libopencv_fuzzy.so /usr/lib/x86_64-linux-gnu/libopencv_hdf.so /usr/lib/x86_64-linux-gnu/libopencv_hfs.so /usr/lib/x86_64-linux-gnu/libopencv_img_hash.so /usr/lib/x86_64-linux-gnu/libopencv_intensity_transform.so /usr/lib/x86_64-linux-gnu/libopencv_line_descriptor.so /usr/lib/x86_64-linux-gnu/libopencv_mcc.so /usr/lib/x86_64-linux-gnu/libopencv_quality.so /usr/lib/x86_64-linux-gnu/libopencv_rapid.so /usr/lib/x86_64-linux-gnu/libopencv_reg.so /usr/lib/x86_64-linux-gnu/libopencv_rgbd.so /usr/lib/x86_64-linux-gnu/libopencv_saliency.so /usr/lib/x86_64-linux-gnu/libopencv_shape.so /usr/lib/x86_64-linux-gnu/libopencv_signal.so /usr/lib/x86_64-linux-gnu/libopencv_stereo.so /usr/lib/x86_64-linux-gnu/libopencv_structured_light.so /usr/lib/x86_64-linux-gnu/libopencv_phase_unwrapping.so /usr/lib/x86_64-linux-gnu/libopencv_superres.so /usr/lib/x86_64-linux-gnu/libopencv_optflow.so /usr/lib/x86_64-linux-gnu/libopencv_surface_matching.so /usr/lib/x86_64-linux-gnu/libopencv_tracking.so /usr/lib/x86_64-linux-gnu/libopencv_highgui.so /usr/lib/x86_64-linux-gnu/libopencv_datasets.so /usr/lib/x86_64-linux-gnu/libopencv_text.so /usr/lib/x86_64-linux-gnu/libopencv_plot.so /usr/lib/x86_64-linux-gnu/libopencv_ml.so /usr/lib/x86_64-linux-gnu/libopencv_videostab.so /usr/lib/x86_64-linux-gnu/libopencv_videoio.so /usr/lib/x86_64-linux-gnu/libopencv_viz.so /usr/lib/x86_64-linux-gnu/libopencv_wechat_qrcode.so /usr/lib/x86_64-linux-gnu/libopencv_ximgproc.so /usr/lib/x86_64-linux-gnu/libopencv_video.so /usr/lib/x86_64-linux-gnu/libopencv_xobjdetect.so /usr/lib/x86_64-linux-gnu/libopencv_objdetect.so /usr/lib/x86_64-linux-gnu/libopencv_calib3d.so /usr/lib/x86_64-linux-gnu/libopencv_imgcodecs.so /usr/lib/x86_64-linux-gnu/libopencv_features2d.so /usr/lib/x86_64-linux-gnu/libopencv_dnn.so /usr/lib/x86_64-linux-gnu/libopencv_flann.so /usr/lib/x86_64-linux-gnu/libopencv_xphoto.so /usr/lib/x86_64-linux-gnu/libopencv_photo.so /usr/lib/x86_64-linux-gnu/libopencv_imgproc.so /usr/lib/x86_64-linux-gnu/libopencv_core.so /usr/lib/libCatch2.a || libpi_adapter_capture.a libpi_adapter_hid.a libpi_adapter_screen.a libpi_adapter_storage.a libpi_app_core.a libpi_bus.a libpi_common.a libpi_decide.a libpi_interpret.a libpi_state.a
+build test_app test_app-b12d07c_tests.cmake | ${cmake_ninja_workdir}test_app-b12d07c_tests.cmake: CXX_EXECUTABLE_LINKER__test_app_Release CMakeFiles/test_app.dir/tests/app/test_app.cpp.o CMakeFiles/test_app.dir/tests/app/test_mobile_config.cpp.o CMakeFiles/test_app.dir/tests/app/test_mobile_panel.cpp.o | libpi_app_core.a /usr/lib/libCatch2Main.a /usr/lib/x86_64-linux-gnu/libcpp-httplib.so /usr/lib/x86_64-linux-gnu/libcurl.so libpi_interpret.a libpi_state.a libpi_decide.a libpi_adapter_capture.a /usr/lib/x86_64-linux-gnu/libpcap.so libpi_adapter_screen.a libpi_adapter_hid.a /usr/lib/x86_64-linux-gnu/libgio-2.0.so /usr/lib/x86_64-linux-gnu/libgobject-2.0.so /usr/lib/x86_64-linux-gnu/libglib-2.0.so libpi_adapter_storage.a libpi_bus.a libpi_common.a /usr/lib/x86_64-linux-gnu/libopencv_stitching.so /usr/lib/x86_64-linux-gnu/libopencv_alphamat.so /usr/lib/x86_64-linux-gnu/libopencv_aruco.so /usr/lib/x86_64-linux-gnu/libopencv_bgsegm.so /usr/lib/x86_64-linux-gnu/libopencv_bioinspired.so /usr/lib/x86_64-linux-gnu/libopencv_ccalib.so /usr/lib/x86_64-linux-gnu/libopencv_cvv.so /usr/lib/x86_64-linux-gnu/libopencv_dnn_objdetect.so /usr/lib/x86_64-linux-gnu/libopencv_dnn_superres.so /usr/lib/x86_64-linux-gnu/libopencv_dpm.so /usr/lib/x86_64-linux-gnu/libopencv_face.so /usr/lib/x86_64-linux-gnu/libopencv_freetype.so /usr/lib/x86_64-linux-gnu/libopencv_fuzzy.so /usr/lib/x86_64-linux-gnu/libopencv_hdf.so /usr/lib/x86_64-linux-gnu/libopencv_hfs.so /usr/lib/x86_64-linux-gnu/libopencv_img_hash.so /usr/lib/x86_64-linux-gnu/libopencv_intensity_transform.so /usr/lib/x86_64-linux-gnu/libopencv_line_descriptor.so /usr/lib/x86_64-linux-gnu/libopencv_mcc.so /usr/lib/x86_64-linux-gnu/libopencv_quality.so /usr/lib/x86_64-linux-gnu/libopencv_rapid.so /usr/lib/x86_64-linux-gnu/libopencv_reg.so /usr/lib/x86_64-linux-gnu/libopencv_rgbd.so /usr/lib/x86_64-linux-gnu/libopencv_saliency.so /usr/lib/x86_64-linux-gnu/libopencv_shape.so /usr/lib/x86_64-linux-gnu/libopencv_signal.so /usr/lib/x86_64-linux-gnu/libopencv_stereo.so /usr/lib/x86_64-linux-gnu/libopencv_structured_light.so /usr/lib/x86_64-linux-gnu/libopencv_phase_unwrapping.so /usr/lib/x86_64-linux-gnu/libopencv_superres.so /usr/lib/x86_64-linux-gnu/libopencv_optflow.so /usr/lib/x86_64-linux-gnu/libopencv_surface_matching.so /usr/lib/x86_64-linux-gnu/libopencv_tracking.so /usr/lib/x86_64-linux-gnu/libopencv_highgui.so /usr/lib/x86_64-linux-gnu/libopencv_datasets.so /usr/lib/x86_64-linux-gnu/libopencv_text.so /usr/lib/x86_64-linux-gnu/libopencv_plot.so /usr/lib/x86_64-linux-gnu/libopencv_ml.so /usr/lib/x86_64-linux-gnu/libopencv_videostab.so /usr/lib/x86_64-linux-gnu/libopencv_videoio.so /usr/lib/x86_64-linux-gnu/libopencv_viz.so /usr/lib/x86_64-linux-gnu/libopencv_wechat_qrcode.so /usr/lib/x86_64-linux-gnu/libopencv_ximgproc.so /usr/lib/x86_64-linux-gnu/libopencv_video.so /usr/lib/x86_64-linux-gnu/libopencv_xobjdetect.so /usr/lib/x86_64-linux-gnu/libopencv_objdetect.so /usr/lib/x86_64-linux-gnu/libopencv_calib3d.so /usr/lib/x86_64-linux-gnu/libopencv_imgcodecs.so /usr/lib/x86_64-linux-gnu/libopencv_features2d.so /usr/lib/x86_64-linux-gnu/libopencv_dnn.so /usr/lib/x86_64-linux-gnu/libopencv_flann.so /usr/lib/x86_64-linux-gnu/libopencv_xphoto.so /usr/lib/x86_64-linux-gnu/libopencv_photo.so /usr/lib/x86_64-linux-gnu/libopencv_imgproc.so /usr/lib/x86_64-linux-gnu/libopencv_core.so /usr/lib/libCatch2.a || libpi_adapter_capture.a libpi_adapter_hid.a libpi_adapter_screen.a libpi_adapter_storage.a libpi_app_core.a libpi_bus.a libpi_common.a libpi_decide.a libpi_interpret.a libpi_state.a
   CONFIG = Release
   DEP_FILE = CMakeFiles/test_app.dir/link.d
   FLAGS = -O3 -DNDEBUG
   LINK_FLAGS = -Wl,--dependency-file=CMakeFiles/test_app.dir/link.d
-  LINK_LIBRARIES = libpi_app_core.a  /usr/lib/libCatch2Main.a  libpi_interpret.a  libpi_state.a  libpi_decide.a  libpi_adapter_capture.a  /usr/lib/x86_64-linux-gnu/libpcap.so  libpi_adapter_screen.a  libpi_adapter_hid.a  /usr/lib/x86_64-linux-gnu/libgio-2.0.so  /usr/lib/x86_64-linux-gnu/libgobject-2.0.so  /usr/lib/x86_64-linux-gnu/libglib-2.0.so  libpi_adapter_storage.a  libpi_bus.a  libpi_common.a  /usr/lib/x86_64-linux-gnu/libopencv_stitching.so  /usr/lib/x86_64-linux-gnu/libopencv_alphamat.so  /usr/lib/x86_64-linux-gnu/libopencv_aruco.so  /usr/lib/x86_64-linux-gnu/libopencv_bgsegm.so  /usr/lib/x86_64-linux-gnu/libopencv_bioinspired.so  /usr/lib/x86_64-linux-gnu/libopencv_ccalib.so  /usr/lib/x86_64-linux-gnu/libopencv_cvv.so  /usr/lib/x86_64-linux-gnu/libopencv_dnn_objdetect.so  /usr/lib/x86_64-linux-gnu/libopencv_dnn_superres.so  /usr/lib/x86_64-linux-gnu/libopencv_dpm.so  /usr/lib/x86_64-linux-gnu/libopencv_face.so  /usr/lib/x86_64-linux-gnu/libopencv_freetype.so  /usr/lib/x86_64-linux-gnu/libopencv_fuzzy.so  /usr/lib/x86_64-linux-gnu/libopencv_hdf.so  /usr/lib/x86_64-linux-gnu/libopencv_hfs.so  /usr/lib/x86_64-linux-gnu/libopencv_img_hash.so  /usr/lib/x86_64-linux-gnu/libopencv_intensity_transform.so  /usr/lib/x86_64-linux-gnu/libopencv_line_descriptor.so  /usr/lib/x86_64-linux-gnu/libopencv_mcc.so  /usr/lib/x86_64-linux-gnu/libopencv_quality.so  /usr/lib/x86_64-linux-gnu/libopencv_rapid.so  /usr/lib/x86_64-linux-gnu/libopencv_reg.so  /usr/lib/x86_64-linux-gnu/libopencv_rgbd.so  /usr/lib/x86_64-linux-gnu/libopencv_saliency.so  /usr/lib/x86_64-linux-gnu/libopencv_shape.so  /usr/lib/x86_64-linux-gnu/libopencv_signal.so  /usr/lib/x86_64-linux-gnu/libopencv_stereo.so  /usr/lib/x86_64-linux-gnu/libopencv_structured_light.so  /usr/lib/x86_64-linux-gnu/libopencv_phase_unwrapping.so  /usr/lib/x86_64-linux-gnu/libopencv_superres.so  /usr/lib/x86_64-linux-gnu/libopencv_optflow.so  /usr/lib/x86_64-linux-gnu/libopencv_surface_matching.so  /usr/lib/x86_64-linux-gnu/libopencv_tracking.so  /usr/lib/x86_64-linux-gnu/libopencv_highgui.so  /usr/lib/x86_64-linux-gnu/libopencv_datasets.so  /usr/lib/x86_64-linux-gnu/libopencv_text.so  /usr/lib/x86_64-linux-gnu/libopencv_plot.so  /usr/lib/x86_64-linux-gnu/libopencv_ml.so  /usr/lib/x86_64-linux-gnu/libopencv_videostab.so  /usr/lib/x86_64-linux-gnu/libopencv_videoio.so  /usr/lib/x86_64-linux-gnu/libopencv_viz.so  /usr/lib/x86_64-linux-gnu/libopencv_wechat_qrcode.so  /usr/lib/x86_64-linux-gnu/libopencv_ximgproc.so  /usr/lib/x86_64-linux-gnu/libopencv_video.so  /usr/lib/x86_64-linux-gnu/libopencv_xobjdetect.so  /usr/lib/x86_64-linux-gnu/libopencv_objdetect.so  /usr/lib/x86_64-linux-gnu/libopencv_calib3d.so  /usr/lib/x86_64-linux-gnu/libopencv_imgcodecs.so  /usr/lib/x86_64-linux-gnu/libopencv_features2d.so  /usr/lib/x86_64-linux-gnu/libopencv_dnn.so  /usr/lib/x86_64-linux-gnu/libopencv_flann.so  /usr/lib/x86_64-linux-gnu/libopencv_xphoto.so  /usr/lib/x86_64-linux-gnu/libopencv_photo.so  /usr/lib/x86_64-linux-gnu/libopencv_imgproc.so  /usr/lib/x86_64-linux-gnu/libopencv_core.so  /usr/lib/libCatch2.a
+  LINK_LIBRARIES = libpi_app_core.a  /usr/lib/libCatch2Main.a  /usr/lib/x86_64-linux-gnu/libcpp-httplib.so  /usr/lib/x86_64-linux-gnu/libcurl.so  libpi_interpret.a  libpi_state.a  libpi_decide.a  libpi_adapter_capture.a  /usr/lib/x86_64-linux-gnu/libpcap.so  libpi_adapter_screen.a  libpi_adapter_hid.a  /usr/lib/x86_64-linux-gnu/libgio-2.0.so  /usr/lib/x86_64-linux-gnu/libgobject-2.0.so  /usr/lib/x86_64-linux-gnu/libglib-2.0.so  libpi_adapter_storage.a  libpi_bus.a  libpi_common.a  /usr/lib/x86_64-linux-gnu/libopencv_stitching.so  /usr/lib/x86_64-linux-gnu/libopencv_alphamat.so  /usr/lib/x86_64-linux-gnu/libopencv_aruco.so  /usr/lib/x86_64-linux-gnu/libopencv_bgsegm.so  /usr/lib/x86_64-linux-gnu/libopencv_bioinspired.so  /usr/lib/x86_64-linux-gnu/libopencv_ccalib.so  /usr/lib/x86_64-linux-gnu/libopencv_cvv.so  /usr/lib/x86_64-linux-gnu/libopencv_dnn_objdetect.so  /usr/lib/x86_64-linux-gnu/libopencv_dnn_superres.so  /usr/lib/x86_64-linux-gnu/libopencv_dpm.so  /usr/lib/x86_64-linux-gnu/libopencv_face.so  /usr/lib/x86_64-linux-gnu/libopencv_freetype.so  /usr/lib/x86_64-linux-gnu/libopencv_fuzzy.so  /usr/lib/x86_64-linux-gnu/libopencv_hdf.so  /usr/lib/x86_64-linux-gnu/libopencv_hfs.so  /usr/lib/x86_64-linux-gnu/libopencv_img_hash.so  /usr/lib/x86_64-linux-gnu/libopencv_intensity_transform.so  /usr/lib/x86_64-linux-gnu/libopencv_line_descriptor.so  /usr/lib/x86_64-linux-gnu/libopencv_mcc.so  /usr/lib/x86_64-linux-gnu/libopencv_quality.so  /usr/lib/x86_64-linux-gnu/libopencv_rapid.so  /usr/lib/x86_64-linux-gnu/libopencv_reg.so  /usr/lib/x86_64-linux-gnu/libopencv_rgbd.so  /usr/lib/x86_64-linux-gnu/libopencv_saliency.so  /usr/lib/x86_64-linux-gnu/libopencv_shape.so  /usr/lib/x86_64-linux-gnu/libopencv_signal.so  /usr/lib/x86_64-linux-gnu/libopencv_stereo.so  /usr/lib/x86_64-linux-gnu/libopencv_structured_light.so  /usr/lib/x86_64-linux-gnu/libopencv_phase_unwrapping.so  /usr/lib/x86_64-linux-gnu/libopencv_superres.so  /usr/lib/x86_64-linux-gnu/libopencv_optflow.so  /usr/lib/x86_64-linux-gnu/libopencv_surface_matching.so  /usr/lib/x86_64-linux-gnu/libopencv_tracking.so  /usr/lib/x86_64-linux-gnu/libopencv_highgui.so  /usr/lib/x86_64-linux-gnu/libopencv_datasets.so  /usr/lib/x86_64-linux-gnu/libopencv_text.so  /usr/lib/x86_64-linux-gnu/libopencv_plot.so  /usr/lib/x86_64-linux-gnu/libopencv_ml.so  /usr/lib/x86_64-linux-gnu/libopencv_videostab.so  /usr/lib/x86_64-linux-gnu/libopencv_videoio.so  /usr/lib/x86_64-linux-gnu/libopencv_viz.so  /usr/lib/x86_64-linux-gnu/libopencv_wechat_qrcode.so  /usr/lib/x86_64-linux-gnu/libopencv_ximgproc.so  /usr/lib/x86_64-linux-gnu/libopencv_video.so  /usr/lib/x86_64-linux-gnu/libopencv_xobjdetect.so  /usr/lib/x86_64-linux-gnu/libopencv_objdetect.so  /usr/lib/x86_64-linux-gnu/libopencv_calib3d.so  /usr/lib/x86_64-linux-gnu/libopencv_imgcodecs.so  /usr/lib/x86_64-linux-gnu/libopencv_features2d.so  /usr/lib/x86_64-linux-gnu/libopencv_dnn.so  /usr/lib/x86_64-linux-gnu/libopencv_flann.so  /usr/lib/x86_64-linux-gnu/libopencv_xphoto.so  /usr/lib/x86_64-linux-gnu/libopencv_photo.so  /usr/lib/x86_64-linux-gnu/libopencv_imgproc.so  /usr/lib/x86_64-linux-gnu/libopencv_core.so  /usr/lib/libCatch2.a
   OBJECT_DIR = CMakeFiles/test_app.dir
   POST_BUILD = cd /home/ai-baegyounggeun/bom_builder_refactor/pi/build && /usr/bin/cmake -D TEST_TARGET=test_app -D TEST_EXECUTABLE=/home/ai-baegyounggeun/bom_builder_refactor/pi/build/test_app -D TEST_EXECUTOR= -D TEST_WORKING_DIR=/home/ai-baegyounggeun/bom_builder_refactor/pi/build -D TEST_SPEC= -D TEST_EXTRA_ARGS= -D "TEST_PROPERTIES=SKIP_RETURN_CODE;4" -D TEST_PREFIX= -D TEST_SUFFIX= -D TEST_LIST=test_app_TESTS -D TEST_REPORTER= -D TEST_OUTPUT_DIR= -D TEST_OUTPUT_PREFIX= -D TEST_OUTPUT_SUFFIX= -D TEST_DL_PATHS= -D TEST_DL_FRAMEWORK_PATHS= -D CTEST_FILE=/home/ai-baegyounggeun/bom_builder_refactor/pi/build/test_app-b12d07c_tests.cmake -P /usr/lib/cmake/Catch2/CatchAddTests.cmake
   PRE_LINK = :

@@ -64,7 +64,12 @@ const std::map<std::string, std::uint8_t>& keys_table() {
             {"left", 80}, {"right", 79}, {"home", 74}, {"end", 77},
             {"pageup", 75}, {"pagedown", 78}, {"f1", 58}, {"f2", 59}, {"f3", 60},
             {"f4", 61}, {"f5", 62}, {"f6", 63}, {"f7", 64}, {"f8", 65}, {"f9", 66},
-            {"f10", 67}, {"f11", 68}, {"f12", 69}};
+            {"f10", 67}, {"f11", 68}, {"f12", 69},
+            // 휴대폰 가상 키보드의 특수키. 키 배열 서술자의 최댓값(0x65=101)을 넘는 usage(F13 이상, LANG1 등)는 보낼 수 없다.
+            {"insert", 73}, {"capslock", 57}, {"printscreen", 70}, {"scrolllock", 71}, {"pause", 72},
+            {"numlock", 83}, {"menu", 101}, {"kp/", 84}, {"kp*", 85}, {"kp-", 86}, {"kpplus", 87},
+            {"kpenter", 88}, {"kp1", 89}, {"kp2", 90}, {"kp3", 91}, {"kp4", 92}, {"kp5", 93}, {"kp6", 94},
+            {"kp7", 95}, {"kp8", 96}, {"kp9", 97}, {"kp0", 98}, {"kp.", 99}};
         for (const auto& [name, usage] : named) t[name] = static_cast<std::uint8_t>(usage);
         return t;
     }();
@@ -74,8 +79,11 @@ const std::map<std::string, std::uint8_t>& keys_table() {
 // kMods 는 수정키 이름 → 키보드 보고서 첫 바이트 비트입니다(Ctrl=1, Shift=2, Alt=4, GUI=8).
 // 수정키는 6개 키 칸이 아니라 이 비트로만 보내야 호스트가 조합키로 인식한다.
 // (언어/문법 설명) 중괄호 초기화 목록으로 map 을 만든다. 익명 네임스페이스 안의 const 전역이라 이 파일 전용이다.
+// 오른쪽 수정키는 위 4비트다. 한국어 Windows 기본 키보드(유형 1)는 오른쪽 Alt 를 한/영, 오른쪽 Ctrl 을 한자로 쓰므로
+// hangul·hanja 를 그 비트의 별칭으로 둔다(LANG1·LANG2 usage 는 키 배열 서술자 범위 밖이라 보낼 수 없다).
 const std::map<std::string, std::uint8_t> kMods{
-    {"ctrl", 1}, {"control", 1}, {"shift", 2}, {"alt", 4}, {"win", 8}, {"meta", 8}};
+    {"ctrl", 1}, {"control", 1}, {"shift", 2}, {"alt", 4}, {"win", 8}, {"meta", 8},
+    {"rctrl", 0x10}, {"rshift", 0x20}, {"ralt", 0x40}, {"rwin", 0x80}, {"hangul", 0x40}, {"hanja", 0x10}};
 
 // shifted_base 는 Shift 와 함께 눌러야 나오는 US 기호의 기본 문자를 돌려줍니다(없으면 0).
 // 기호마다 usage 를 따로 두지 않고 기본 문자의 usage + Shift 로 만들기 때문이다(Python SHIFTED).
@@ -544,6 +552,46 @@ bool needs_keyboard(const std::vector<CompiledStep>& steps) {
 // (언어/문법 설명) std::nearbyint: 현재 반올림 모드(기본: 짝수 반올림, banker's rounding)로 정수에 가까운 값. Python round 와 같은 결과를 내려고 쓴다.
 std::uint16_t absolute_axis(int pixel, int size) {
     return static_cast<std::uint16_t>(std::nearbyint(pixel * 32767.0 / (size - 1)));
+}
+
+/*
+ * (앱으로서 설명) 예: 지금 영문 모드에서 "안녕 Hi 2" → [한/영, keyboard_string "안녕 "(ko_2set), 한/영, keyboard_string "Hi 2"(us)], 끝 모드 영문.
+ *   글자마다 필요한 모드: 한글 음절·자모 = 한글, 영문자 = 영문, 그 밖(숫자·공백·기호) = 어느 쪽이든.
+ *   한글 모드에서도 두벌식 표(ko_2set)가 받지 않는 기호(@ 등)는 같은 키라 us 배열로 따로 보낸다(모드는 그대로).
+ */
+TypingPlan typing_steps(const std::string& text, bool korean, int interval_ms) {
+    const std::u32string chars = decode(text);
+    if (chars.empty()) throw SequenceError("text must not be empty");
+    TypingPlan plan{Json::array(), korean};
+    std::u32string run;
+    std::string run_layout;
+    auto push = [&](Json step) {
+        if (!plan.steps.empty()) plan.steps.push_back(Json{{"wait", interval_ms}});
+        plan.steps.push_back(std::move(step));
+    };
+    auto flush = [&] {
+        if (run.empty()) return;
+        push(Json{{"keyboard_string", {{"text", encode(run)}, {"interval_ms", interval_ms}, {"layout", run_layout}}}});
+        run.clear();
+    };
+    for (char32_t ch : chars) {
+        const bool hangul = (ch >= 0xAC00 && ch <= 0xD7A3) || ko_jamo(ch) != nullptr;
+        const bool letter = (ch >= U'a' && ch <= U'z') || (ch >= U'A' && ch <= U'Z');
+        if ((hangul && !plan.korean) || (letter && plan.korean)) {
+            flush();
+            push(Json{{"keyboard", "hangul"}});
+            plan.korean = hangul;
+        }
+        const bool ko_neutral = (ch >= U'0' && ch <= U'9') || std::u32string_view(U" .,!?\n-").find(ch) != std::u32string_view::npos;
+        const std::string layout = hangul || (plan.korean && ko_neutral) ? "ko_2set" : "us";
+        if (layout != run_layout) {
+            flush();
+            run_layout = layout;
+        }
+        run.push_back(ch);
+    }
+    flush();
+    return plan;
 }
 
 }  // namespace pi::common

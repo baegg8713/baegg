@@ -26,6 +26,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "common/screen_geometry.hpp"
 #include "decide/battle_camera.hpp"
 #include "decide/input_port.hpp"
 #include "decide/random.hpp"
@@ -213,6 +214,8 @@ inline void remove_entity(msg::StateSnapshot& s, std::uint16_t id) {
 
 // P 는 점 하나를 짧게 쓰는 도구입니다.
 inline msg::PointF P(double x, double y) { return {x, y}; }
+// kScale 은 기본 미니맵 배율(설정 viewport_scale_x·y 의 기본값)이다.
+inline const msg::PointF kScale{common::kDefaultViewportScaleX, common::kDefaultViewportScaleY};
 
 // obs 는 Python 관측 튜플 (시각, 중심, {방향: 점들}) 을 만듭니다. 방향 0 은 Python None.
 inline Observation obs(double stamp, std::optional<msg::PointF> center,

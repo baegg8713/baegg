@@ -593,3 +593,88 @@ TEST_CASE("rejection 14 requests one reason photo per completed workflow") {
     CHECK(other.reason_requests.empty());
     CHECK_FALSE(other.engine.rejection_paused());
 }
+
+namespace {
+
+// unread_frame 은 거상 화면은 판독했지만 흰 사각형을 못 찾아 내 방향도 모르는 패턴 판독 프레임이다.
+msg::FrameReading unread_frame(std::int64_t id, double requested_at) {
+    msg::FrameReading reading;
+    reading.detail = "흰 테두리 미검출";
+    reading.camera = msg::CameraReading{std::nullopt, {}};
+    reading.requested_at = requested_at;
+    reading.timing.frame_id = id;
+    return reading;
+}
+
+}  // namespace
+
+// (앱으로서 설명) 전투 시작 미니맵을 계속 못 읽으면 Tab 을 한 번 누르고 다시 읽는다. 그래도 못 읽으면 퇴각한다.
+TEST_CASE("an unreadable opening minimap presses Tab once and then retreats") {
+    PolicyFixture f;
+    f.tick(100);
+    std::int64_t id = 0;
+    double now = 100.05;
+    // 1.5초 미만은 화면 전환 중일 수 있어 기다린다.
+    for (; now < 101.5; now += .1) {
+        f.frame(unread_frame(++id, now - .01));
+        f.tick(now);
+    }
+    CHECK(f.battle_submits().empty());
+    CHECK(f.submits.messages.empty());
+    f.frame(unread_frame(++id, 101.6));
+    f.tick(101.65);
+    REQUIRE(f.submits.messages.size() == 1);
+    CHECK(f.submits.last().steps == json::array({json{{"keyboard", "tab"}}}));
+    CHECK(f.logged("미니맵 판독 실패 · Tab"));
+    f.finish(ok_result());
+    // Tab 적용(0.3초)을 기다린 뒤 다시 패턴을 읽는다. 다시 1.5초 동안 못 읽으면 퇴각한다(Tab 은 다시 누르지 않는다).
+    now = 102;
+    f.tick(now);
+    REQUIRE(f.engine.frame_policy().mode == msg::ReadingMode::Pattern);
+    for (; now < 103.7 && f.submits.messages.size() == 1; now += .1) {
+        f.frame(unread_frame(++id, now - .01));
+        f.tick(now);
+    }
+    REQUIRE(f.submits.messages.size() == 2);
+    CHECK(f.submits.last().steps == retreat_open());
+    CHECK(now > 103.4);
+    REQUIRE(f.engine.battle_camera()->timeout_reason);
+    CHECK(*f.engine.battle_camera()->timeout_reason == "미니맵 판독 실패 · Tab 후에도 판독 불가");
+}
+
+// (앱으로서 설명) 중간에 내 방향을 한 번이라도 읽으면 미니맵은 읽히는 것이라 Tab 을 누르지 않는다.
+TEST_CASE("a readable minimap frame resets the unread timer") {
+    PolicyFixture f;
+    f.tick(100);
+    std::int64_t id = 0;
+    for (double now = 100.05; now < 102.5; now += .1) {
+        auto reading = unread_frame(++id, now - .01);
+        if (id == 10) reading.direction = 12;
+        f.frame(reading);
+        f.tick(now);
+    }
+    CHECK(f.submits.messages.empty());
+}
+
+// (앱으로서 설명) HP바 아래 몬스터 중심 거리(노트북 px)는 체력바를 읽는 Camera 판독 요청에 프레임 px 로 실린다.
+TEST_CASE("the health bar center offset is sent with camera readings in frame pixels") {
+    PolicyFixture f;
+    auto data = default_battle_inputs();
+    data["hp_offset_px"] = 150;
+    f.bus.publish(msg::ConfigLoaded{msg::ConfigName::BattleInputs, true, data, ""});
+    f.bus.dispatch();
+    f.tick(100.05);
+    CHECK(f.engine.frame_policy().mode == msg::ReadingMode::Pattern);
+    CHECK(f.engine.frame_policy().hp_center_offset == 0);
+    msg::FrameReading reading;
+    reading.pattern = msg::PatternReading{"1번", 12, {3, 9}, {P(117, 31)}, false};
+    reading.camera = msg::CameraReading{P(117, 31), {{12, {P(117, 31)}}, {3, {P(176, 61)}}, {9, {P(59, 61)}}}};
+    reading.requested_at = 100.04;
+    reading.timing.frame_id = 1;
+    f.frame(reading);
+    f.tick(100.1);
+    // 요청 조건은 다음 주기에 배치 확정을 보고 바뀐다.
+    f.tick(100.15);
+    CHECK(f.engine.frame_policy().mode == msg::ReadingMode::Camera);
+    CHECK(f.engine.frame_policy().hp_center_offset == 100);
+}

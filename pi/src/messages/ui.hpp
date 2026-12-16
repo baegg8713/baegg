@@ -77,7 +77,11 @@ struct MobileCommand {
     std::uint64_t request_id;
     Action action;
     Json steps;
+    bool quiet = false;  // Sequence 를 '시퀀스 실행 시작' 로그 없이 실행한다(조이스틱 이동처럼 초당 여러 번 오는 입력)
 };
+// kInputBusyError 는 다른 입력이 HID 를 쓰고 있어 수동 시퀀스를 거절할 때의 CommandReply 오류 문구입니다.
+// 휴대폰 패널이 이 거절만 골라 잠시 뒤 다시 보내야 해서(조이스틱·가상 키보드의 연속 입력) 문구를 한 곳에 둔다.
+inline constexpr const char* kInputBusyError = "다른 시퀀스 실행 중입니다.";
 struct MobileViewing {};
 // MobilePanelStatus 는 휴대폰 원격 패널의 연결 정보입니다(app 이 시작할 때, 패널이 휴대폰 접속을 받을 때 보낸다).
 // 휴대폰에서 열 주소·접속 키·알림 방식을 Pi 화면 '휴대폰' 탭에서 바로 보게 해, 설치 때 출력을 놓쳐도 다시 찾을 수 있게 한다.
@@ -155,6 +159,9 @@ struct UiView {
     bool rejection_paused = false;
     bool input_running = false;
     std::string reconnect;      // 재접속 상태('꺼짐'·'다음 재접속까지 12분'·'진행 중 · 사진 전 대기' 등)
+    int min_satiety = 0;        // 자동 우클릭 최소 포만감(0=검사 끔). 휴대폰 설정이 지금 값을 보이게 한다
+    bool dead = false;          // 사람이 표시한 본캐 사망
+    bool checking_whisper = false;  // 사람이 표시한 귓속말 확인 중
 
     // HID
     bool ble_running = false;

@@ -241,7 +241,7 @@ std::vector<WhiteBox> find_white_boxes(const cv::Mat& roi) {
 
     // A single full edge admits two rectangles. Use the map boundary and
     // independent white pixels on the other three edges to distinguish them.
-    constexpr int viewport_width = 64;
+    constexpr int viewport_width = common::kViewportBoxWidth;
     const cv::Rect image(0, 0, width, height);
     for (int i = 1; i < n; ++i) {
         const int x = stats.at<int>(i, cv::CC_STAT_LEFT);

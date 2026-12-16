@@ -60,6 +60,20 @@ Json at_aim(const Json& steps, const msg::PointI& point);
 // 앞 시퀀스의 마지막 뗌과 뒤 시퀀스의 첫 입력이 붙어 게임이 놓치지 않게 한다. first 는 비어 있지 않다고 가정한다.
 Json join_steps(const Json& first, const Json& second);
 
+// BattleView 는 전투 중 좌표 계산에 쓰는 설정값 묶음입니다(battle_inputs.json 최상위 값을 단위까지 바꾼 것).
+// 화면 비율·몬스터 키·아군 기준점은 전투마다 달라 상수로 둘 수 없어 사용자가 앱에서 맞추고, BattleCamera 가 판단할 때마다 다시 읽는다.
+struct BattleView {
+    double scale_x = 0;           // 미니맵 1px 이 프레임 몇 px 인지(가로, viewport_scale_x)
+    double scale_y = 0;           // 같은 값의 세로(viewport_scale_y)
+    double margin = 0;            // 흰 사각형 안쪽 여유 비율 0~0.45(view_margin_pct / 100)
+    double ally_center_px = 0;    // 아군 기준점을 맵 중앙 쪽으로 옮기는 거리(미니맵 px, ally_center_px)
+    double hp_center_offset = 0;  // HP바 아래 끝 → 몬스터 중심(frame px, hp_offset_px 를 바꾼 값)
+};
+
+// battle_view 는 설정 JSON 에서 BattleView 를 읽습니다(없는 값은 기본값).
+// 설정 키 이름과 단위 변환을 한 곳에 모아 BattleCamera·영상 정책이 같은 값을 쓰게 한다.
+BattleView battle_view(const Json& data);
+
 // validate_battle_inputs 는 설정 전체를 실제 실행 형태로 조립해 시퀀스 검증을 통과하는지 확인합니다. 실패는 DecisionError.
 // 시퀀스 단독이 아니라 at_aim·join_steps 로 결합한 결과를 검증해야 실행 때 처음 실패하는 일이 없다.
 void validate_battle_inputs(const Json& data);

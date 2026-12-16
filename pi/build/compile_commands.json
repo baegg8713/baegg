@@ -7,9 +7,27 @@
 },
 {
   "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
+  "command": "/usr/bin/c++ -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -o CMakeFiles/pi_common.dir/src/common/input_settings.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/common/input_settings.cpp",
+  "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/common/input_settings.cpp",
+  "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/pi_common.dir/src/common/input_settings.cpp.o"
+},
+{
+  "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
+  "command": "/usr/bin/c++ -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -o CMakeFiles/pi_common.dir/src/common/reconnect_settings.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/common/reconnect_settings.cpp",
+  "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/common/reconnect_settings.cpp",
+  "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/pi_common.dir/src/common/reconnect_settings.cpp.o"
+},
+{
+  "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
   "command": "/usr/bin/c++ -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -o CMakeFiles/pi_common.dir/src/common/sequence.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/common/sequence.cpp",
   "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/common/sequence.cpp",
   "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/pi_common.dir/src/common/sequence.cpp.o"
+},
+{
+  "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
+  "command": "/usr/bin/c++ -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -o CMakeFiles/pi_common.dir/src/common/sequence_buttons.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/common/sequence_buttons.cpp",
+  "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/common/sequence_buttons.cpp",
+  "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/pi_common.dir/src/common/sequence_buttons.cpp.o"
 },
 {
   "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
@@ -193,9 +211,15 @@
 },
 {
   "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
-  "command": "/usr/bin/c++ -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -o CMakeFiles/pi_adapter_screen.dir/src/adapters/screen/screen_adapter.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/adapters/screen/screen_adapter.cpp",
+  "command": "/usr/bin/c++ -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/opencv4 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -o CMakeFiles/pi_adapter_screen.dir/src/adapters/screen/screen_adapter.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/adapters/screen/screen_adapter.cpp",
   "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/adapters/screen/screen_adapter.cpp",
   "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/pi_adapter_screen.dir/src/adapters/screen/screen_adapter.cpp.o"
+},
+{
+  "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
+  "command": "/usr/bin/c++ -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/opencv4 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -o CMakeFiles/pi_adapter_screen.dir/src/adapters/screen/shuffle_process.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/adapters/screen/shuffle_process.cpp",
+  "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/adapters/screen/shuffle_process.cpp",
+  "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/pi_adapter_screen.dir/src/adapters/screen/shuffle_process.cpp.o"
 },
 {
   "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
@@ -235,63 +259,75 @@
 },
 {
   "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
-  "command": "/usr/bin/c++ -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb -isystem /usr/include/opencv4 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -D_REENTRANT -o CMakeFiles/pi_ui.dir/src/ui/application.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/ui/application.cpp",
+  "command": "/usr/bin/c++ -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -D_REENTRANT -o CMakeFiles/pi_ui.dir/src/ui/application.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/ui/application.cpp",
   "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/ui/application.cpp",
   "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/pi_ui.dir/src/ui/application.cpp.o"
 },
 {
   "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
-  "command": "/usr/bin/c++ -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb -isystem /usr/include/opencv4 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -D_REENTRANT -o CMakeFiles/pi_ui.dir/src/ui/battle_inputs_check.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/ui/battle_inputs_check.cpp",
+  "command": "/usr/bin/c++ -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -D_REENTRANT -o CMakeFiles/pi_ui.dir/src/ui/battle_inputs_check.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/ui/battle_inputs_check.cpp",
   "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/ui/battle_inputs_check.cpp",
   "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/pi_ui.dir/src/ui/battle_inputs_check.cpp.o"
 },
 {
   "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
-  "command": "/usr/bin/c++ -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb -isystem /usr/include/opencv4 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -D_REENTRANT -o CMakeFiles/pi_ui.dir/src/ui/inbox.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/ui/inbox.cpp",
+  "command": "/usr/bin/c++ -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -D_REENTRANT -o CMakeFiles/pi_ui.dir/src/ui/inbox.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/ui/inbox.cpp",
   "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/ui/inbox.cpp",
   "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/pi_ui.dir/src/ui/inbox.cpp.o"
 },
 {
   "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
-  "command": "/usr/bin/c++ -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb -isystem /usr/include/opencv4 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -D_REENTRANT -o CMakeFiles/pi_ui.dir/src/ui/model.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/ui/model.cpp",
+  "command": "/usr/bin/c++ -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -D_REENTRANT -o CMakeFiles/pi_ui.dir/src/ui/model.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/ui/model.cpp",
   "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/ui/model.cpp",
   "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/pi_ui.dir/src/ui/model.cpp.o"
 },
 {
   "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
-  "command": "/usr/bin/c++ -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb -isystem /usr/include/opencv4 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -D_REENTRANT -o CMakeFiles/pi_ui.dir/src/ui/preview.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/ui/preview.cpp",
-  "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/ui/preview.cpp",
-  "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/pi_ui.dir/src/ui/preview.cpp.o"
-},
-{
-  "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
-  "command": "/usr/bin/c++ -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb -isystem /usr/include/opencv4 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -D_REENTRANT -o CMakeFiles/pi_ui.dir/src/ui/sequence_editor_model.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/ui/sequence_editor_model.cpp",
+  "command": "/usr/bin/c++ -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -D_REENTRANT -o CMakeFiles/pi_ui.dir/src/ui/sequence_editor_model.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/ui/sequence_editor_model.cpp",
   "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/ui/sequence_editor_model.cpp",
   "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/pi_ui.dir/src/ui/sequence_editor_model.cpp.o"
 },
 {
   "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
-  "command": "/usr/bin/c++ -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb -isystem /usr/include/opencv4 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -D_REENTRANT -o CMakeFiles/pi_ui.dir/src/ui/text.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/ui/text.cpp",
+  "command": "/usr/bin/c++ -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -D_REENTRANT -o CMakeFiles/pi_ui.dir/src/ui/text.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/ui/text.cpp",
   "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/ui/text.cpp",
   "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/pi_ui.dir/src/ui/text.cpp.o"
 },
 {
   "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
-  "command": "/usr/bin/c++ -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb -isystem /usr/include/opencv4 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -D_REENTRANT -o CMakeFiles/pi_ui.dir/src/ui/views.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/ui/views.cpp",
+  "command": "/usr/bin/c++ -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -D_REENTRANT -o CMakeFiles/pi_ui.dir/src/ui/views.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/ui/views.cpp",
   "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/ui/views.cpp",
   "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/pi_ui.dir/src/ui/views.cpp.o"
 },
 {
   "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
-  "command": "/usr/bin/c++ -DPI_APP_ROOT_DEFAULT=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/opencv4 -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -pthread -o CMakeFiles/pi_app_core.dir/src/app/app.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/app/app.cpp",
+  "command": "/usr/bin/c++ -DPI_APP_ROOT_DEFAULT=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -DPI_MOBILE_HTTP -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/p11-kit-1 -isystem /usr/include/mit-krb5 -isystem /usr/include/opencv4 -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -DCPPHTTPLIB_OPENSSL_SUPPORT -DCPPHTTPLIB_ZLIB_SUPPORT -DCPPHTTPLIB_BROTLI_SUPPORT -DCPPHTTPLIB_USE_NON_BLOCKING_GETADDRINFO -pthread -o CMakeFiles/pi_app_core.dir/src/app/app.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/app/app.cpp",
   "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/app/app.cpp",
   "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/pi_app_core.dir/src/app/app.cpp.o"
 },
 {
   "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
-  "command": "/usr/bin/c++ -DPI_APP_ROOT_DEFAULT=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/opencv4 -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -pthread -o CMakeFiles/pi_app_core.dir/src/app/app_options.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/app/app_options.cpp",
+  "command": "/usr/bin/c++ -DPI_APP_ROOT_DEFAULT=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -DPI_MOBILE_HTTP -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/p11-kit-1 -isystem /usr/include/mit-krb5 -isystem /usr/include/opencv4 -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -DCPPHTTPLIB_OPENSSL_SUPPORT -DCPPHTTPLIB_ZLIB_SUPPORT -DCPPHTTPLIB_BROTLI_SUPPORT -DCPPHTTPLIB_USE_NON_BLOCKING_GETADDRINFO -pthread -o CMakeFiles/pi_app_core.dir/src/app/app_options.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/app/app_options.cpp",
   "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/app/app_options.cpp",
   "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/pi_app_core.dir/src/app/app_options.cpp.o"
+},
+{
+  "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
+  "command": "/usr/bin/c++ -DPI_APP_ROOT_DEFAULT=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -DPI_MOBILE_HTTP -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/p11-kit-1 -isystem /usr/include/mit-krb5 -isystem /usr/include/opencv4 -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -DCPPHTTPLIB_OPENSSL_SUPPORT -DCPPHTTPLIB_ZLIB_SUPPORT -DCPPHTTPLIB_BROTLI_SUPPORT -DCPPHTTPLIB_USE_NON_BLOCKING_GETADDRINFO -pthread -o CMakeFiles/pi_app_core.dir/src/app/mobile_config.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/app/mobile_config.cpp",
+  "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/app/mobile_config.cpp",
+  "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/pi_app_core.dir/src/app/mobile_config.cpp.o"
+},
+{
+  "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
+  "command": "/usr/bin/c++ -DPI_APP_ROOT_DEFAULT=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -DPI_MOBILE_HTTP -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/p11-kit-1 -isystem /usr/include/mit-krb5 -isystem /usr/include/opencv4 -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -DCPPHTTPLIB_OPENSSL_SUPPORT -DCPPHTTPLIB_ZLIB_SUPPORT -DCPPHTTPLIB_BROTLI_SUPPORT -DCPPHTTPLIB_USE_NON_BLOCKING_GETADDRINFO -pthread -o CMakeFiles/pi_app_core.dir/src/app/mobile_notifier.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/app/mobile_notifier.cpp",
+  "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/app/mobile_notifier.cpp",
+  "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/pi_app_core.dir/src/app/mobile_notifier.cpp.o"
+},
+{
+  "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
+  "command": "/usr/bin/c++ -DPI_APP_ROOT_DEFAULT=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -DPI_MOBILE_HTTP -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/p11-kit-1 -isystem /usr/include/mit-krb5 -isystem /usr/include/opencv4 -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -DCPPHTTPLIB_OPENSSL_SUPPORT -DCPPHTTPLIB_ZLIB_SUPPORT -DCPPHTTPLIB_BROTLI_SUPPORT -DCPPHTTPLIB_USE_NON_BLOCKING_GETADDRINFO -pthread -o CMakeFiles/pi_app_core.dir/src/app/mobile_panel.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/app/mobile_panel.cpp",
+  "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/app/mobile_panel.cpp",
+  "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/pi_app_core.dir/src/app/mobile_panel.cpp.o"
 },
 {
   "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
@@ -319,9 +355,27 @@
 },
 {
   "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
+  "command": "/usr/bin/c++ -DPI_SOURCE_DIR=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -DPI_TEST_DATA=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\\\" -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -o CMakeFiles/test_common.dir/tests/common/test_input_settings.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/common/test_input_settings.cpp",
+  "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/common/test_input_settings.cpp",
+  "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/test_common.dir/tests/common/test_input_settings.cpp.o"
+},
+{
+  "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
+  "command": "/usr/bin/c++ -DPI_SOURCE_DIR=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -DPI_TEST_DATA=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\\\" -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -o CMakeFiles/test_common.dir/tests/common/test_reconnect_settings.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/common/test_reconnect_settings.cpp",
+  "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/common/test_reconnect_settings.cpp",
+  "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/test_common.dir/tests/common/test_reconnect_settings.cpp.o"
+},
+{
+  "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
   "command": "/usr/bin/c++ -DPI_SOURCE_DIR=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -DPI_TEST_DATA=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\\\" -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -o CMakeFiles/test_common.dir/tests/common/test_sequence.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/common/test_sequence.cpp",
   "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/common/test_sequence.cpp",
   "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/test_common.dir/tests/common/test_sequence.cpp.o"
+},
+{
+  "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
+  "command": "/usr/bin/c++ -DPI_SOURCE_DIR=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -DPI_TEST_DATA=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\\\" -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -o CMakeFiles/test_common.dir/tests/common/test_sequence_buttons.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/common/test_sequence_buttons.cpp",
+  "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/common/test_sequence_buttons.cpp",
+  "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/test_common.dir/tests/common/test_sequence_buttons.cpp.o"
 },
 {
   "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
@@ -421,56 +475,68 @@
 },
 {
   "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
-  "command": "/usr/bin/c++ -DPI_SOURCE_DIR=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -DPI_TEST_DATA=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\\\" -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6 -isystem /usr/include/opencv4 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -pthread -o CMakeFiles/test_adapters.dir/tests/adapters/capture/test_capture_adapter.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/adapters/capture/test_capture_adapter.cpp",
+  "command": "/usr/bin/c++ -DPI_SOURCE_DIR=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -DPI_TEST_DATA=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\\\" -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/opencv4 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -pthread -o CMakeFiles/test_adapters.dir/tests/adapters/capture/test_capture_adapter.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/adapters/capture/test_capture_adapter.cpp",
   "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/adapters/capture/test_capture_adapter.cpp",
   "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/test_adapters.dir/tests/adapters/capture/test_capture_adapter.cpp.o"
 },
 {
   "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
-  "command": "/usr/bin/c++ -DPI_SOURCE_DIR=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -DPI_TEST_DATA=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\\\" -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6 -isystem /usr/include/opencv4 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -pthread -o CMakeFiles/test_adapters.dir/tests/adapters/hid/test_hid_adapter.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/adapters/hid/test_hid_adapter.cpp",
+  "command": "/usr/bin/c++ -DPI_SOURCE_DIR=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -DPI_TEST_DATA=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\\\" -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/opencv4 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -pthread -o CMakeFiles/test_adapters.dir/tests/adapters/hid/test_hid_adapter.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/adapters/hid/test_hid_adapter.cpp",
   "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/adapters/hid/test_hid_adapter.cpp",
   "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/test_adapters.dir/tests/adapters/hid/test_hid_adapter.cpp.o"
 },
 {
   "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
-  "command": "/usr/bin/c++ -DPI_SOURCE_DIR=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -DPI_TEST_DATA=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\\\" -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6 -isystem /usr/include/opencv4 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -pthread -o CMakeFiles/test_adapters.dir/tests/adapters/hid/test_hid_worker.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/adapters/hid/test_hid_worker.cpp",
+  "command": "/usr/bin/c++ -DPI_SOURCE_DIR=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -DPI_TEST_DATA=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\\\" -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/opencv4 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -pthread -o CMakeFiles/test_adapters.dir/tests/adapters/hid/test_hid_worker.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/adapters/hid/test_hid_worker.cpp",
   "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/adapters/hid/test_hid_worker.cpp",
   "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/test_adapters.dir/tests/adapters/hid/test_hid_worker.cpp.o"
 },
 {
   "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
-  "command": "/usr/bin/c++ -DPI_SOURCE_DIR=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -DPI_TEST_DATA=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\\\" -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6 -isystem /usr/include/opencv4 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -pthread -o CMakeFiles/test_adapters.dir/tests/adapters/screen/test_screen_adapter.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/adapters/screen/test_screen_adapter.cpp",
+  "command": "/usr/bin/c++ -DPI_SOURCE_DIR=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -DPI_TEST_DATA=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\\\" -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/opencv4 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -pthread -o CMakeFiles/test_adapters.dir/tests/adapters/screen/test_screen_adapter.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/adapters/screen/test_screen_adapter.cpp",
   "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/adapters/screen/test_screen_adapter.cpp",
   "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/test_adapters.dir/tests/adapters/screen/test_screen_adapter.cpp.o"
 },
 {
   "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
-  "command": "/usr/bin/c++ -DPI_SOURCE_DIR=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -DPI_TEST_DATA=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\\\" -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6 -isystem /usr/include/opencv4 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -pthread -o CMakeFiles/test_adapters.dir/tests/adapters/storage/test_storage_adapter.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/adapters/storage/test_storage_adapter.cpp",
+  "command": "/usr/bin/c++ -DPI_SOURCE_DIR=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -DPI_TEST_DATA=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\\\" -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/opencv4 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -pthread -o CMakeFiles/test_adapters.dir/tests/adapters/storage/test_storage_adapter.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/adapters/storage/test_storage_adapter.cpp",
   "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/adapters/storage/test_storage_adapter.cpp",
   "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/test_adapters.dir/tests/adapters/storage/test_storage_adapter.cpp.o"
 },
 {
   "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
-  "command": "/usr/bin/c++ -DPI_SOURCE_DIR=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -DPI_TEST_DATA=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\\\" -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb -isystem /usr/include/opencv4 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -D_REENTRANT -o CMakeFiles/test_ui.dir/tests/ui/test_application_smoke.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/ui/test_application_smoke.cpp",
+  "command": "/usr/bin/c++ -DPI_SOURCE_DIR=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -DPI_TEST_DATA=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\\\" -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -D_REENTRANT -o CMakeFiles/test_ui.dir/tests/ui/test_application_smoke.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/ui/test_application_smoke.cpp",
   "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/ui/test_application_smoke.cpp",
   "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/test_ui.dir/tests/ui/test_application_smoke.cpp.o"
 },
 {
   "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
-  "command": "/usr/bin/c++ -DPI_SOURCE_DIR=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -DPI_TEST_DATA=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\\\" -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb -isystem /usr/include/opencv4 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -D_REENTRANT -o CMakeFiles/test_ui.dir/tests/ui/test_text_and_editor.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/ui/test_text_and_editor.cpp",
+  "command": "/usr/bin/c++ -DPI_SOURCE_DIR=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -DPI_TEST_DATA=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\\\" -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -D_REENTRANT -o CMakeFiles/test_ui.dir/tests/ui/test_text_and_editor.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/ui/test_text_and_editor.cpp",
   "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/ui/test_text_and_editor.cpp",
   "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/test_ui.dir/tests/ui/test_text_and_editor.cpp.o"
 },
 {
   "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
-  "command": "/usr/bin/c++ -DPI_SOURCE_DIR=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -DPI_TEST_DATA=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\\\" -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb -isystem /usr/include/opencv4 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -D_REENTRANT -o CMakeFiles/test_ui.dir/tests/ui/test_ui_model.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/ui/test_ui_model.cpp",
+  "command": "/usr/bin/c++ -DPI_SOURCE_DIR=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -DPI_TEST_DATA=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\\\" -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/SDL2 -isystem /usr/include/imgui -isystem /usr/include/stb -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -D_REENTRANT -o CMakeFiles/test_ui.dir/tests/ui/test_ui_model.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/ui/test_ui_model.cpp",
   "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/ui/test_ui_model.cpp",
   "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/test_ui.dir/tests/ui/test_ui_model.cpp.o"
 },
 {
   "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
-  "command": "/usr/bin/c++ -DPI_SOURCE_DIR=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -DPI_TEST_DATA=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\\\" -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/opencv4 -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -pthread -o CMakeFiles/test_app.dir/tests/app/test_app.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/app/test_app.cpp",
+  "command": "/usr/bin/c++ -DPI_MOBILE_HTTP -DPI_SOURCE_DIR=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -DPI_TEST_DATA=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\\\" -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/opencv4 -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -pthread -DCPPHTTPLIB_OPENSSL_SUPPORT -DCPPHTTPLIB_ZLIB_SUPPORT -DCPPHTTPLIB_BROTLI_SUPPORT -DCPPHTTPLIB_USE_NON_BLOCKING_GETADDRINFO -o CMakeFiles/test_app.dir/tests/app/test_app.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/app/test_app.cpp",
   "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/app/test_app.cpp",
   "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/test_app.dir/tests/app/test_app.cpp.o"
+},
+{
+  "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
+  "command": "/usr/bin/c++ -DPI_MOBILE_HTTP -DPI_SOURCE_DIR=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -DPI_TEST_DATA=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\\\" -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/opencv4 -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -pthread -DCPPHTTPLIB_OPENSSL_SUPPORT -DCPPHTTPLIB_ZLIB_SUPPORT -DCPPHTTPLIB_BROTLI_SUPPORT -DCPPHTTPLIB_USE_NON_BLOCKING_GETADDRINFO -o CMakeFiles/test_app.dir/tests/app/test_mobile_config.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/app/test_mobile_config.cpp",
+  "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/app/test_mobile_config.cpp",
+  "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/test_app.dir/tests/app/test_mobile_config.cpp.o"
+},
+{
+  "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
+  "command": "/usr/bin/c++ -DPI_MOBILE_HTTP -DPI_SOURCE_DIR=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -DPI_TEST_DATA=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\\\" -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/opencv4 -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -pthread -DCPPHTTPLIB_OPENSSL_SUPPORT -DCPPHTTPLIB_ZLIB_SUPPORT -DCPPHTTPLIB_BROTLI_SUPPORT -DCPPHTTPLIB_USE_NON_BLOCKING_GETADDRINFO -o CMakeFiles/test_app.dir/tests/app/test_mobile_panel.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/app/test_mobile_panel.cpp",
+  "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/app/test_mobile_panel.cpp",
+  "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/test_app.dir/tests/app/test_mobile_panel.cpp.o"
 }
 ]

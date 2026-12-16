@@ -311,6 +311,12 @@ pkgcfg_lib_IMGUI_imgui:FILEPATH=/usr/lib/x86_64-linux-gnu/libimgui.a
 pkgcfg_lib_IMGUI_stb:FILEPATH=/usr/lib/x86_64-linux-gnu/libstb.so
 
 //Path to a library.
+pkgcfg_lib_MOBILE_CURL_curl:FILEPATH=/usr/lib/x86_64-linux-gnu/libcurl.so
+
+//Path to a library.
+pkgcfg_lib_MOBILE_HTTP_cpp-httplib:FILEPATH=/usr/lib/x86_64-linux-gnu/libcpp-httplib.so
+
+//Path to a library.
 pkgcfg_lib_OPENCV_opencv_alphamat:FILEPATH=/usr/lib/x86_64-linux-gnu/libopencv_alphamat.so
 
 //Path to a library.
@@ -715,6 +721,76 @@ MAKECOMMAND-ADVANCED:INTERNAL=1
 MEMORYCHECK_COMMAND-ADVANCED:INTERNAL=1
 //ADVANCED property for variable: MEMORYCHECK_SUPPRESSIONS_FILE
 MEMORYCHECK_SUPPRESSIONS_FILE-ADVANCED:INTERNAL=1
+MOBILE_CURL_CFLAGS:INTERNAL=-I/usr/include/x86_64-linux-gnu;-I/usr/include;-isystem;/usr/include/mit-krb5;-isystem;/usr/include/mit-krb5;-I/usr/include/p11-kit-1
+MOBILE_CURL_CFLAGS_I:INTERNAL=
+MOBILE_CURL_CFLAGS_OTHER:INTERNAL=
+MOBILE_CURL_FOUND:INTERNAL=1
+MOBILE_CURL_INCLUDEDIR:INTERNAL=/usr/include/x86_64-linux-gnu
+MOBILE_CURL_INCLUDE_DIRS:INTERNAL=/usr/include/x86_64-linux-gnu;/usr/include;/usr/include/p11-kit-1;/usr/include/mit-krb5;/usr/include/mit-krb5
+MOBILE_CURL_LDFLAGS:INTERNAL=-L/usr/lib/x86_64-linux-gnu;-lcurl
+MOBILE_CURL_LDFLAGS_OTHER:INTERNAL=
+MOBILE_CURL_LIBDIR:INTERNAL=/usr/lib/x86_64-linux-gnu
+MOBILE_CURL_LIBRARIES:INTERNAL=curl
+MOBILE_CURL_LIBRARY_DIRS:INTERNAL=/usr/lib/x86_64-linux-gnu
+MOBILE_CURL_LIBS:INTERNAL=
+MOBILE_CURL_LIBS_L:INTERNAL=
+MOBILE_CURL_LIBS_OTHER:INTERNAL=
+MOBILE_CURL_LIBS_PATHS:INTERNAL=
+MOBILE_CURL_MODULE_NAME:INTERNAL=libcurl
+MOBILE_CURL_PREFIX:INTERNAL=/usr
+MOBILE_CURL_STATIC_CFLAGS:INTERNAL=-I/usr/include/x86_64-linux-gnu;-I/usr/include;-isystem;/usr/include/mit-krb5;-isystem;/usr/include/mit-krb5;-I/usr/include/p11-kit-1;-DCURL_STATICLIB
+MOBILE_CURL_STATIC_CFLAGS_I:INTERNAL=
+MOBILE_CURL_STATIC_CFLAGS_OTHER:INTERNAL=-isystem;/usr/include/mit-krb5;-isystem;/usr/include/mit-krb5;-DCURL_STATICLIB
+MOBILE_CURL_STATIC_INCLUDE_DIRS:INTERNAL=/usr/include/x86_64-linux-gnu;/usr/include;/usr/include/p11-kit-1
+MOBILE_CURL_STATIC_LDFLAGS:INTERNAL=-L/usr/lib/x86_64-linux-gnu;-lcurl;-llber;-lldap;-llber;-lssh2;-lssl;-lcrypto;-lcrypto;-lz;-lbrotlidec;-lbrotlicommon;-lzstd;-pthread;-L/usr/lib/x86_64-linux-gnu/mit-krb5;-lgssapi_krb5;-lkrb5;-lk5crypto;-lcom_err;-lkrb5support;-lssl;-lpsl;-lssh2;-L/usr/lib/x86_64-linux-gnu;-lssl;-L/usr/lib/x86_64-linux-gnu;-L/usr/lib/x86_64-linux-gnu;-lz;-lgpg-error;-lcrypto;-l:libjitterentropy.a;-lzstd;-ldl;-pthread;-lz;-lrtmp;-lz;-lgmp;-lgnutls;-lgmp;-lunistring;-latomic;-ltasn1;-lidn2;-L/usr/lib/x86_64-linux-gnu;-lunistring;-lp11-kit;-lhogweed;-lgmp;-lnettle;-lnghttp2
+MOBILE_CURL_STATIC_LDFLAGS_OTHER:INTERNAL=-pthread;-pthread
+MOBILE_CURL_STATIC_LIBDIR:INTERNAL=
+MOBILE_CURL_STATIC_LIBRARIES:INTERNAL=curl;lber;ldap;lber;ssh2;ssl;crypto;crypto;z;brotlidec;brotlicommon;zstd;gssapi_krb5;krb5;k5crypto;com_err;krb5support;ssl;psl;ssh2;ssl;z;gpg-error;crypto;:libjitterentropy.a;zstd;dl;z;rtmp;z;gmp;gnutls;gmp;unistring;atomic;tasn1;idn2;unistring;p11-kit;hogweed;gmp;nettle;nghttp2
+MOBILE_CURL_STATIC_LIBRARY_DIRS:INTERNAL=/usr/lib/x86_64-linux-gnu;/usr/lib/x86_64-linux-gnu/mit-krb5;/usr/lib/x86_64-linux-gnu;/usr/lib/x86_64-linux-gnu;/usr/lib/x86_64-linux-gnu;/usr/lib/x86_64-linux-gnu
+MOBILE_CURL_STATIC_LIBS:INTERNAL=
+MOBILE_CURL_STATIC_LIBS_L:INTERNAL=
+MOBILE_CURL_STATIC_LIBS_OTHER:INTERNAL=
+MOBILE_CURL_STATIC_LIBS_PATHS:INTERNAL=
+MOBILE_CURL_VERSION:INTERNAL=8.18.0
+MOBILE_CURL_libcurl_INCLUDEDIR:INTERNAL=
+MOBILE_CURL_libcurl_LIBDIR:INTERNAL=
+MOBILE_CURL_libcurl_PREFIX:INTERNAL=
+MOBILE_CURL_libcurl_VERSION:INTERNAL=
+MOBILE_HTTP_CFLAGS:INTERNAL=-I/usr/include;-DCPPHTTPLIB_OPENSSL_SUPPORT;-DCPPHTTPLIB_ZLIB_SUPPORT;-DCPPHTTPLIB_BROTLI_SUPPORT;-DCPPHTTPLIB_USE_NON_BLOCKING_GETADDRINFO
+MOBILE_HTTP_CFLAGS_I:INTERNAL=
+MOBILE_HTTP_CFLAGS_OTHER:INTERNAL=-DCPPHTTPLIB_OPENSSL_SUPPORT;-DCPPHTTPLIB_ZLIB_SUPPORT;-DCPPHTTPLIB_BROTLI_SUPPORT;-DCPPHTTPLIB_USE_NON_BLOCKING_GETADDRINFO
+MOBILE_HTTP_FOUND:INTERNAL=1
+MOBILE_HTTP_INCLUDEDIR:INTERNAL=/usr/include
+MOBILE_HTTP_INCLUDE_DIRS:INTERNAL=/usr/include
+MOBILE_HTTP_LDFLAGS:INTERNAL=-L/usr/lib/x86_64-linux-gnu;-lcpp-httplib
+MOBILE_HTTP_LDFLAGS_OTHER:INTERNAL=
+MOBILE_HTTP_LIBDIR:INTERNAL=/usr/lib/x86_64-linux-gnu
+MOBILE_HTTP_LIBRARIES:INTERNAL=cpp-httplib
+MOBILE_HTTP_LIBRARY_DIRS:INTERNAL=/usr/lib/x86_64-linux-gnu
+MOBILE_HTTP_LIBS:INTERNAL=
+MOBILE_HTTP_LIBS_L:INTERNAL=
+MOBILE_HTTP_LIBS_OTHER:INTERNAL=
+MOBILE_HTTP_LIBS_PATHS:INTERNAL=
+MOBILE_HTTP_MODULE_NAME:INTERNAL=cpp-httplib
+MOBILE_HTTP_PREFIX:INTERNAL=/usr
+MOBILE_HTTP_STATIC_CFLAGS:INTERNAL=-I/usr/include;-DCPPHTTPLIB_OPENSSL_SUPPORT;-DCPPHTTPLIB_ZLIB_SUPPORT;-DCPPHTTPLIB_BROTLI_SUPPORT;-DCPPHTTPLIB_USE_NON_BLOCKING_GETADDRINFO
+MOBILE_HTTP_STATIC_CFLAGS_I:INTERNAL=
+MOBILE_HTTP_STATIC_CFLAGS_OTHER:INTERNAL=-DCPPHTTPLIB_OPENSSL_SUPPORT;-DCPPHTTPLIB_ZLIB_SUPPORT;-DCPPHTTPLIB_BROTLI_SUPPORT;-DCPPHTTPLIB_USE_NON_BLOCKING_GETADDRINFO
+MOBILE_HTTP_STATIC_INCLUDE_DIRS:INTERNAL=/usr/include
+MOBILE_HTTP_STATIC_LDFLAGS:INTERNAL=-L/usr/lib/x86_64-linux-gnu;-lcpp-httplib;-pthread;-lanl;-lssl;-lcrypto;-l:libjitterentropy.a;-lzstd;-ldl;-pthread;-lz;-lbrotlidec;-lbrotlienc;-lbrotlicommon
+MOBILE_HTTP_STATIC_LDFLAGS_OTHER:INTERNAL=-pthread;-pthread
+MOBILE_HTTP_STATIC_LIBDIR:INTERNAL=
+MOBILE_HTTP_STATIC_LIBRARIES:INTERNAL=cpp-httplib;anl;ssl;crypto;:libjitterentropy.a;zstd;dl;z;brotlidec;brotlienc;brotlicommon
+MOBILE_HTTP_STATIC_LIBRARY_DIRS:INTERNAL=/usr/lib/x86_64-linux-gnu
+MOBILE_HTTP_STATIC_LIBS:INTERNAL=
+MOBILE_HTTP_STATIC_LIBS_L:INTERNAL=
+MOBILE_HTTP_STATIC_LIBS_OTHER:INTERNAL=
+MOBILE_HTTP_STATIC_LIBS_PATHS:INTERNAL=
+MOBILE_HTTP_VERSION:INTERNAL=0.26.0
+MOBILE_HTTP_cpp-httplib_INCLUDEDIR:INTERNAL=
+MOBILE_HTTP_cpp-httplib_LIBDIR:INTERNAL=
+MOBILE_HTTP_cpp-httplib_PREFIX:INTERNAL=
+MOBILE_HTTP_cpp-httplib_VERSION:INTERNAL=
 OPENCV_CFLAGS:INTERNAL=-I/usr/include/opencv4
 OPENCV_CFLAGS_I:INTERNAL=
 OPENCV_CFLAGS_OTHER:INTERNAL=
@@ -858,11 +934,15 @@ SITE-ADVANCED:INTERNAL=1
 _CATCH_DISCOVER_TESTS_SCRIPT:INTERNAL=/usr/lib/cmake/Catch2/CatchAddTests.cmake
 __pkg_config_arguments_GIO:INTERNAL=REQUIRED;IMPORTED_TARGET;gio-2.0
 __pkg_config_arguments_IMGUI:INTERNAL=REQUIRED;IMPORTED_TARGET;imgui
+__pkg_config_arguments_MOBILE_CURL:INTERNAL=QUIET;IMPORTED_TARGET;libcurl
+__pkg_config_arguments_MOBILE_HTTP:INTERNAL=QUIET;IMPORTED_TARGET;cpp-httplib
 __pkg_config_arguments_OPENCV:INTERNAL=REQUIRED;IMPORTED_TARGET;opencv4
 __pkg_config_arguments_PCAP:INTERNAL=REQUIRED;IMPORTED_TARGET;libpcap
 __pkg_config_arguments_SDL2:INTERNAL=REQUIRED;IMPORTED_TARGET;sdl2
 __pkg_config_checked_GIO:INTERNAL=1
 __pkg_config_checked_IMGUI:INTERNAL=1
+__pkg_config_checked_MOBILE_CURL:INTERNAL=1
+__pkg_config_checked_MOBILE_HTTP:INTERNAL=1
 __pkg_config_checked_OPENCV:INTERNAL=1
 __pkg_config_checked_PCAP:INTERNAL=1
 __pkg_config_checked_SDL2:INTERNAL=1
@@ -876,6 +956,10 @@ pkgcfg_lib_GIO_gobject-2.0-ADVANCED:INTERNAL=1
 pkgcfg_lib_IMGUI_imgui-ADVANCED:INTERNAL=1
 //ADVANCED property for variable: pkgcfg_lib_IMGUI_stb
 pkgcfg_lib_IMGUI_stb-ADVANCED:INTERNAL=1
+//ADVANCED property for variable: pkgcfg_lib_MOBILE_CURL_curl
+pkgcfg_lib_MOBILE_CURL_curl-ADVANCED:INTERNAL=1
+//ADVANCED property for variable: pkgcfg_lib_MOBILE_HTTP_cpp-httplib
+pkgcfg_lib_MOBILE_HTTP_cpp-httplib-ADVANCED:INTERNAL=1
 //ADVANCED property for variable: pkgcfg_lib_OPENCV_opencv_alphamat
 pkgcfg_lib_OPENCV_opencv_alphamat-ADVANCED:INTERNAL=1
 //ADVANCED property for variable: pkgcfg_lib_OPENCV_opencv_aruco

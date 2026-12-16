@@ -10,6 +10,8 @@
 #include <array>
 #include <stdexcept>
 #include <string>
+#include <tuple>
+#include <utility>
 
 #include "common/sequence.hpp"
 
@@ -102,6 +104,19 @@ void validate_battle_inputs(const Json& data) {
         const auto& offset = data.at("hp_offset_px");
         if (!offset.is_number_integer() || offset < 0 || offset > 1080)
             throw std::invalid_argument("HP바 아래 거리는 0~1080 사이 정수여야 합니다.");
+    }
+    // 범위와 문구는 판단 계층 validate_battle_inputs 와 같다(저장 전에 UI 에서 먼저 알려 준다).
+    for (const auto& [key, label] : {std::pair{"viewport_scale_x", "미니맵 가로 배율"}, std::pair{"viewport_scale_y", "미니맵 세로 배율"}}) {
+        if (!data.contains(key)) continue;
+        const auto& value = data.at(key);
+        if (!value.is_number() || value.get<double>() < 1 || value.get<double>() > 100)
+            throw std::invalid_argument(std::string(label) + "은 1~100 사이 숫자여야 합니다.");
+    }
+    for (const auto& [key, label, high] : {std::tuple{"view_margin_pct", "흰 사각형 여유", 45}, std::tuple{"ally_center_px", "아군 중앙 보정", 120}}) {
+        if (!data.contains(key)) continue;
+        const auto& value = data.at(key);
+        if (!value.is_number_integer() || value.get<long long>() < 0 || value.get<long long>() > high)
+            throw std::invalid_argument(std::string(label) + "은 0~" + std::to_string(high) + " 사이 정수여야 합니다.");
     }
     const Json& targets = at(data, "targets");
     if (!targets.is_array() || targets.size() != 3)

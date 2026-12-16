@@ -22,8 +22,6 @@ using common::kFrameCenterX;
 using common::kFrameCenterY;
 using common::kFrameHeight;
 using common::kFrameWidth;
-using common::kViewportScaleX;
-using common::kViewportScaleY;
 
 // (언어/문법 설명) 집합체 중괄호 초기화: 멤버 선언 순서(left, top, right, bottom)대로 값을 채운다.
 const PlayfieldBounds kPlayfield{common::kPlayfieldLeft, common::kPlayfieldTop, common::kPlayfieldRight,
@@ -67,9 +65,16 @@ msg::PointI lead_cursor(const msg::PointF& own, const msg::PointF& target, doubl
             py_round_int((pixel[1] + vector[1] * fraction) * scale[1])};
 }
 
-msg::PointF project_target(const msg::PointF& camera, const msg::PointF& point) {
-    // (개발지식을 위한 설명) 프레임 중심 + (미니맵 차이 × 배율): 미니맵 1px 이 화면 몇 px 인지가 kViewportScale.
-    return {kFrameCenterX + (point.x - camera.x) * kViewportScaleX, kFrameCenterY + (point.y - camera.y) * kViewportScaleY};
+msg::PointF project_target(const msg::PointF& camera, const msg::PointF& point, const msg::PointF& scale) {
+    // (개발지식을 위한 설명) 프레임 중심 + (미니맵 차이 × 배율): 미니맵 1px 이 화면 몇 px 인지가 scale.
+    return {kFrameCenterX + (point.x - camera.x) * scale.x, kFrameCenterY + (point.y - camera.y) * scale.y};
+}
+
+msg::PointF toward(const msg::PointF& from, const msg::PointF& to, double distance) {
+    const double length = py_dist(from, to);
+    if (distance <= 0 || length == 0) return from;
+    const double fraction = std::min(1.0, distance / length);
+    return {from.x + (to.x - from.x) * fraction, from.y + (to.y - from.y) * fraction};
 }
 
 msg::PointI desktop_cursor(const msg::PointF& point) {
@@ -100,7 +105,7 @@ msg::PointF mean_point(const std::vector<msg::PointF>& points) {
 
 std::optional<ScreenGroup> visible_enemy_group(const std::optional<msg::BattleScene>& scene, const msg::PointF& camera,
                                                const std::vector<msg::PointF>& group_points,
-                                               const std::vector<msg::PointF>& excluded) {
+                                               const std::vector<msg::PointF>& excluded, const msg::PointF& scale) {
     if (!scene || scene->center_overlay || group_points.empty()) return std::nullopt;  // (언어/문법 설명) scene 은 optional 이라 -> 로 안의 값 멤버에 접근한다. 하나라도 조건이 맞으면 빈 결과(early return).
     std::vector<msg::HealthBar> bars;
     std::vector<msg::PointF> points;
@@ -108,8 +113,8 @@ std::optional<ScreenGroup> visible_enemy_group(const std::optional<msg::BattleSc
     for (const auto& bar : scene->bars) {  // (언어/문법 설명) const auto& : 원소 타입을 컴파일러가 추론하고, 복사 없이 읽기 전용 참조로 순회한다.
         if (!in_playfield(bar.anchor)) continue;  // (언어/문법 설명) continue: 이 반복의 나머지를 건너뛰고 다음 체력바로.
         // project_target 의 역변환: 화면 발밑점을 미니맵 좌표로 옮긴다.
-        const msg::PointF point{camera.x + (bar.anchor.x - kFrameCenterX) / kViewportScaleX,
-                                camera.y + (bar.anchor.y - kFrameCenterY) / kViewportScaleY};
+        const msg::PointF point{camera.x + (bar.anchor.x - kFrameCenterX) / scale.x,
+                                camera.y + (bar.anchor.y - kFrameCenterY) / scale.y};
         double error = py_dist(point, group_points[0]);  // (개발지식을 위한 설명) 대상 부대의 여러 점 중 가장 가까운 점까지의 거리(최소 거리)를 오차로 쓴다.
         for (std::size_t i = 1; i < group_points.size(); ++i) error = std::min(error, py_dist(point, group_points[i]));
         bool clear = error <= kAssociationRadius;

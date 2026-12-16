@@ -147,7 +147,7 @@ TEST_CASE("Center overlay suppresses health bar aim") {
     cv::Mat frame = blank_frame();
     fill(frame, 320, 400, 520, 760, {187, 222, 239});
     fill(frame, 334, 378, 615, 671, {18, 36, 56});
-    const auto scene = vision::observe_battle_scene(frame);
+    const auto scene = vision::observe_battle_scene(frame, 60);
     CHECK(scene.center_overlay);
     CHECK(scene.bars.empty());
 }
@@ -178,9 +178,25 @@ TEST_CASE("Reads health bars near the right edge of the playfield") {
     cv::Mat frame = blank_frame();
     fill(frame, 180, 185, 1024, 1110, {43, 90, 220});
     fill(frame, 186, 189, 1024, 1110, {210, 171, 140});
-    const auto scene = vision::observe_battle_scene(frame);
+    const auto scene = vision::observe_battle_scene(frame, 60);
     REQUIRE(scene.bars.size() == 1);
     CHECK(scene.bars[0].anchor.x == 1067);
+}
+
+// (앱으로서 설명) 몬스터 중심은 x 가 HP바 가운데, y 가 HP바 아래 끝에서 설정 거리만큼 아래다(바 너비와 무관).
+TEST_CASE("Monster center sits the configured distance below the middle of the health bar") {
+    cv::Mat frame = blank_frame();
+    fill(frame, 180, 185, 500, 586, {43, 90, 220});
+    fill(frame, 186, 189, 500, 586, {210, 171, 140});
+    for (double offset : {0.0, 40.0, 120.5}) {
+        const auto scene = vision::observe_battle_scene(frame, offset);
+        REQUIRE(scene.bars.size() == 1);
+        const auto& bar = scene.bars[0];
+        CHECK(bar.anchor.x == bar.x + bar.w / 2.0);
+        CHECK(bar.anchor.y == bar.y + bar.h + offset);
+    }
+    // 중심이 하단 UI(y >= 610) 위로 가면 클릭할 수 없으므로 대상에서 뺀다.
+    CHECK(vision::observe_battle_scene(frame, 500).bars.empty());
 }
 
 // (앱으로서 설명) 크기가 다르거나 JPEG 가 깨진 입력은 판독하지 않고 Python 과 같은 사유 문구를 낸다.

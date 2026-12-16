@@ -19,6 +19,7 @@
 
 #ifdef PI_MOBILE_HTTP
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <ctime>
 #include <deque>
@@ -33,9 +34,12 @@
 #include <unistd.h>
 
 #include "app/mobile_notifier.hpp"
+#include "common/input_settings.hpp"
+#include "common/sequence.hpp"
 #include "common/sequence_buttons.hpp"
 #include "messages/clock.hpp"
 #include "messages/frame.hpp"
+#include "messages/state.hpp"
 #endif
 
 namespace pi::app {
@@ -75,12 +79,24 @@ constexpr auto kViewingLease = 1s;
 // 휴대폰은 초당 여러 번 요청하므로 요청마다 보내지 않는다.
 constexpr auto kStatusInterval = 5s;
 // kPayloadLimit 은 휴대폰이 보내는 요청 본문의 최대 크기(바이트)입니다.
-// 가장 큰 본문인 푸시 구독·배정 저장도 1KB 안팎이다. 큰 본문으로 메모리를 쓰게 하는 요청을 막는다.
-constexpr std::size_t kPayloadLimit = 4096;
+// 가장 큰 본문은 문자열 입력(keyboard_string 상한 2000자, 한글 한 글자 3바이트)이다. 큰 본문으로 메모리를 쓰게 하는 요청을 막는다.
+constexpr std::size_t kPayloadLimit = 16384;
+// kTypingIntervalMs 는 휴대폰 문자열 입력의 글자 사이 간격(ms)입니다.
+// 게임 채팅 입력창이 빠른 연속 키를 놓치지 않을 만큼 두되 긴 문장도 몇 초 안에 끝나게 한다.
+constexpr int kTypingIntervalMs = 30;
+// kKeyGapMs 는 가상 키보드에서 연달아 누른 키 사이 간격(ms)입니다(시퀀스는 동작 사이 wait 가 필요하다).
+constexpr int kKeyGapMs = 35;
+// kBusyRetry 는 다른 입력이 실행 중이라 거절된 휴대폰 입력을 다시 보내는 최대 시간입니다.
+// 가상 키보드 한 번(누름 100ms + 간격)과 커서 이동은 이 안에 끝나므로 연달아 누른 입력이 버려지지 않는다.
+constexpr auto kBusyRetry = 3s;
 // kRequestIdBase 는 패널이 붙이는 request_id 의 시작 값입니다.
 // UI(0x5549…)와 다른 범위에서 시작해, 같은 CommandReply·ConfigSaved 를 받는 UI 와 번호가 겹치지 않게 한다.
 constexpr std::uint64_t kRequestIdBase = 1ULL << 62;
 constexpr const char* kText = "text/plain; charset=utf-8";
+// kBattleNumbers 는 휴대폰 설정에서 고칠 수 있는 전투 입력 설정의 최상위 숫자 키입니다(대상별 값은 targets 로 따로 받는다).
+// 시퀀스 같은 다른 키를 휴대폰이 덮어쓰지 못하게 받을 키를 이 목록으로 제한한다.
+constexpr const char* kBattleNumbers[] = {"hp_offset_px", "viewport_scale_x", "viewport_scale_y", "view_margin_pct",
+                                          "ally_center_px", "retreat_gap_ms"};
 
 // kStaticFiles 는 접속 키 없이 내려주는 mobile/ 폴더의 파일과 MIME 형식입니다.
 // 홈 화면 설치(PWA)와 알림(서비스 워커)은 Chrome 이 키 없이 가져가므로 이 목록만 열어 둔다.
@@ -234,6 +250,23 @@ private:
             busy_ = v.input_running;
             stage_ = v.stage;
             feed_ = v.feed_status;
+            click_offset_ = v.click_offset;
+            min_satiety_ = v.min_satiety;
+            dead_ = v.dead;
+            whisper_ = v.checking_whisper;
+        });
+        // 설정 화면이 지금 값을 보이고, 저장할 때 휴대폰이 보낸 값만 바꿔 넣을 원본으로 쓴다(시퀀스는 휴대폰에서 고치지 않는다).
+        bus_.subscribe<msg::BattleInputsView>([this](const msg::BattleInputsView& v) {
+            std::lock_guard lock(mutex_);
+            battle_data_ = v.data;
+        });
+        bus_.subscribe<msg::ReconnectSettingsView>([this](const msg::ReconnectSettingsView& v) {
+            std::lock_guard lock(mutex_);
+            reconnect_data_ = v.settings;
+        });
+        bus_.subscribe<msg::InputSettingsView>([this](const msg::InputSettingsView& v) {
+            std::lock_guard lock(mutex_);
+            input_data_ = v.settings;
         });
         bus_.subscribe<msg::FrameReceived>([this](const msg::FrameReceived& f) {
             std::lock_guard lock(mutex_);
@@ -398,36 +431,23 @@ private:
             if (!authorized(req, res)) return;
             serve_frame(req, res);
         });
-        server_.Post(R"(/control/(begin|end|hunt-on|hunt-off|reconnect|[1-5]))", [this](const httplib::Request& req, httplib::Response& res) {
+        server_.Post(R"(/control/(begin|end|hunt-on|hunt-off|reconnect|dead|whisper|[1-5]))", [this](const httplib::Request& req, httplib::Response& res) {
             if (!authorized(req, res)) return;
-            control(req.matches[1].str(), res);
+            control(req.matches[1].str(), req.body, res);
         });
         server_.Post("/input", [this](const httplib::Request& req, httplib::Response& res) {
             if (!authorized(req, res)) return;
-            if (req.body.size() > 16384) return fail(res, 413, "입력이 너무 깁니다.");
-            Json steps = Json::array();
-            try {
-                const auto input = Json::parse(req.body);
-                const auto kind = input.at("kind").get<std::string>();
-                if (kind == "move" || kind == "left" || kind == "right") {
-                    steps.push_back({{"goto", {{"x", input.at("x")}, {"y", input.at("y")}}}});
-                    if (kind != "move") {
-                        steps.push_back({{"wait", 30}});
-                        steps.push_back({{"click", kind == "right" ? 1 : 2}});
-                    }
-                } else if (kind == "text") {
-                    steps.push_back({{"keyboard_string", {{"text", input.at("text")}, {"layout", "ko_2set"}, {"interval_ms", 30}}}});
-                } else if (kind == "esc" || kind == "enter" || kind == "tab" || kind == "ctrl" ||
-                           kind == "alt" || kind == "space") {
-                    steps.push_back({{"keyboard", kind}});
-                } else return fail(res, 400, "알 수 없는 입력입니다.");
-            } catch (const Json::exception&) {
-                return fail(res, 400, "입력 형식이 올바르지 않습니다.");
-            }
-            respond(res, ask([&](std::uint64_t id) {
-                bus_.publish(msg::MobileCommand{id, msg::MobileCommand::Action::Sequence, std::move(steps)});
-            }));
+            input(req.body, res);
         });
+        server_.Get("/settings", [this](const httplib::Request& req, httplib::Response& res) {
+            if (!authorized(req, res)) return;
+            res.set_content(settings_json().dump(), "application/json");
+        });
+        server_.Post(R"(/settings/(battle|reconnect|priorities|click-offset|reset-mapping))",
+                     [this](const httplib::Request& req, httplib::Response& res) {
+                         if (!authorized(req, res)) return;
+                         save_settings(req.matches[1].str(), req.body, res);
+                     });
         server_.Post("/slots", [this](const httplib::Request& req, httplib::Response& res) {
             if (!authorized(req, res)) return;
             save_slots(req.body, res);
@@ -471,7 +491,10 @@ private:
                     {"buttons", std::move(names)},
                     {"buttonsError", buttons_error_},
                     {"notify", config_.web_push() ? "webpush" : config_.ntfy() ? "ntfy" : "none"},
-                    {"pushKey", config_.webpush_key}};
+                    {"pushKey", config_.webpush_key},
+                    {"ime", ime_korean_ ? "ko" : "en"},
+                    {"dead", dead_},
+                    {"whisper", whisper_}};
     }
 
     // serve_frame 은 휴대폰이 아직 받지 않은 새 화면을 kFrameWait 까지 기다려 JPEG 로 줍니다(없으면 204).
@@ -498,10 +521,30 @@ private:
 
     // control 은 버튼 입력 시작·종료와 1~5번 칸 실행입니다. 실행할 시퀀스는 누르는 시점의 배정에서 찾는다.
     // 비었거나 없는 칸은 엔진에 보내기 전에 이유와 할 일을 알려 준다.
-    void control(const std::string& button, httplib::Response& res) {
+    void control(const std::string& button, const std::string& body, httplib::Response& res) {
         using Action = msg::MobileCommand::Action;
         auto action = Action::Sequence;
         Json steps;
+        if (button == "dead" || button == "whisper") {
+            // 사람이 표시하는 상태(본캐 사망·귓속말 확인)는 답 없이 상태 계층이 뒤집는다(Pi 전투 탭 버튼과 같다).
+            msg::SetManualFlag flag;
+            flag.flag = button == "dead" ? msg::SetManualFlag::Flag::Dead : msg::SetManualFlag::Flag::CheckingWhisper;
+            bus_.publish(flag);
+            res.status = 204;
+            return;
+        }
+        if (button == "hunt-on" && !body.empty()) {
+            // 최소 포만감을 함께 보내면 Pi 전투 탭의 '자동 우클릭 켜기' 와 같이 그 값으로 켠다.
+            int satiety = 0;
+            try {
+                const auto value = Json::parse(body).at("minSatiety");
+                if (!value.is_number_integer() || value.get<int>() < 0 || value.get<int>() > 100) throw std::invalid_argument("");
+                satiety = value.get<int>();
+            } catch (const std::exception&) {
+                return fail(res, 400, "최소 포만감은 0~100 사이 정수여야 합니다.");
+            }
+            return respond(res, ask([&](std::uint64_t id) { bus_.publish(msg::StartHunting{id, satiety}); }));
+        }
         if (button == "begin") {
             action = Action::Begin;
         } else if (button == "end") {
@@ -525,6 +568,194 @@ private:
             steps = buttons_[*view.index].steps;
         }
         respond(res, ask([&](std::uint64_t id) { bus_.publish(msg::MobileCommand{id, action, std::move(steps)}); }));
+    }
+
+    /*
+     * (앱으로서 설명) 휴대폰 직접 입력. 본문 {"kind": …} 종류:
+     *   move/left/right {x, y}                         : 커서 이동·클릭(조이스틱·화면 탭)
+ *   drag {from: {x, y}, to: {x, y}, button}        : 누른 채 끌기. HID 는 시퀀스가 끝날 때 버튼을 떼므로 누름·이동·뗌을 한 시퀀스로 보낸다
+     *   keys {keys: [{key, mods: [...]}, …]}          : 가상 키보드에서 누른 키들(연달아 누른 것을 한 번에 보낸다)
+     *   text {text}                                    : 문자열. 노트북 입력 모드 추정값에 맞춰 한/영을 끼운다(typing_steps)
+     *   ime {korean}                                   : 입력 모드 추정값만 고친다(HID 입력 없음)
+     *   esc·enter·tab·ctrl·alt·space                   : 예전 휴대폰 화면의 키 버튼
+     *   응답은 {"ime": "ko"|"en"}(지금 추정값)이다.
+     * (개발지식을 위한 설명) HID 키보드는 글자가 아니라 키 위치를 보내 노트북 IME 가 한글이면 g 가 ㅎ 이 된다. Pi 는 IME 상태를 읽을 수 없어
+     *   한/영 키를 보낼 때마다 뒤집는 추정값을 두고, 사람이 화면을 보고 틀렸으면 ime 로 바로잡는다.
+     */
+    void input(const std::string& body, httplib::Response& res) {
+        Json steps = Json::array();
+        bool korean = false;
+        {
+            std::lock_guard lock(mutex_);
+            korean = ime_korean_;
+        }
+        try {
+            const auto input = Json::parse(body);
+            const auto kind = input.at("kind").get<std::string>();
+            if (kind == "ime") {
+                const bool next = input.at("korean").get<bool>();
+                {
+                    std::lock_guard lock(mutex_);
+                    ime_korean_ = next;
+                }
+                return ime_reply(res);  // ime_reply 가 다시 잠그므로 잠금을 푼 뒤 부른다
+            }
+            if (kind == "move" || kind == "left" || kind == "right") {
+                steps.push_back({{"goto", {{"x", input.at("x")}, {"y", input.at("y")}}}});
+                if (kind != "move") {
+                    steps.push_back({{"wait", 30}});
+                    steps.push_back({{"click", kind == "right" ? 1 : 2}});
+                }
+            } else if (kind == "drag") {
+                const auto& from = input.at("from");
+                const auto& to = input.at("to");
+                const int button = input.value("button", std::string("left")) == "right" ? 1 : 2;
+                const double x0 = from.at("x").get<double>(), y0 = from.at("y").get<double>();
+                const double x1 = to.at("x").get<double>(), y1 = to.at("y").get<double>();
+                steps = Json::array({{{"goto", {{"x", from.at("x")}, {"y", from.at("y")}}}}, {{"wait", 30}},
+                                     {{"mousedown", button}}, {{"wait", 80}}});
+                // 게임이 끌기로 알아보도록 한 번에 건너뛰지 않고 8단계로 나눠 옮긴다.
+                for (int i = 1; i <= 8; ++i) {
+                    steps.push_back({{"goto", {{"x", static_cast<int>(std::lround(x0 + (x1 - x0) * i / 8))},
+                                               {"y", static_cast<int>(std::lround(y0 + (y1 - y0) * i / 8))}}}});
+                    steps.push_back({{"wait", 25}});
+                }
+                steps.push_back({{"wait", 60}});
+                steps.push_back({{"mouseup", button}});
+            } else if (kind == "keys") {
+                const auto& keys = input.at("keys");
+                if (!keys.is_array() || keys.empty() || keys.size() > 64) return fail(res, 400, "키는 1~64개여야 합니다.");
+                for (const auto& item : keys) {
+                    std::string combo;
+                    for (const auto& mod : item.value("mods", Json::array())) combo += mod.get<std::string>() + "+";
+                    const std::string key = item.at("key").get<std::string>();
+                    combo += key;
+                    if (!steps.empty()) steps.push_back({{"wait", kKeyGapMs}});
+                    steps.push_back({{"keyboard", combo}});
+                    // 한/영 키는 노트북 입력 모드를 뒤집는다(성공했을 때만 추정값에 반영).
+                    if (key == "hangul") korean = !korean;
+                }
+            } else if (kind == "text") {
+                auto plan = common::typing_steps(input.at("text").get<std::string>(), korean, kTypingIntervalMs);
+                steps = std::move(plan.steps);
+                korean = plan.korean;
+            } else if (kind == "esc" || kind == "enter" || kind == "tab" || kind == "ctrl" ||
+                       kind == "alt" || kind == "space") {
+                steps.push_back({{"keyboard", kind}});
+            } else {
+                return fail(res, 400, "알 수 없는 입력입니다.");
+            }
+        } catch (const common::SequenceError& error) {
+            return fail(res, 400, error.what());
+        } catch (const Json::exception&) {
+            return fail(res, 400, "입력 형식이 올바르지 않습니다.");
+        }
+        // 앞 입력이 아직 HID 를 쓰고 있으면 엔진이 거절한다. 휴대폰의 연속 입력이 버려지지 않게 그 거절만 잠시 뒤 다시 보낸다.
+        const bool quiet = steps.size() == 1 && steps[0].contains("goto");
+        const auto deadline = Clock::now() + kBusyRetry;
+        std::optional<Reply> reply;
+        for (;;) {
+            reply = ask([&](std::uint64_t id) {
+                bus_.publish(msg::MobileCommand{id, msg::MobileCommand::Action::Sequence, steps, quiet});
+            });
+            if (!reply || reply->ok || reply->error != msg::kInputBusyError || Clock::now() >= deadline) break;
+            std::this_thread::sleep_for(30ms);
+        }
+        if (!reply || !reply->ok) return respond(res, reply);
+        {
+            std::lock_guard lock(mutex_);
+            ime_korean_ = korean;
+        }
+        ime_reply(res);
+    }
+
+    // ime_reply 는 지금 입력 모드 추정값을 JSON 으로 응답합니다(휴대폰이 한/영 표시를 바로 바꾸게).
+    void ime_reply(httplib::Response& res) {
+        std::lock_guard lock(mutex_);
+        res.set_content(Json{{"ime", ime_korean_ ? "ko" : "en"}}.dump(), "application/json");
+    }
+
+    /*
+     * (앱으로서 설명) 휴대폰 '설정' 화면이 보일 값. Pi 화면의 전투·보정·입력 설정·재접속 탭의 숫자·체크 값이다(시퀀스 내용은 Pi 에서 고친다).
+     *   battle: 전투 좌표·대상별 앞쪽 거리·속도 측정 화살표·퇴각 간격, priorities: 입력 종류별 우선순위(퇴각은 고정),
+     *   reconnect: 재접속 설정 전체, clickOffset: 우클릭 Y 보정, minSatiety: 자동 우클릭 최소 포만감.
+     *   값을 아직 받지 못한 항목은 null 이다(휴대폰은 그 칸을 숨긴다).
+     */
+    Json settings_json() {
+        std::lock_guard lock(mutex_);
+        Json battle;
+        if (battle_data_.is_object()) {
+            battle = Json::object();
+            for (const char* key : kBattleNumbers)
+                if (battle_data_.contains(key)) battle[key] = battle_data_[key];
+            battle["targets"] = Json::array();
+            if (battle_data_.contains("targets"))
+                for (const auto& target : battle_data_["targets"])
+                    battle["targets"].push_back(Json{{"lead_px", target.value("lead_px", Json())},
+                                                     {"pan_ms", target.value("pan_ms", Json())}});
+        }
+        Json priorities;
+        if (input_data_.is_object()) {
+            priorities = Json::array();
+            const auto& values = input_data_.value("priorities", Json::object());
+            for (const auto& info : common::kInputKinds)
+                priorities.push_back(Json{{"key", info.key},
+                                          {"label", info.label},
+                                          {"value", values.value(info.key, info.default_priority)},
+                                          {"fixed", info.kind == common::InputKind::Retreat}});
+        }
+        return Json{{"battle", battle},
+                    {"priorities", priorities},
+                    {"priorityRange", {common::kMinInputPriority, common::kMaxInputPriority}},
+                    {"reconnect", reconnect_data_.is_object() ? reconnect_data_ : Json()},
+                    {"clickOffset", has_view_ ? Json(click_offset_) : Json()},
+                    {"minSatiety", has_view_ ? Json(min_satiety_) : Json()}};
+    }
+
+    /*
+     * (앱으로서 설명) 휴대폰 설정 저장. 휴대폰은 바꾼 숫자만 보내고, 패널이 가진 현재 설정 원본에 덮어써 Pi 화면과 같은 명령으로 엔진에 넘긴다.
+     *   검증·저장·즉시 적용은 엔진이 Pi 화면 저장 때와 똑같이 한다(틀린 값이면 그 문구로 409).
+     */
+    void save_settings(const std::string& what, const std::string& body, httplib::Response& res) {
+        Json given;
+        try {
+            given = body.empty() ? Json::object() : Json::parse(body);
+            if (!given.is_object()) throw std::invalid_argument("");
+        } catch (const std::exception&) {
+            return fail(res, 400, "설정 형식이 올바르지 않습니다.");
+        }
+        if (what == "reset-mapping")
+            return respond(res, ask([&](std::uint64_t id) { bus_.publish(msg::ResetMapping{id}); }));
+        if (what == "click-offset") {
+            if (!given.contains("offset") || !given["offset"].is_number()) return fail(res, 400, "Y 보정은 숫자여야 합니다.");
+            const double offset = given["offset"].get<double>();
+            return respond(res, ask([&](std::uint64_t id) { bus_.publish(msg::SetClickOffset{id, offset}); }));
+        }
+        Json data;
+        {
+            std::lock_guard lock(mutex_);
+            data = what == "battle" ? battle_data_ : what == "reconnect" ? reconnect_data_ : input_data_;
+        }
+        if (!data.is_object()) return fail(res, 409, "Pi 가 아직 이 설정을 읽지 못했습니다. 잠시 뒤 다시 시도하세요.");
+        if (what == "battle") {
+            for (const char* key : kBattleNumbers)
+                if (given.contains(key)) data[key] = given[key];
+            if (given.contains("targets") && given["targets"].is_array() && data["targets"].is_array()) {
+                for (std::size_t i = 0; i < given["targets"].size() && i < data["targets"].size(); ++i)
+                    for (const char* key : {"lead_px", "pan_ms"})
+                        if (given["targets"][i].contains(key)) data["targets"][i][key] = given["targets"][i][key];
+            }
+            return respond(res, ask([&](std::uint64_t id) { bus_.publish(msg::SaveBattleInputs{id, data}); }));
+        }
+        if (what == "reconnect") {
+            for (const char* key : {"enabled", "interval_seconds", "sequence_1", "sequence_2", "command",
+                                    "photo_delay_seconds", "login_delay_seconds"})
+                if (given.contains(key)) data[key] = given[key];
+            return respond(res, ask([&](std::uint64_t id) { bus_.publish(msg::SaveReconnectSettings{id, data}); }));
+        }
+        if (given.contains("priorities") && given["priorities"].is_object())
+            for (const auto& [key, value] : given["priorities"].items()) data["priorities"][key] = value;
+        return respond(res, ask([&](std::uint64_t id) { bus_.publish(msg::SaveInputSettings{id, data, Json()}); }));
     }
 
     // save_slots 는 휴대폰 '버튼 설정' 의 저장입니다. Pi 휴대폰 탭과 같은 파일(mobile_slots.json)에 저장 adapter 가 쓴다.
@@ -571,6 +802,11 @@ private:
     bool closing_ = false;
     bool has_view_ = false, manual_ = false, hunting_ = false, busy_ = false;
     bool hunting_paused_ = false;
+    bool dead_ = false, whisper_ = false;
+    bool ime_korean_ = false;  // 노트북 입력 모드(한글/영문) 추정값. 한/영 키를 보낼 때마다 뒤집고 휴대폰에서 바로잡는다
+    double click_offset_ = 0;
+    int min_satiety_ = 0;
+    Json battle_data_, reconnect_data_, input_data_;  // 설정 화면의 원본(BattleInputsView·ReconnectSettingsView·InputSettingsView)
     PanelHistory history_;
     std::string stage_, feed_, last_alert_, last_alert_time_;
     std::vector<common::SequenceButton> buttons_;

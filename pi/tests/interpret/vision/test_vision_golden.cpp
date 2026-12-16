@@ -22,6 +22,7 @@
 #include <nlohmann/json.hpp>
 #include <opencv2/imgcodecs.hpp>
 
+#include "common/screen_geometry.hpp"
 #include "interpret/vision/battle_scene.hpp"
 #include "interpret/vision/frame_analysis.hpp"
 #include "interpret/vision/minimap.hpp"
@@ -31,6 +32,10 @@ namespace msg = pi::msg;
 using nlohmann::json;
 
 namespace {
+
+// kHpCenterOffset 은 classify_battle_frame 의 기본 몬스터 중심 거리(frame px)다.
+const double kHpCenterOffset = pi::common::desktop_to_frame_y(pi::common::kDefaultHpCenterOffsetPx);
+
 
 // (언어/문법 설명) 집합체(aggregate) struct 라 cases.push_back({이름, jpeg, 기대값}) 처럼 중괄호로 바로 만들 수 있다.
 struct GoldenCase {
@@ -122,16 +127,27 @@ void compare_scene(Diff& diff, const std::string& where, const std::optional<msg
     }
     if (!actual) return;
     if (actual->center_overlay != expected.at("overlay").get<bool>()) diff.add(where, "overlay differs");
-    const auto& bars = expected.at("bars");
-    if (bars.size() != actual->bars.size()) {
-        diff.add(where, "bar count " + std::to_string(actual->bars.size()) + " != " + std::to_string(bars.size()));
-        return;
+    // 골든(Python)의 발밑점은 바 너비 비례(y+h+round(1.16w))였고 지금 몬스터 중심은 바 가운데 + 설정 거리라, 바 사각형만 Python 과 비교한다.
+    // 중심이 전투 영역 밖인 바는 버려지므로, 두 규칙 중 한쪽에서만 영역 밖인 바는 다른 쪽 결과에 없어도 된다.
+    auto playfield = [](double x, double y) {
+        return pi::common::kPlayfieldLeft <= x && x < pi::common::kPlayfieldRight && pi::common::kPlayfieldTop <= y &&
+               y < pi::common::kPlayfieldBottom;
+    };
+    std::vector<std::vector<int>> wanted;
+    for (const auto& bar : expected.at("bars")) {
+        const auto values = bar.get<std::vector<int>>();
+        if (playfield(values[0] + values[2] / 2.0, values[1] + values[3] + kHpCenterOffset))
+            wanted.push_back({values[0], values[1], values[2], values[3]});
     }
-    for (std::size_t i = 0; i < bars.size(); ++i) {
-        const auto& b = actual->bars[i];
-        const std::vector<int> got{b.x, b.y, b.w, b.h, int(b.anchor.x), int(b.anchor.y)};
-        if (got != bars[i].get<std::vector<int>>()) diff.add(where, "bar " + std::to_string(i) + " differs");
+    std::vector<std::vector<int>> got;
+    for (const auto& b : actual->bars) {
+        if (b.anchor.x != b.x + b.w / 2.0 || b.anchor.y != b.y + b.h + kHpCenterOffset)
+            diff.add(where, "anchor is not the bar middle plus the configured offset");
+        const int old_foot_y = b.y + b.h + static_cast<int>(std::nearbyint(b.w * 1.16));
+        // Python 규칙으로는 영역 밖이라 골든에 없는 바는 비교에서 뺀다.
+        if (playfield(b.x + b.w / 2, old_foot_y)) got.push_back({b.x, b.y, b.w, b.h});
     }
+    if (got != wanted) diff.add(where, "bars differ (" + std::to_string(got.size()) + " != " + std::to_string(wanted.size()) + ")");
 }
 
 msg::ReadingMode mode_of(const std::string& name) {
@@ -249,7 +265,7 @@ void compare_decoded(Diff& diff, const GoldenCase& c) {
     }
     compare_camera(diff, "camera_plain", vision::observe_camera(roi), e.at("camera_plain"));
     compare_camera(diff, "camera_dim", vision::observe_camera(roi, {3, 6, 9, 12}), e.at("camera_dim"));
-    compare_scene(diff, "scene", vision::observe_battle_scene(frame), e.at("scene"));
+    compare_scene(diff, "scene", vision::observe_battle_scene(frame, kHpCenterOffset), e.at("scene"));
     if (retreat_name(vision::detect_retreat_overlay(frame)) != e.at("retreat").get<std::string>()) {
         diff.add("retreat", "overlay differs");
     }

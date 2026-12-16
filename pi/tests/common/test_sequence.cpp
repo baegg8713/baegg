@@ -25,6 +25,8 @@ using pi::common::KeyCombo;
 using pi::common::SequenceError;
 using pi::common::StepKind;
 using pi::common::validate_sequence;
+using pi::common::parse_combo;
+using pi::common::typing_steps;
 
 namespace {
 
@@ -217,4 +219,34 @@ TEST_CASE("validate_sequence matches Python on every golden case") {
         }
     }
     CHECK(mismatches == 0);
+}
+
+// (앱으로서 설명) 한글·영문이 섞인 문자열은 모드가 바뀌는 곳에만 한/영 키(오른쪽 Alt)를 끼우고, 끝난 모드를 돌려준다.
+TEST_CASE("typing_steps toggles Hangul mode only where the script changes") {
+    const auto plan = typing_steps("안녕 Hi 2", false, 30);
+    CHECK(plan.steps == Json::parse(R"([
+        {"keyboard": "hangul"}, {"wait": 30},
+        {"keyboard_string": {"text": "안녕 ", "interval_ms": 30, "layout": "ko_2set"}}, {"wait": 30},
+        {"keyboard": "hangul"}, {"wait": 30},
+        {"keyboard_string": {"text": "Hi 2", "interval_ms": 30, "layout": "us"}}])"));
+    CHECK_FALSE(plan.korean);
+    validate_sequence(plan.steps);
+    // 이미 한글 모드면 한/영 없이 친다. 두벌식 표에 없는 기호는 같은 모드에서 us 배열로 보낸다.
+    const auto korean = typing_steps("가@1", true, 20);
+    CHECK(korean.steps == Json::parse(R"([
+        {"keyboard_string": {"text": "가", "interval_ms": 20, "layout": "ko_2set"}}, {"wait": 20},
+        {"keyboard_string": {"text": "@", "interval_ms": 20, "layout": "us"}}, {"wait": 20},
+        {"keyboard_string": {"text": "1", "interval_ms": 20, "layout": "ko_2set"}}])"));
+    CHECK(korean.korean);
+    validate_sequence(korean.steps);
+    CHECK_THROWS_AS(typing_steps("", false, 30), SequenceError);
+}
+
+// (앱으로서 설명) 휴대폰 가상 키보드의 특수키와 오른쪽 수정키(한/영 = 오른쪽 Alt, 한자 = 오른쪽 Ctrl)도 키 이름으로 보낼 수 있다.
+TEST_CASE("special keys and right-hand modifiers parse") {
+    CHECK(parse_combo("hangul").modifiers == 0x40);
+    CHECK(parse_combo("hanja").modifiers == 0x10);
+    CHECK(parse_combo("ctrl+shift+esc").modifiers == 3);
+    for (const char* name : {"insert", "capslock", "printscreen", "scrolllock", "pause", "numlock", "menu", "kp0", "kpenter"})
+        CHECK(parse_combo(name).keys.size() == 1);
 }

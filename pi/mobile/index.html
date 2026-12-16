@@ -3,17 +3,25 @@
   거상 원격 패널 (휴대폰 Chrome 웹 앱)
 
   Pi 앱(src/app/mobile_panel.cpp)이 이 파일을 그대로 내려준다. 파일을 고친 뒤 휴대폰에서 새로 고치면 바로 바뀐다.
-  화면은 세 개다.
-    패널      노트북 화면, 단계·입력 모드, 버튼 입력 시작/종료, 1~5번 시퀀스 버튼
-    버튼 설정  1~5번 칸에 Pi 의 어떤 시퀀스를 올릴지 고른다(Pi 앱 '휴대폰' 탭과 같은 설정)
-    알림·기기  이 기기의 푸시 알림, 접속 키 지우기
-  Pi API: GET /state, GET /frame, POST /control/{begin|end|1~5}, POST /slots, POST /push/{subscribe|unsubscribe|test}
+  위에는 노트북 화면이 고정되어 있고, 아래 영역만 스크롤된다. 아래 탭은 다섯 개다.
+    패널      단계·입력 모드, 버튼 입력 시작/종료, 자동 우클릭, 1~5번 시퀀스 버튼, 전투 기록
+    입력      조이스틱 마우스(이동·좌/우클릭·끌기), 가상 키보드(특수키·기능키·숫자패드 포함), 문자열 입력
+    설정      Pi 앱 전투·보정·입력 설정·재접속 탭의 숫자·체크 값
+    버튼      1~5번 칸에 Pi 의 어떤 시퀀스를 올릴지 고른다(Pi 앱 '휴대폰' 탭과 같은 설정)
+    기기      이 기기의 푸시 알림, 접속 키 지우기
+  Pi API: GET /state, GET /frame, GET /settings, POST /control/{begin|end|hunt-on|hunt-off|reconnect|dead|whisper|1~5},
+          POST /input, POST /settings/{battle|reconnect|priorities|click-offset|reset-mapping}, POST /slots,
+          POST /push/{subscribe|unsubscribe|test}
   모든 API 요청은 Authorization: Bearer <접속 키> 를 붙인다.
+
+  한글/영문: HID 키보드는 글자가 아니라 키 위치를 보낸다. 노트북 입력기가 한글 모드면 G 키가 ㅎ 이 된다.
+  Pi 는 노트북 입력기 상태를 읽을 수 없어 '한/영' 키를 보낼 때마다 뒤집는 추정값을 들고 있다(머리줄의 한/A 표시).
+  화면과 다르면 그 표시를 눌러 바로잡는다. 문자열 입력은 이 추정값에 맞춰 필요한 곳에만 한/영 키를 끼운다.
 -->
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="theme-color" content="#12201f">
 <link rel="manifest" href="/panel.webmanifest">
 <link rel="icon" href="/icon-192.png">
@@ -30,54 +38,70 @@
   --accent-text: #0f2a19;
   --warn: #f0c27a;
   --danger: #ff9d8a;
+  --key: #26352f;
   font: 16px/1.5 "Roboto", system-ui, sans-serif;
   color: var(--text);
   background: var(--bg);
 }
 * { box-sizing: border-box; }
-body { margin: 0; padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
+html, body { height: 100%; }
+/* 머리줄·노트북 화면·탭은 고정하고 가운데(main)만 스크롤한다. */
+body { margin: 0; display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
 [hidden] { display: none !important; }
 
 /* 머리줄 */
 .top {
-  position: sticky; top: 0; z-index: 2;
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 12px 16px; background: var(--bg); border-bottom: 1px solid var(--line);
+  flex: none; display: flex; align-items: center; gap: 8px;
+  padding: 8px 12px; background: var(--bg); border-bottom: 1px solid var(--line);
 }
-.top h1 { margin: 0; font-size: 1.15rem; letter-spacing: -.03em; }
-.chip { font-size: .8rem; padding: 3px 10px; border-radius: 99px; background: var(--surface); color: var(--muted); }
+.top h1 { margin: 0 auto 0 0; font-size: 1.05rem; letter-spacing: -.03em; }
+.chip { font-size: .8rem; padding: 3px 10px; border-radius: 99px; background: var(--surface); color: var(--muted); border: 0; min-height: 0; }
 .chip.ok { color: var(--accent); }
 .chip.bad { color: var(--danger); }
+#imeChip { font-weight: 700; color: var(--text); min-width: 44px; }
+#imeChip.ko { background: #2f4a3a; color: var(--accent); }
 
-main, .login { max-width: 720px; margin: 0 auto; padding: 16px; }
-h2 { font-size: 1rem; margin: 24px 0 8px; }
+/* 노트북 화면(고정) */
+#mirror { flex: none; padding: 8px 12px 6px; border-bottom: 1px solid var(--line); background: var(--bg); }
+figure {
+  position: relative; display: grid; place-items: center; aspect-ratio: 16 / 9; margin: 0 auto;
+  width: min(100%, calc(36dvh * 16 / 9));
+  background: #090e0d; border: 1px solid var(--line); border-radius: 10px; overflow: hidden;
+}
+figure img { touch-action: manipulation; position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+figcaption { color: var(--muted); font-size: .9rem; padding: 0 16px; text-align: center; }
+.mark { position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px; pointer-events: none; }
+.mark::before, .mark::after { content: ""; position: absolute; background: var(--accent); box-shadow: 0 0 2px #000; }
+.mark::before { left: 10px; top: 0; width: 2px; height: 22px; }
+.mark::after { top: 10px; left: 0; height: 2px; width: 22px; }
+.mark.drag::before, .mark.drag::after { background: var(--warn); }
+.mirror-bar { display: flex; justify-content: space-between; font-size: .78rem; color: var(--muted); margin-top: 4px; font-variant-numeric: tabular-nums; }
+
+/* 스크롤 영역 */
+main { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+main > section, .login { max-width: 760px; margin: 0 auto; padding: 12px 12px 24px; }
+h2 { font-size: 1rem; margin: 20px 0 8px; }
 h2:first-child { margin-top: 4px; }
 p { margin: 6px 0; }
-.hint { color: var(--muted); font-size: .88rem; }
+.hint { color: var(--muted); font-size: .85rem; }
 .error { color: var(--danger); }
 
 /* 버튼·입력 */
-button, input, select {
-  font: inherit; color: inherit; border-radius: 10px; border: 1px solid #4a6058; background: #243430; padding: 12px;
+button, input, select, textarea {
+  font: inherit; color: inherit; border-radius: 10px; border: 1px solid #4a6058; background: #243430; padding: 10px;
 }
-button { cursor: pointer; min-height: 48px; }
+button { cursor: pointer; min-height: 44px; touch-action: manipulation; }
 button:disabled { opacity: .4; cursor: default; }
-button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid var(--accent); }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid var(--accent); }
 button.primary:enabled { background: var(--accent); color: var(--accent-text); font-weight: 700; border-color: var(--accent); }
+button.on { background: #3d5a48; border-color: var(--accent); color: var(--accent); }
 .row { display: flex; gap: 8px; flex-wrap: wrap; }
 .row > button { flex: 1; }
 
 /* 로그인 */
+.login { flex: 1; overflow-y: auto; }
 .login form { display: flex; gap: 8px; margin-top: 12px; }
 .login input { flex: 1; min-width: 0; }
-
-/* 패널: 노트북 화면 */
-figure {
-  position: relative; display: grid; place-items: center; aspect-ratio: 16 / 9; margin: 0 0 12px;
-  background: #090e0d; border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
-}
-figure img { touch-action: manipulation; position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
-figcaption { color: var(--muted); font-size: .9rem; padding: 0 16px; text-align: center; }
 
 /* 패널: 상태 */
 .status { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
@@ -85,16 +109,14 @@ figcaption { color: var(--muted); font-size: .9rem; padding: 0 16px; text-align:
 .status span { display: block; font-size: .75rem; color: var(--muted); }
 .status strong { font-weight: 600; }
 .alert { border-left: 3px solid var(--warn); background: #2a2418; padding: 8px 12px; border-radius: 0 8px 8px 0; color: #f6deb4; margin-bottom: 12px; }
-
-/* 패널: 입력 모드와 시퀀스 버튼 */
-.modes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.modes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
 .modes button small, .slots button small { display: block; font-size: .78rem; font-weight: 400; color: inherit; opacity: .8; }
 .slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; margin-top: 8px; }
-.slots button { text-align: left; overflow-wrap: anywhere; min-height: 64px; }
+.slots button { text-align: left; overflow-wrap: anywhere; min-height: 60px; }
 .slots button b { display: block; }
 .slots button.empty { border-style: dashed; background: transparent; color: var(--muted); }
 
-#history { margin-top: 24px; font-variant-numeric: tabular-nums; }
+#history { margin-top: 20px; font-variant-numeric: tabular-nums; }
 #history table { width: 100%; border-collapse: collapse; font-size: .85rem; }
 #history th, #history td { text-align: right; padding: 8px 2px; border-bottom: 1px solid var(--line); }
 #history th:first-child, #history td:first-child { text-align: left; }
@@ -106,6 +128,58 @@ figcaption { color: var(--muted); font-size: .9rem; padding: 0 16px; text-align:
 #alertLog li { display: flex; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); font-size: .88rem; }
 #alertLog time { color: var(--muted); }
 
+/* 입력: 마우스 */
+.mouse { display: grid; grid-template-columns: auto 1fr; gap: 12px; align-items: center; }
+.joy {
+  position: relative; width: 150px; height: 150px; border-radius: 50%; touch-action: none; user-select: none;
+  background: radial-gradient(circle, #23332f 0 40%, #1a2725 41%); border: 2px solid var(--line);
+}
+.joy::after { content: ""; position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: var(--line); }
+.knob {
+  position: absolute; left: 50%; top: 50%; width: 62px; height: 62px; margin: -31px; border-radius: 50%;
+  background: #3a5248; border: 2px solid var(--accent); box-shadow: 0 4px 12px #0008; transition: transform .12s;
+}
+.joy.active .knob { transition: none; }
+.mouse-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.mouse-buttons button { min-height: 52px; }
+.speed { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: .85rem; color: var(--muted); }
+.speed input { flex: 1; padding: 0; }
+
+/* 입력: 가상 키보드 */
+.kb { display: grid; gap: 4px; user-select: none; -webkit-user-select: none; }
+.kb-row { display: flex; gap: 4px; }
+.key {
+  flex: var(--w, 1) 1 0; min-width: 0; min-height: 42px; padding: 2px 0; border-radius: 7px;
+  background: var(--key); border: 1px solid #3f544c; font-size: .82rem; line-height: 1.1; touch-action: manipulation;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; overflow: hidden;
+}
+.key small { font-size: .62rem; color: var(--muted); }
+.key.fn { min-height: 34px; font-size: .7rem; background: #1f2c28; }
+.key.mod { background: #2b3a35; }
+.key.once { background: #3d5a48; border-color: var(--accent); color: var(--accent); }
+.key.lock { background: var(--accent); color: var(--accent-text); }
+.key.lock small { color: var(--accent-text); }
+.key.ime { background: #2f4a3a; color: var(--accent); font-weight: 700; }
+.key:active, .key.pressed { filter: brightness(1.5); }
+.kb-tools { display: flex; gap: 8px; margin: 8px 0; }
+.kb-tools button { flex: 1; min-height: 36px; font-size: .85rem; }
+#typeForm { display: flex; gap: 8px; }
+#typeForm input { flex: 1; min-width: 0; }
+
+/* 설정 */
+.card { background: var(--surface); border-radius: 12px; padding: 12px; margin-bottom: 12px; }
+.card h2 { margin-top: 0; }
+.fields { display: grid; grid-template-columns: 1fr 110px; gap: 8px 10px; align-items: center; }
+.fields label { font-size: .9rem; }
+.fields input, .fields select { width: 100%; padding: 8px; }
+.fields input[type=checkbox] { width: 24px; height: 24px; justify-self: end; }
+table.targets { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: .9rem; }
+table.targets th { color: var(--muted); font-weight: 500; text-align: left; padding: 4px; }
+table.targets td { padding: 4px; }
+table.targets input { width: 100%; padding: 8px; }
+textarea { width: 100%; min-height: 72px; font-size: .9rem; }
+.wide { grid-column: 1 / -1; }
+
 /* 버튼 설정 */
 .slot-editor { list-style: none; margin: 12px 0; padding: 0; display: grid; gap: 8px; }
 .slot-editor li { display: grid; grid-template-columns: 44px 1fr; align-items: center; gap: 8px; }
@@ -114,16 +188,15 @@ figcaption { color: var(--muted); font-size: .9rem; padding: 0 16px; text-align:
 
 /* 아래 탭 */
 .tabs {
-  position: fixed; left: 0; right: 0; bottom: 0; z-index: 2;
-  display: grid; grid-template-columns: repeat(3, 1fr);
+  flex: none; display: grid; grid-template-columns: repeat(5, 1fr);
   padding-bottom: env(safe-area-inset-bottom); background: #0c1413; border-top: 1px solid var(--line);
 }
-.tabs button { border: 0; border-radius: 0; background: transparent; color: var(--muted); min-height: 60px; }
+.tabs button { border: 0; border-radius: 0; background: transparent; color: var(--muted); min-height: 52px; padding: 4px; font-size: .9rem; }
 .tabs button[aria-selected="true"] { color: var(--accent); font-weight: 700; box-shadow: inset 0 3px 0 var(--accent); }
 
 /* 알림 문구 */
 .toast {
-  position: fixed; left: 16px; right: 16px; bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 3;
+  position: fixed; left: 16px; right: 16px; bottom: calc(64px + env(safe-area-inset-bottom)); z-index: 3;
   max-width: 688px; margin: 0 auto; padding: 12px 16px; border-radius: 10px;
   background: #2b3a36; box-shadow: 0 6px 20px #0008; opacity: 0; transition: opacity .2s; pointer-events: none;
 }
@@ -134,6 +207,7 @@ figcaption { color: var(--muted); font-size: .9rem; padding: 0 16px; text-align:
 <body>
 <header class="top">
   <h1>거상 원격 패널</h1>
+  <button id="imeChip" class="chip" hidden title="노트북 입력 모드 추정값 · 눌러서 바로잡기">A</button>
   <span id="connection" class="chip">연결 대기</span>
 </header>
 
@@ -147,16 +221,20 @@ figcaption { color: var(--muted); font-size: .9rem; padding: 0 16px; text-align:
   <p id="loginError" class="error" role="alert"></p>
 </section>
 
+<!-- 노트북 화면(스크롤해도 위에 남는다) -->
+<div id="mirror" hidden>
+  <figure id="screenBox">
+    <img id="screen" alt="노트북 화면" hidden>
+    <figcaption id="screenWaiting">노트북 화면 대기 중 · 화면 송신기 연결을 확인하세요</figcaption>
+    <div id="dragMark" class="mark drag" hidden></div>
+    <div id="cursorMark" class="mark" hidden></div>
+  </figure>
+  <div class="mirror-bar"><span id="stageMini">-</span><span id="cursorText">커서 (960, 540) · 화면을 누르면 그 위치로 이동</span></div>
+</div>
+
 <main id="app" hidden>
   <!-- 패널 -->
   <section id="page-panel">
-    <figure>
-      <img id="screen" alt="노트북 화면" hidden>
-      <figcaption id="screenWaiting">노트북 화면 대기 중 · 화면 송신기 연결을 확인하세요</figcaption>
-    </figure>
-    <div class="modes">
-      <button id="left">좌클릭</button><button id="right">우클릭</button>
-    </div>
     <div class="status">
       <div><span>단계</span><strong id="stage">-</strong></div>
       <div><span>입력</span><strong id="mode">-</strong></div>
@@ -171,11 +249,6 @@ figcaption { color: var(--muted); font-size: .9rem; padding: 0 16px; text-align:
       <button id="hunt-off">자동 우클릭 끄기</button>
       <button id="reconnect">재접속 루틴 실행</button>
     </div>
-    <form class="modes" id="typeForm">
-      <button type="submit">문자열 제출</button>
-      <input id="remoteText" aria-label="보낼 문자열" placeholder="입력할 문자열" autocomplete="off">
-    </form>
-    <div class="slots" id="remoteKeys"></div>
     <p id="slotHint" class="hint"></p>
     <div id="slots" class="slots"></div>
     <section id="history">
@@ -189,6 +262,110 @@ figcaption { color: var(--muted); font-size: .9rem; padding: 0 16px; text-align:
         <ol id="alertLog"></ol>
       </details>
     </section>
+  </section>
+
+  <!-- 입력 -->
+  <section id="page-input" hidden>
+    <h2>마우스</h2>
+    <div class="mouse">
+      <div id="joy" class="joy" role="application" aria-label="마우스 이동 조이스틱"><div class="knob" id="knob"></div></div>
+      <div class="mouse-buttons">
+        <button id="left">좌클릭</button><button id="right">우클릭</button>
+        <button id="drag">끌기 시작</button><button id="center">화면 가운데</button>
+      </div>
+    </div>
+    <div class="speed"><span>속도</span><input type="range" id="speed" min="200" max="2400" step="100"><span id="speedText"></span></div>
+    <p class="hint">조이스틱을 밀면 그 방향으로 커서가 움직이고, 많이 밀수록 빨라집니다. 위 화면을 누르면 그 위치로 바로 옮깁니다.
+      끌기: "끌기 시작" → 조이스틱으로 옮김 → "놓기".</p>
+
+    <h2>키보드</h2>
+    <div class="kb-tools">
+      <button id="kbNav">방향·편집키</button>
+      <button id="kbPad">숫자패드</button>
+      <button id="kbIme">입력 모드: 영문</button>
+    </div>
+    <div id="kbExtra" class="kb" hidden></div>
+    <div id="kbNumpad" class="kb" hidden></div>
+    <div id="kbMain" class="kb"></div>
+    <p class="hint">Shift·Ctrl·Alt·Win 은 한 번 누르면 다음 키 하나에만 붙고, 길게 누르면 고정됩니다. 붙은 상태에서 한 번 더 누르면 그 키만 보냅니다.
+      한/영은 오른쪽 Alt, 한자는 오른쪽 Ctrl 로 보냅니다(한국어 Windows 기본 키보드).</p>
+
+    <h2>문자열</h2>
+    <form id="typeForm">
+      <input id="remoteText" aria-label="보낼 문자열" placeholder="한글·영문 섞어도 됩니다" autocomplete="off">
+      <button type="submit" class="primary">입력</button>
+    </form>
+    <p class="hint">머리줄 한/A 표시(노트북 입력 모드 추정값)에 맞춰 필요한 곳에만 한/영 키를 넣어 칩니다. 노트북 화면과 다르면 표시를 눌러 바로잡으세요.</p>
+  </section>
+
+  <!-- 설정 -->
+  <section id="page-settings" hidden>
+    <p id="settingsNotice" class="hint">Pi 앱 화면과 같은 설정입니다. 저장하면 Pi 에도 바로 반영됩니다(시퀀스 내용은 Pi 앱에서 고칩니다).</p>
+    <div class="row"><button id="settingsReload">다시 읽기</button></div>
+
+    <div class="card">
+      <h2>자동 우클릭</h2>
+      <div class="fields">
+        <label for="minSatiety">최소 포만감 (0=검사 끔)</label><input id="minSatiety" type="number" inputmode="numeric" min="0" max="100">
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button id="huntWithSatiety" class="primary">이 값으로 자동 우클릭 켜기</button>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button id="flagWhisper">귓속말 확인 시작/완료</button>
+        <button id="flagDead">본캐 사망/부활</button>
+      </div>
+    </div>
+
+    <div class="card" id="battleCard">
+      <h2>전투</h2>
+      <div class="fields">
+        <label for="hp_offset_px">HP바 아래 몬스터 중심 (노트북 px)</label><input id="hp_offset_px" type="number" inputmode="numeric">
+        <label for="viewport_scale_x">미니맵 1px → 화면 px (가로)</label><input id="viewport_scale_x" type="number" inputmode="decimal" step="0.1">
+        <label for="viewport_scale_y">미니맵 1px → 화면 px (세로)</label><input id="viewport_scale_y" type="number" inputmode="decimal" step="0.1">
+        <label for="view_margin_pct">흰 사각형 안쪽 여유 (%)</label><input id="view_margin_pct" type="number" inputmode="numeric">
+        <label for="ally_center_px">아군 위치 맵 중앙 보정 (미니맵 px)</label><input id="ally_center_px" type="number" inputmode="numeric">
+        <label for="retreat_gap_ms">퇴각 단계 간격 (ms)</label><input id="retreat_gap_ms" type="number" inputmode="numeric">
+      </div>
+      <table class="targets">
+        <thead><tr><th>대상</th><th>앞쪽 거리 (px)</th><th>속도 측정 화살표 (ms)</th></tr></thead>
+        <tbody id="targetRows"></tbody>
+      </table>
+      <div class="row" style="margin-top:8px"><button id="saveBattle" class="primary">전투 설정 저장</button></div>
+    </div>
+
+    <div class="card" id="mappingCard">
+      <h2>보정</h2>
+      <div class="fields">
+        <label for="clickOffset">우클릭 출력 Y 보정 (px, 아래 +)</label><input id="clickOffset" type="number" inputmode="decimal">
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button id="saveOffset" class="primary">Y 보정 저장</button>
+        <button id="resetMapping">보정 초기화</button>
+      </div>
+    </div>
+
+    <div class="card" id="priorityCard">
+      <h2>입력 우선순위</h2>
+      <p class="hint">큰 값의 입력이 실행 중인 작은 값의 입력을 취소하고 먼저 실행됩니다. 퇴각은 고정입니다.</p>
+      <div class="fields" id="priorityFields"></div>
+      <div class="row" style="margin-top:8px"><button id="savePriorities" class="primary">우선순위 저장</button></div>
+    </div>
+
+    <div class="card" id="reconnectCard">
+      <h2>재접속</h2>
+      <div class="fields">
+        <label for="rcEnabled">주기적 재접속 사용</label><input id="rcEnabled" type="checkbox">
+        <label for="rcInterval">재접속 주기 (초)</label><input id="rcInterval" type="number" inputmode="decimal">
+        <label for="rcPhoto">사진 전 대기 (초)</label><input id="rcPhoto" type="number" inputmode="decimal">
+        <label for="rcLogin">시퀀스 2 전 대기 (초)</label><input id="rcLogin" type="number" inputmode="decimal">
+        <label class="wide" for="rcSeq1">시퀀스 1 파일 (로그아웃)</label><input class="wide" id="rcSeq1" autocomplete="off">
+        <label class="wide" for="rcSeq2">시퀀스 2 파일 (로그인)</label><input class="wide" id="rcSeq2" autocomplete="off">
+        <label class="wide" for="rcCommand">스크립트 명령 (한 줄에 인자 하나)</label>
+        <textarea class="wide" id="rcCommand" autocomplete="off"></textarea>
+      </div>
+      <div class="row" style="margin-top:8px"><button id="saveReconnect" class="primary">재접속 설정 저장</button></div>
+    </div>
   </section>
 
   <!-- 버튼 설정 -->
@@ -222,8 +399,10 @@ figcaption { color: var(--muted); font-size: .9rem; padding: 0 16px; text-align:
 
 <nav id="tabs" class="tabs" role="tablist" hidden>
   <button role="tab" data-page="panel" aria-selected="true">패널</button>
-  <button role="tab" data-page="setup" aria-selected="false">버튼 설정</button>
-  <button role="tab" data-page="device" aria-selected="false">알림·기기</button>
+  <button role="tab" data-page="input" aria-selected="false">입력</button>
+  <button role="tab" data-page="settings" aria-selected="false">설정</button>
+  <button role="tab" data-page="setup" aria-selected="false">버튼</button>
+  <button role="tab" data-page="device" aria-selected="false">기기</button>
 </nav>
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
@@ -237,6 +416,8 @@ const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const SLOT_COUNT = 5;          // Pi 의 common::kMobileSlotCount 와 같다
 const KEY_STORAGE = 'pi-key';  // 접속 키를 기억하는 localStorage 키
+const SPEED_STORAGE = 'pi-joy-speed';
+const DESKTOP = {w: 1920, h: 1080};  // HID 마우스 좌표계(노트북 데스크톱)
 
 let toastTimer = 0;
 function toast(message, bad = false) {
@@ -248,6 +429,8 @@ function toast(message, bad = false) {
   toastTimer = setTimeout(() => box.classList.remove('show'), bad ? 6000 : 3000);
 }
 
+function buzz() { if (navigator.vibrate) navigator.vibrate(8); }
+
 // ---------------------------------------------------------------- 상태
 
 // 접속 키는 주소의 #키 → localStorage 순서로 찾는다. 주소에 있던 키는 기록에서 지운다.
@@ -257,9 +440,12 @@ if (location.hash) history.replaceState(null, '', location.pathname);
 let state = null;        // 마지막 /state 응답
 let connected = false;
 let page = 'panel';
-let sending = false;     // 명령을 보내고 답을 기다리는 중
+let sending = false;     // 패널·설정 명령을 보내고 답을 기다리는 중
 let draft = null;        // 버튼 설정 화면에서 고치는 중인 배정(저장 전)
 let draftDirty = false;
+let imeKorean = false;   // 노트북 입력 모드 추정값(Pi 가 원본, 응답마다 갱신)
+let cursor = {x: 960, y: 540};  // 지금 커서 위치(마지막으로 보낸 이동). Pi 는 절대좌표 마우스라 휴대폰이 위치를 들고 있다
+let dragFrom = null;     // 끌기 시작점
 
 // ---------------------------------------------------------------- Pi API
 
@@ -288,8 +474,7 @@ function showLogin(message = '') {
   connected = false;
   state = null;
   $('login').hidden = false;
-  $('app').hidden = true;
-  $('tabs').hidden = true;
+  for (const id of ['app', 'tabs', 'mirror', 'imeChip']) $(id).hidden = true;
   $('loginError').textContent = message;
   setConnection('연결 대기', '');
 }
@@ -319,15 +504,18 @@ async function refresh() {
     localStorage.setItem(KEY_STORAGE, key);
     $('key').value = '';
     $('login').hidden = true;
-    $('app').hidden = false;
-    $('tabs').hidden = false;
+    for (const id of ['app', 'tabs', 'mirror', 'imeChip']) $(id).hidden = false;
+    renderCursor();
   }
   const pushKeyChanged = !state || state.pushKey !== next.pushKey || state.notify !== next.notify;
   state = next;
+  // 입력 중에는 응답의 추정값이 더 새로우므로 폴링 값으로 덮지 않는다.
+  if (!inputBusy()) setIme(state.ime === 'ko');
   setConnection(state.ready ? 'Pi 연결됨' : 'Pi 엔진 준비 중', state.ready ? 'ok' : '');
   if (!draftDirty) draft = state.slots.map(slot => slot.name);
   renderPanel();
   renderSetup();
+  renderFlags();
   if (pushKeyChanged) preparePush();
 }
 
@@ -343,7 +531,8 @@ function showPage(name) {
     tab.setAttribute('aria-selected', String(tab.dataset.page === name));
     $('page-' + tab.dataset.page).hidden = tab.dataset.page !== name;
   }
-  window.scrollTo(0, 0);
+  $('app').scrollTo(0, 0);
+  if (name === 'settings') loadSettings();
 }
 
 // ---------------------------------------------------------------- 패널 화면
@@ -369,9 +558,9 @@ function renderHistory(hours, alerts) {
     });
   });
   const log = $('alertLog');
-  const key = JSON.stringify(alerts);
-  if (log.dataset.key === key) return;
-  log.dataset.key = key;
+  const signature = JSON.stringify(alerts);
+  if (log.dataset.key === signature) return;
+  log.dataset.key = signature;
   $('alertCount').textContent = '(' + alerts.length + '/100)';
   log.replaceChildren(...alerts.map(entry => {
     const item = document.createElement('li');
@@ -389,17 +578,16 @@ function renderHistory(hours, alerts) {
 
 function renderPanel() {
   const s = state;
+  if (!s) return;
   renderHistory(s.hours || [], s.alerts || []);
   $('stage').textContent = s.ready ? s.stage || '-' : '준비 중';
+  $('stageMini').textContent = s.ready ? (s.stage || '-') + ' · ' + modeText(s) + (s.busy ? ' · 실행 중' : '') : '준비 중';
   $('mode').textContent = s.ready ? modeText(s) + (s.busy ? ' · 실행 중' : '') : '-';
   $('alert').hidden = !s.alert;
   $('alert').textContent = s.alert ? '최근 알림' + (s.alertAt ? ' (' + s.alertAt + ')' : '') + ' · ' + s.alert : '';
   $('hunt-on').disabled = sending || !s.ready || s.hunting;
   $('hunt-off').disabled = sending || !s.ready;
   $('reconnect').disabled = sending || !s.ready;
-  for (const button of document.querySelectorAll('#remoteKeys button, #typeForm button'))
-    button.disabled = sending || !s.ready;
-  for (const id of ['right', 'left']) $(id).disabled = sending || !s.ready || !touchTarget;
   $('begin').disabled = sending || !s.ready || s.manual;
   $('end').disabled = sending || !s.ready || !s.manual;
 
@@ -431,12 +619,13 @@ function slotButton(slot, number) {
   return b;
 }
 
-async function command(name, label) {
+async function command(name, label, body) {
   if (sending) return;
   sending = true;
   renderPanel();
   try {
-    await api('/control/' + name, {method: 'POST'});
+    if (body === undefined) await api('/control/' + name, {method: 'POST'});
+    else await postJson('/control/' + name, body);
     toast(label + ' · 접수됨');
   } catch (err) {
     toast(err.message, true);
@@ -452,51 +641,463 @@ for (const name of ['hunt-on', 'hunt-off', 'reconnect']) {
 $('begin').onclick = () => command('begin', '버튼 입력 시작');
 $('end').onclick = () => command('end', '버튼 입력 종료');
 
-// 영상 여백을 제외하고 탭 위치를 데스크톱 좌표로 바꾼다.
-let touchTarget = null;
-const screenImage = $('screen');
-screenImage.onclick = async event => {
-  const box = screenImage.getBoundingClientRect();
-  if (!screenImage.naturalWidth || !screenImage.naturalHeight) return;
-  const scale = Math.min(box.width / screenImage.naturalWidth, box.height / screenImage.naturalHeight);
-  const width = screenImage.naturalWidth * scale, height = screenImage.naturalHeight * scale;
-  const x = (event.clientX - box.left - (box.width - width) / 2) / width;
-  const y = (event.clientY - box.top - (box.height - height) / 2) / height;
-  if (x < 0 || x >= 1 || y < 0 || y >= 1 || sending) return;
-  const target = {x: Math.floor(1920 * x), y: Math.floor(1080 * y)};
-  if (await remoteInput({kind: 'move', ...target})) {
-    touchTarget = target;
-    renderPanel();
-  }
-};
-async function remoteInput(input) {
-  if (sending) return false;
-  sending = true;
-  renderPanel();
+// ---------------------------------------------------------------- 직접 입력(마우스·키보드) 보내기
+
+// 입력은 한 번에 하나만 Pi 로 보낸다(앞 입력이 HID 를 쓰는 동안 Pi 가 잠시 기다렸다 이어 실행한다).
+// 기다리는 동안 쌓인 커서 이동은 마지막 위치 하나로, 키는 한 묶음으로 합쳐 지연이 쌓이지 않게 한다.
+const inputQueue = [];
+let inputInFlight = false;
+function inputBusy() { return inputInFlight || inputQueue.length > 0; }
+
+function sendInput(item) {
+  const last = inputQueue[inputQueue.length - 1];
+  if (item.kind === 'move' && last && last.kind === 'move') inputQueue[inputQueue.length - 1] = item;
+  else if (item.kind === 'keys' && last && last.kind === 'keys' && last.keys.length + item.keys.length <= 32) last.keys.push(...item.keys);
+  else inputQueue.push(item);
+  pumpInput();
+}
+
+async function pumpInput() {
+  if (inputInFlight) return;
+  const item = inputQueue.shift();
+  if (!item) return;
+  inputInFlight = true;
   try {
-    await postJson('/input', input);
-    return true;
+    const response = await postJson('/input', item);
+    const reply = await response.json().catch(() => null);
+    if (reply && reply.ime) setIme(reply.ime === 'ko');
   } catch (err) {
     toast(err.message, true);
-    return false;
+    // 실패한 뒤 쌓인 키를 이어 치면 엉뚱한 글자가 나가므로 버린다(커서 이동은 다음 움직임이 다시 보낸다).
+    inputQueue.length = 0;
   } finally {
-    sending = false;
-    renderPanel();
+    inputInFlight = false;
+    pumpInput();
   }
 }
-for (const kind of ['right', 'left']) {
-  $(kind).onclick = () => touchTarget && remoteInput({kind, ...touchTarget});
+
+function setIme(korean) {
+  imeKorean = korean;
+  const chip = $('imeChip');
+  chip.textContent = korean ? '한' : 'A';
+  chip.classList.toggle('ko', korean);
+  $('kbIme').textContent = '입력 모드: ' + (korean ? '한글' : '영문') + ' (바로잡기)';
+  renderKeyLabels();
 }
+
+// 추정값만 고친다(노트북에는 아무 키도 보내지 않는다). 노트북 화면의 입력 모드와 다를 때 쓴다.
+async function correctIme() {
+  try {
+    const response = await postJson('/input', {kind: 'ime', korean: !imeKorean});
+    const reply = await response.json();
+    setIme(reply.ime === 'ko');
+    toast('입력 모드 추정값을 ' + (imeKorean ? '한글' : '영문') + '로 바로잡았습니다.');
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+$('imeChip').onclick = correctIme;
+$('kbIme').onclick = correctIme;
+
 $('typeForm').onsubmit = event => {
   event.preventDefault();
   const text = $('remoteText').value;
-  if (text.length) remoteInput({kind: 'text', text});
+  if (!text.length) return;
+  sendInput({kind: 'text', text});
+  $('remoteText').value = '';
 };
-for (const kind of ['esc', 'enter', 'tab', 'ctrl', 'alt', 'space']) {
-  const button = document.createElement('button');
-  button.textContent = kind.toUpperCase();
-  button.onclick = () => remoteInput({kind});
-  $('remoteKeys').append(button);
+
+// ---------------------------------------------------------------- 마우스(화면 탭·조이스틱)
+
+// imageBox 는 노트북 화면이 실제로 그려진 영역(여백 제외)이다.
+function imageBox() {
+  const img = $('screen');
+  const box = img.getBoundingClientRect();
+  const w = img.naturalWidth || 16, h = img.naturalHeight || 9;
+  const scale = Math.min(box.width / w, box.height / h);
+  const width = w * scale, height = h * scale;
+  return {left: (box.width - width) / 2, top: (box.height - height) / 2, width, height, box};
+}
+
+function placeMark(mark, point) {
+  const area = imageBox();
+  if (!area.box.width) return;
+  mark.style.left = area.left + area.width * point.x / DESKTOP.w + 'px';
+  mark.style.top = area.top + area.height * point.y / DESKTOP.h + 'px';
+}
+
+function renderCursor() {
+  $('cursorMark').hidden = false;
+  placeMark($('cursorMark'), cursor);
+  $('dragMark').hidden = !dragFrom;
+  if (dragFrom) placeMark($('dragMark'), dragFrom);
+  $('cursorText').textContent = '커서 (' + cursor.x + ', ' + cursor.y + ')' + (dragFrom ? ' · 끌기 중' : '');
+  $('drag').textContent = dragFrom ? '놓기' : '끌기 시작';
+  $('drag').classList.toggle('on', !!dragFrom);
+}
+window.addEventListener('resize', renderCursor);
+$('screen').onload = renderCursor;  // 첫 화면이 들어와 실제 크기를 알게 되면 커서 표시를 다시 놓는다
+
+function moveCursor(x, y) {
+  const next = {x: Math.round(Math.min(DESKTOP.w - 1, Math.max(0, x))), y: Math.round(Math.min(DESKTOP.h - 1, Math.max(0, y)))};
+  if (next.x === cursor.x && next.y === cursor.y) return;
+  cursor = next;
+  renderCursor();
+  sendInput({kind: 'move', ...cursor});
+}
+
+$('screen').onclick = event => {
+  const area = imageBox();
+  const x = (event.clientX - area.box.left - area.left) / area.width;
+  const y = (event.clientY - area.box.top - area.top) / area.height;
+  if (x < 0 || x >= 1 || y < 0 || y >= 1) return;
+  moveCursor(Math.floor(DESKTOP.w * x), Math.floor(DESKTOP.h * y));
+};
+
+$('left').onclick = () => { buzz(); sendInput({kind: 'left', ...cursor}); };
+$('right').onclick = () => { buzz(); sendInput({kind: 'right', ...cursor}); };
+$('center').onclick = () => moveCursor(960, 540);
+$('drag').onclick = () => {
+  buzz();
+  if (!dragFrom) {
+    dragFrom = {...cursor};
+    toast('끌기 시작점을 정했습니다. 조이스틱이나 화면 탭으로 옮긴 뒤 "놓기"를 누르세요.');
+  } else {
+    sendInput({kind: 'drag', from: dragFrom, to: {...cursor}, button: 'left'});
+    dragFrom = null;
+  }
+  renderCursor();
+};
+
+// 조이스틱: 손가락이 중심에서 벗어난 비율(0~1)의 제곱에 비례해 커서 속도를 정한다(살짝 밀면 정밀, 끝까지 밀면 빠름).
+const speedInput = $('speed');
+speedInput.value = localStorage.getItem(SPEED_STORAGE) || '1000';
+const showSpeed = () => { $('speedText').textContent = speedInput.value + ' px/s'; };
+speedInput.oninput = () => { localStorage.setItem(SPEED_STORAGE, speedInput.value); showSpeed(); };
+showSpeed();
+
+(() => {
+  const pad = $('joy'), knob = $('knob');
+  let pointer = null, offset = {x: 0, y: 0}, timer = 0, lastTick = 0, exact = {...cursor};
+  const radius = () => pad.clientWidth / 2 - 20;
+  function update(event) {
+    const box = pad.getBoundingClientRect();
+    let dx = event.clientX - (box.left + box.width / 2), dy = event.clientY - (box.top + box.height / 2);
+    const length = Math.hypot(dx, dy), limit = radius();
+    if (length > limit) { dx *= limit / length; dy *= limit / length; }
+    offset = {x: dx / limit, y: dy / limit};
+    knob.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+  }
+  function tick() {
+    const now = performance.now();
+    const dt = Math.min(0.1, (now - lastTick) / 1000);
+    lastTick = now;
+    const magnitude = Math.hypot(offset.x, offset.y);
+    if (magnitude < 0.08) return;
+    const speed = Number(speedInput.value) * magnitude * magnitude;
+    exact.x += offset.x / magnitude * speed * dt;
+    exact.y += offset.y / magnitude * speed * dt;
+    exact.x = Math.min(DESKTOP.w - 1, Math.max(0, exact.x));
+    exact.y = Math.min(DESKTOP.h - 1, Math.max(0, exact.y));
+    moveCursor(exact.x, exact.y);
+  }
+  pad.addEventListener('pointerdown', event => {
+    if (pointer !== null) return;
+    pointer = event.pointerId;
+    pad.setPointerCapture(pointer);
+    pad.classList.add('active');
+    exact = {...cursor};
+    lastTick = performance.now();
+    update(event);
+    timer = setInterval(tick, 40);
+    event.preventDefault();
+  });
+  pad.addEventListener('pointermove', event => { if (event.pointerId === pointer) update(event); });
+  const end = event => {
+    if (event.pointerId !== pointer) return;
+    pointer = null;
+    clearInterval(timer);
+    offset = {x: 0, y: 0};
+    pad.classList.remove('active');
+    knob.style.transform = '';
+  };
+  pad.addEventListener('pointerup', end);
+  pad.addEventListener('pointercancel', end);
+})();
+
+// ---------------------------------------------------------------- 가상 키보드
+
+// 키 정의: [Pi 키 이름, 표시, Shift 표시 또는 두벌식 자모, 너비]. 이름은 src/common/sequence.cpp keys_table 과 같다.
+const JAMO = {q:'ㅂ',w:'ㅈ',e:'ㄷ',r:'ㄱ',t:'ㅅ',y:'ㅛ',u:'ㅕ',i:'ㅑ',o:'ㅐ',p:'ㅔ',a:'ㅁ',s:'ㄴ',d:'ㅇ',f:'ㄹ',g:'ㅎ',
+              h:'ㅗ',j:'ㅓ',k:'ㅏ',l:'ㅣ',z:'ㅋ',x:'ㅌ',c:'ㅊ',v:'ㅍ',b:'ㅠ',n:'ㅜ',m:'ㅡ'};
+const SHIFTED = {'`':'~','1':'!','2':'@','3':'#','4':'$','5':'%','6':'^','7':'&','8':'*','9':'(','0':')','-':'_','=':'+',
+                 '[':'{',']':'}','\\':'|',';':':',"'":'"',',':'<','.':'>','/':'?'};
+const letters = text => [...text].map(c => [c, c.toUpperCase()]);
+const symbols = text => [...text].map(c => [c, c, SHIFTED[c]]);
+const MAIN_ROWS = [
+  {fn: true, keys: [['esc', 'Esc'], ...Array.from({length: 12}, (_, i) => ['f' + (i + 1), 'F' + (i + 1)])]},
+  {keys: [...symbols('`1234567890-='), ['backspace', '⌫', null, 1.6]]},
+  {keys: [['tab', 'Tab', null, 1.4], ...letters('qwertyuiop'), ...symbols('[]\\')]},
+  {keys: [['capslock', 'Caps', null, 1.6], ...letters('asdfghjkl'), ...symbols(";'"), ['enter', 'Enter', null, 1.9]]},
+  {keys: [['shift', 'Shift', null, 2], ...letters('zxcvbnm'), ...symbols(',./'), ['shift', 'Shift', null, 2]]},
+  {keys: [['ctrl', 'Ctrl', null, 1.3], ['win', 'Win', null, 1.2], ['alt', 'Alt', null, 1.2], ['hanja', '한자', null, 1.2],
+          ['space', 'Space', null, 4], ['hangul', '한/영', null, 1.4], ['menu', '☰', null, 1], ['ctrl', 'Ctrl', null, 1.3]]},
+];
+const NAV_ROWS = [
+  {fn: true, keys: [['printscreen', 'PrtSc'], ['scrolllock', 'ScrLk'], ['pause', 'Pause'], ['insert', 'Ins'], ['home', 'Home'], ['pageup', 'PgUp']]},
+  {fn: true, keys: [['delete', 'Del'], ['end', 'End'], ['pagedown', 'PgDn'], ['left', '←'], ['up', '↑'], ['down', '↓'], ['right', '→']]},
+];
+const PAD_ROWS = [
+  {keys: [['numlock', 'Num'], ['kp/', '/'], ['kp*', '*'], ['kp-', '−']]},
+  {keys: [['kp7', '7'], ['kp8', '8'], ['kp9', '9'], ['kpplus', '+']]},
+  {keys: [['kp4', '4'], ['kp5', '5'], ['kp6', '6'], ['kpenter', 'Enter']]},
+  {keys: [['kp1', '1'], ['kp2', '2'], ['kp3', '3'], ['kp0', '0'], ['kp.', '.']]},
+];
+const MODIFIERS = ['shift', 'ctrl', 'alt', 'win'];
+const REPEAT = new Set(['backspace', 'delete', 'space', 'left', 'right', 'up', 'down', 'enter']);
+const mods = {shift: 0, ctrl: 0, alt: 0, win: 0};  // 0 꺼짐 · 1 다음 키 하나 · 2 고정
+const keyButtons = [];
+
+function buildKeyboard(container, rows) {
+  for (const row of rows) {
+    const line = document.createElement('div');
+    line.className = 'kb-row';
+    for (const [name, label, extra, width] of row.keys) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'key' + (row.fn ? ' fn' : '') + (MODIFIERS.includes(name) ? ' mod' : '') + (name === 'hangul' ? ' ime' : '');
+      if (width) b.style.setProperty('--w', width);
+      b.dataset.key = name;
+      b.dataset.label = label;
+      if (extra) b.dataset.extra = extra;
+      attachKey(b, name);
+      line.append(b);
+      keyButtons.push(b);
+    }
+    container.append(line);
+  }
+}
+
+// renderKeyLabels 는 지금 입력 모드에 맞게 글자 키에 큰 글씨(한글이면 자모)를 보인다.
+function renderKeyLabels() {
+  for (const b of keyButtons) {
+    const name = b.dataset.key, label = b.dataset.label;
+    const jamo = JAMO[name];
+    let main = label, sub = b.dataset.extra || '';
+    if (jamo) {
+      main = imeKorean ? jamo : label;
+      sub = imeKorean ? label : jamo;
+    }
+    if (MODIFIERS.includes(name)) b.className = b.className.replace(/ (once|lock)/g, '') + (mods[name] === 1 ? ' once' : mods[name] === 2 ? ' lock' : '');
+    b.replaceChildren(document.createTextNode(main));
+    if (sub) {
+      const small = document.createElement('small');
+      small.textContent = sub;
+      b.append(small);
+    }
+  }
+}
+
+function pressKey(name) {
+  const active = MODIFIERS.filter(m => mods[m]);
+  sendInput({kind: 'keys', keys: [{key: name, mods: active}]});
+  let changed = false;
+  for (const m of MODIFIERS) if (mods[m] === 1) { mods[m] = 0; changed = true; }
+  if (changed) renderKeyLabels();
+}
+
+function attachKey(b, name) {
+  if (MODIFIERS.includes(name)) {
+    // 수정키: 짧게 = 다음 키 하나, 길게 = 고정, 붙은 상태에서 한 번 더 = 그 수정키만 보내기.
+    let downAt = 0;
+    b.addEventListener('pointerdown', event => { downAt = performance.now(); event.preventDefault(); });
+    b.addEventListener('pointerup', () => {
+      buzz();
+      if (performance.now() - downAt >= 450) mods[name] = mods[name] === 2 ? 0 : 2;
+      else if (mods[name] === 1) {
+        mods[name] = 0;
+        sendInput({kind: 'keys', keys: [{key: name, mods: MODIFIERS.filter(m => m !== name && mods[m])}]});
+      } else mods[name] = mods[name] ? 0 : 1;
+      renderKeyLabels();
+    });
+    return;
+  }
+  // 일반 키: 누르는 순간 보낸다. 지우기·방향키 등은 누르고 있으면 반복한다.
+  let repeatTimer = 0;
+  const stop = () => { clearTimeout(repeatTimer); clearInterval(repeatTimer); b.classList.remove('pressed'); };
+  b.addEventListener('pointerdown', event => {
+    event.preventDefault();
+    buzz();
+    b.classList.add('pressed');
+    pressKey(name);
+    if (REPEAT.has(name)) repeatTimer = setTimeout(() => { repeatTimer = setInterval(() => pressKey(name), 120); }, 450);
+  });
+  b.addEventListener('pointerup', stop);
+  b.addEventListener('pointercancel', stop);
+  b.addEventListener('pointerleave', stop);
+}
+
+buildKeyboard($('kbMain'), MAIN_ROWS);
+buildKeyboard($('kbExtra'), NAV_ROWS);
+buildKeyboard($('kbNumpad'), PAD_ROWS);
+renderKeyLabels();
+$('kbNav').onclick = () => { $('kbExtra').hidden = !$('kbExtra').hidden; $('kbNav').classList.toggle('on', !$('kbExtra').hidden); };
+$('kbPad').onclick = () => { $('kbNumpad').hidden = !$('kbNumpad').hidden; $('kbPad').classList.toggle('on', !$('kbNumpad').hidden); };
+
+// ---------------------------------------------------------------- 설정 화면
+
+let settings = null;
+
+async function loadSettings() {
+  try {
+    settings = await (await api('/settings')).json();
+    renderSettings();
+  } catch (err) {
+    $('settingsNotice').textContent = '설정을 읽지 못했습니다 · ' + err.message;
+  }
+}
+$('settingsReload').onclick = loadSettings;
+
+const BATTLE_FIELDS = ['hp_offset_px', 'viewport_scale_x', 'viewport_scale_y', 'view_margin_pct', 'ally_center_px', 'retreat_gap_ms'];
+
+function renderSettings() {
+  const s = settings;
+  $('settingsNotice').textContent = 'Pi 앱 화면과 같은 설정입니다. 저장하면 Pi 에도 바로 반영됩니다(시퀀스 내용은 Pi 앱에서 고칩니다).';
+  $('minSatiety').value = s.minSatiety ?? '';
+  $('battleCard').hidden = !s.battle;
+  if (s.battle) {
+    for (const name of BATTLE_FIELDS) $(name).value = s.battle[name] ?? '';
+    $('targetRows').replaceChildren(...s.battle.targets.map((target, i) => {
+      const row = document.createElement('tr');
+      const cell = text => { const td = document.createElement('td'); td.append(text); return td; };
+      const field = (name, value) => {
+        const input = document.createElement('input');
+        input.type = 'number';
+        input.inputMode = 'numeric';
+        input.dataset.target = i;
+        input.dataset.name = name;
+        input.value = value ?? '';
+        return input;
+      };
+      row.append(cell(i + 1 + '번째'), cell(field('lead_px', target.lead_px)), cell(field('pan_ms', target.pan_ms)));
+      return row;
+    }));
+  }
+  $('mappingCard').hidden = s.clickOffset === null;
+  $('clickOffset').value = s.clickOffset ?? '';
+  $('priorityCard').hidden = !s.priorities;
+  if (s.priorities) {
+    const [low, high] = s.priorityRange;
+    $('priorityFields').replaceChildren(...s.priorities.flatMap(item => {
+      const label = document.createElement('label');
+      const input = document.createElement('input');
+      label.textContent = item.label;
+      label.htmlFor = input.id = 'priority-' + item.key;
+      input.type = 'number';
+      input.inputMode = 'numeric';
+      input.min = low;
+      input.max = high;
+      input.value = item.value;
+      input.disabled = item.fixed;
+      input.dataset.key = item.key;
+      return [label, input];
+    }));
+  }
+  $('reconnectCard').hidden = !s.reconnect;
+  if (s.reconnect) {
+    const r = s.reconnect;
+    $('rcEnabled').checked = !!r.enabled;
+    $('rcInterval').value = r.interval_seconds;
+    $('rcPhoto').value = r.photo_delay_seconds;
+    $('rcLogin').value = r.login_delay_seconds;
+    $('rcSeq1').value = r.sequence_1 || '';
+    $('rcSeq2').value = r.sequence_2 || '';
+    $('rcCommand').value = (r.command || []).join('\n');
+  }
+}
+
+// number 는 입력칸 값을 숫자로 바꾼다(빈 칸·숫자가 아니면 그 이름으로 오류를 낸다).
+function number(id, label) {
+  const value = $(id).value.trim();
+  if (value === '' || !Number.isFinite(Number(value))) throw Error(label + ' 은(는) 숫자여야 합니다.');
+  return Number(value);
+}
+
+async function saveSetting(path, body, label) {
+  if (sending) return;
+  sending = true;
+  try {
+    await postJson('/settings/' + path, body);
+    toast(label + ' 저장됨');
+    await sleep(200);
+    await loadSettings();
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    sending = false;
+  }
+}
+
+$('saveBattle').onclick = () => {
+  try {
+    const body = {targets: []};
+    const labels = {hp_offset_px: 'HP바 아래 거리', viewport_scale_x: '가로 배율', viewport_scale_y: '세로 배율',
+                    view_margin_pct: '흰 사각형 여유', ally_center_px: '아군 중앙 보정', retreat_gap_ms: '퇴각 간격'};
+    for (const name of BATTLE_FIELDS) body[name] = number(name, labels[name]);
+    for (const input of document.querySelectorAll('#targetRows input')) {
+      const i = Number(input.dataset.target);
+      body.targets[i] = body.targets[i] || {};
+      if (input.value.trim() === '' || !Number.isFinite(Number(input.value))) throw Error(i + 1 + '번째 대상 값은 숫자여야 합니다.');
+      body.targets[i][input.dataset.name] = Number(input.value);
+    }
+    saveSetting('battle', body, '전투 설정');
+  } catch (err) {
+    toast(err.message, true);
+  }
+};
+$('saveOffset').onclick = () => {
+  try { saveSetting('click-offset', {offset: number('clickOffset', 'Y 보정')}, '우클릭 Y 보정'); }
+  catch (err) { toast(err.message, true); }
+};
+$('resetMapping').onclick = () => {
+  if (confirm('좌표 보정을 초기화할까요? 다시 보정할 때까지 자동 우클릭 위치가 맞지 않을 수 있습니다.'))
+    saveSetting('reset-mapping', {}, '보정 초기화');
+};
+$('savePriorities').onclick = () => {
+  const priorities = {};
+  for (const input of document.querySelectorAll('#priorityFields input:not(:disabled)')) priorities[input.dataset.key] = Number(input.value);
+  saveSetting('priorities', {priorities}, '입력 우선순위');
+};
+$('saveReconnect').onclick = () => {
+  try {
+    saveSetting('reconnect', {
+      enabled: $('rcEnabled').checked,
+      interval_seconds: number('rcInterval', '재접속 주기'),
+      photo_delay_seconds: number('rcPhoto', '사진 전 대기'),
+      login_delay_seconds: number('rcLogin', '시퀀스 2 전 대기'),
+      sequence_1: $('rcSeq1').value.trim(),
+      sequence_2: $('rcSeq2').value.trim(),
+      command: $('rcCommand').value.split('\n').map(line => line.trim()).filter(Boolean),
+    }, '재접속 설정');
+  } catch (err) {
+    toast(err.message, true);
+  }
+};
+$('huntWithSatiety').onclick = () => {
+  const value = $('minSatiety').value.trim();
+  const satiety = Number(value);
+  if (value === '' || !Number.isInteger(satiety) || satiety < 0 || satiety > 100) return toast('최소 포만감은 0~100 사이 정수여야 합니다.', true);
+  command('hunt-on', '자동 우클릭 켜기 (최소 포만감 ' + satiety + ')', {minSatiety: satiety});
+};
+$('flagWhisper').onclick = () => command('whisper', '귓속말 확인 표시');
+$('flagDead').onclick = () => command('dead', '본캐 사망 표시');
+
+function renderFlags() {
+  if (!state) return;
+  $('flagWhisper').classList.toggle('on', !!state.whisper);
+  $('flagWhisper').textContent = state.whisper ? '귓속말 확인 중 · 완료로' : '귓속말 확인 시작';
+  $('flagDead').classList.toggle('on', !!state.dead);
+  $('flagDead').textContent = state.dead ? '본캐 사망 중 · 부활로' : '본캐 사망 표시';
 }
 
 // ---------------------------------------------------------------- 버튼 설정 화면
@@ -685,7 +1286,7 @@ async function poll() {
   }
 }
 
-// frames 는 패널 화면을 보는 동안만 노트북 화면을 받는다(Pi 가 그동안 화면 요청 속도를 올린다).
+// frames 는 앱이 보이는 동안 노트북 화면을 받는다(화면은 모든 탭에서 위에 고정되어 있다. Pi 가 그동안 화면 요청 속도를 올린다).
 async function frames() {
   let version = '';
   let imageUrl = '';
@@ -695,7 +1296,7 @@ async function frames() {
     if (text) $('screenWaiting').textContent = text;
   };
   for (;;) {
-    if (!connected || document.hidden || page !== 'panel') {
+    if (!connected || document.hidden) {
       await sleep(300);
       continue;
     }

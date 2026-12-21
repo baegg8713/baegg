@@ -165,6 +165,26 @@ TEST_CASE("confirmed manual battle adopts the new monster type and ignores other
     CHECK(f.engine.hunter().target_id == std::optional<std::uint16_t>(same_type));
 }
 
+TEST_CASE("0x4B manual battle switches hunting from subtype 60 to 58 only") {
+    HuntFixture f;
+    f.engine.hunter().last_clicked_type = MonsterType{0x4B, 60};
+    f.state.battle = true;
+    f.state.battle_number = 1;
+    f.state.battle_target = msg::BattleTarget{0x9692, 0x4B, 58};
+    f.publish_state();
+    f.tick(1, 106.5);
+    REQUIRE(f.engine.hunter().last_clicked_type);
+    CHECK(*f.engine.hunter().last_clicked_type == MonsterType{0x4B, 58});
+    f.state.battle = false;
+    f.state.ended_until_mono = 5;
+    f.state.entities.push_back(entity(0xB201, 11, 10, 112, 0x4B, 60, 112));
+    f.state.entities.push_back(entity(0xB202, 12, 10, 112, 0x4B, 68, 112));
+    f.state.entities.push_back(entity(0xB74A, 14, 10, 112, 0x4B, 58, 112));
+    f.publish_state();
+    f.tick(5.1, 112);
+    CHECK(f.engine.hunter().target_id == 0xB74A);
+}
+
 // (앱으로서 설명) 포만감 부족·BLE 끊김·연결 종료·사냥 중지 상태에서는 아무 입력도 보내지 않는다.
 TEST_CASE("hunter sends nothing for low satiety, missing BLE, closed connection or after stop") {
     HuntFixture f;

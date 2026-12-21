@@ -108,6 +108,7 @@ TEST_CASE("Battle result snapshot compact entries next to the player record are 
     ByteVec body(22, 0);
     ByteVec a = compact(0x13D0000 | different, 10, 0x84);
     ByteVec b = compact(0x13D0000 | matching, 14, 0x8A);
+    b[8] = 0x4B;
     body.insert(body.end(), a.begin(), a.end());
     body.insert(body.end(), b.begin(), b.end());
 
@@ -116,6 +117,7 @@ TEST_CASE("Battle result snapshot compact entries next to the player record are 
     REQUIRE(details.size() == 2);
     CHECK(details[0].subtype_raw == 0x84);
     CHECK(details[1].subtype_raw == 0x8A);
+    CHECK(details[1].type_raw == 0x4B);
     CHECK(details[1].entity_id == (0x13D0000 | matching));
     CHECK(to_json(details[0])["body_offset"] == 22);
 }

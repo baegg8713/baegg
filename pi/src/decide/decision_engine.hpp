@@ -48,12 +48,7 @@
 
 namespace pi::decide {
 
-// kLoginTabSettleSeconds 는 접속 후 Tab 입력이 끝난 뒤 패턴 판독을 다시 켜기까지 기다리는 시간(초)입니다.
-// Tab 이 미니맵 대비를 바꾸기 전에 찍힌 프레임으로 패턴을 읽으면 못 읽거나 잘못 읽어 퇴각한다.
-inline constexpr double kLoginTabSettleSeconds = 0.3;
-
-// kPatternUnreadSeconds 는 전투 시작 미니맵을 이 시간(초) 동안 계속 못 읽으면 Tab 을 누르고, Tab 뒤에도 못 읽으면 퇴각하는 기준입니다.
-// 미니맵 대비가 낮으면(Tab 꺼짐) 흰 사각형을 못 찾는다. 전투 진입 직후 화면 전환 중의 몇 장 때문에 Tab 을 누르지 않도록 여유를 둔다.
+// 전투 진입 직후 화면 전환을 감안해 미니맵 판독 실패가 이 시간(초) 동안 이어지면 퇴각한다.
 inline constexpr double kPatternUnreadSeconds = 1.5;
 
 // kPendingInputMaxSeconds 는 선점 입력이 앞 입력의 취소를 기다릴 수 있는 최대 시간(초)입니다.
@@ -274,15 +269,9 @@ private:
     // keep_camera_rates 는 지금 전투의 화살표 속도를 다음 전투용으로 보관합니다.
     // 전투 계획을 버리거나 바꾸기 직전에 불러, 배운 속도가 계획과 함께 사라지지 않게 한다.
     void keep_camera_rates();
-    // check_pattern_unread 는 전투 시작 미니맵을 계속 못 읽는지 보고 Tab 요청이나 퇴각 사유를 정합니다.
-    // 미니맵 대비가 낮아(Tab 꺼짐) 배치를 못 읽는 전투가 6초 정체 감시까지 아무것도 못 하고 기다리지 않게 한다.
     void check_pattern_unread(BattleCamera& plan, const msg::FrameReading& frame);
-    // 전투 시작 미니맵을 못 읽기 시작한 프레임 시각(요청 시각)과, 판독 실패로 Tab 을 이미 누른 전투.
-    // 못 읽으면 Tab → 다시 판독 → 그래도 못 읽으면 퇴각한다(Tab 은 전투마다 한 번).
     std::optional<double> pattern_unread_since_;
     std::int64_t pattern_unread_frame_ = 0;
-    std::optional<BattleKey> pattern_tab_key_;
-    bool pattern_tab_requested_ = false;  // 대기 중인 Tab 이 접속 후 Tab 이 아니라 판독 실패 재시도다(로그 문구용)
     std::map<std::int64_t, BattleSubmission> battle_submissions_;  // (언어/문법 설명) std::map: 키 순으로 정렬된 연관 컨테이너(레드블랙 트리). 제출 id 로 진단 연결 정보를 찾는다.
     std::vector<Deferred> deferred_;
 
@@ -295,13 +284,10 @@ private:
     std::optional<double> field_without_battle_since_;
     bool battle_delay_reported_ = false;
     bool login_hunt_pending_ = false;
-    bool login_tab_pending_ = false;
-    std::optional<std::int64_t> login_tab_id_;   // 결과를 기다리는 접속 후 Tab 시퀀스 id
-    double login_tab_settle_until_ = 0;          // Tab 이 미니맵에 적용될 때까지 패턴 판독을 미루는 monotonic
     std::optional<double> login_started_;
     int normal_battles_ = 0, abnormal_battles_ = 0;
-    std::optional<BattleKey> pending_retreat_;
-    bool pending_retreat_normal_ = false;
+    std::optional<BattleKey> pending_battle_;
+    bool pending_battle_normal_ = false;
     void finish_login_session();
     // PhotoWait·LoginReady 는 설정한 대기(사진 전·시퀀스 2 전)가 끝나기를 기다리는 단계다(photo_at_·login_at_).
     enum class ReconnectPhase { Idle, Logout, PhotoWait, Photo, Script, LoginReady, Login };

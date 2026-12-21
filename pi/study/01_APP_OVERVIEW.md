@@ -41,7 +41,7 @@ Raspberry Pi 5 가 **노트북에서 돌아가는 게임 "거상" 을 (1) 네트
 | 보정 | 게임 좌표 ↔ 화면 픽셀 보정(좌상단 이동 기록), 객체 목록과 "자동 클릭 판정" | `decide/corner_calibration.*`, `decide/screen_mapping.*`, `decide/targeting.*` |
 | 시퀀스 | 저장한 입력 시퀀스(JSON) 버튼 실행·편집 | `common/sequence.*`, `ui/sequence_editor_model.*` |
 | 전투 | 전투 진행 문구, 전투 입력 설정, 최소 포만감, 귓속말 확인·사망 수동 표시 | `decide/battle_camera.*`, `decide/battle_inputs.*` |
-| 입력 설정 | 입력 종류별 우선순위(1~8, 퇴각 9 고정)와 짧은 시퀀스(A·F·Tab·사냥 우클릭 등) 편집 | `common/input_settings.*`, `decide/input_arbiter.*` |
+| 입력 설정 | 입력 종류별 우선순위(1~8, 퇴각 9 고정)와 짧은 시퀀스(A·F·사냥 우클릭 등) 편집 | `common/input_settings.*`, `decide/input_arbiter.*` |
 | 재접속 | 주기적 재접속 사용·주기·시퀀스 1·2 파일·스크립트·단계 사이 대기 | `common/reconnect_settings.*`, `decide/decision_engine.cpp`(`advance_reconnect`) |
 
 사용 순서(README §5): 연결 탭에서 어댑터 선택 → `캡처 시작` → 게임 접속(이미 접속 중이면 재접속: SYN 을 봐야 해석 가능) → 노트북에서 `Pi5-ABS-HID` 페어링(앱이 뜨면 BLE 광고가 자동으로 시작된다, 최초 1회) → 보정 탭에서 좌표 보정 → 전투 탭에서 최소 포만감 → `자동 우클릭 켜기`.

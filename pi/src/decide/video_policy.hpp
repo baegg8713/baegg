@@ -56,7 +56,6 @@ struct VideoInput {
     double record_until = 0;
     bool portraits = false;
     bool mobile_viewing = false;
-    bool hold_pattern = false;   // 접속 후 Tab 이 미니맵에 적용되기 전이라 패턴 판독을 미룬다
     double hp_center_offset = 0; // HP바 아래 끝 → 몬스터 중심 거리(frame px). 전투 입력 설정 hp_offset_px 에서 바꾼다
 };
 

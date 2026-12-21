@@ -43,7 +43,6 @@ msg::InputOwner owner_of(common::InputKind kind) {
         case common::InputKind::Reconnect: return msg::InputOwner::Manual;
         case common::InputKind::RejectionMove:
         case common::InputKind::RejectionNotice: return msg::InputOwner::Trigger;
-        case common::InputKind::LoginTab:
         case common::InputKind::Battle:
         case common::InputKind::Retreat: return msg::InputOwner::Battle;
     }
@@ -497,7 +496,6 @@ void DecisionEngine::on_state_changed(const msg::StateChanged& message) {
         login_started_ = cause.unix_s;
         reconnect_due_ = now_mono() + reconnect_settings_.interval_seconds;
         login_hunt_pending_ = true;
-        login_tab_pending_ = true;
         hunter_.reset_portrait_setup();
         hunter_.last_clicked_type.reset();
         log("게임 접속 · 전투 집계 시작");
@@ -701,13 +699,13 @@ void DecisionEngine::handle_battle_ended(const msg::BattleEnded& message) {
         message.field_entity ? "일반 필드 몬스터 " + hex4(*message.field_entity) : std::string("종료 패킷");
     log("전투 종료 판정 · " + detail + " · " + evidence);
     const BattleKey key{snapshot_->capture_epoch, snapshot_->session, message.battle_number};
-    if (login_started_ && pending_retreat_ == key) {
-        pending_retreat_.reset();
-        if (battle_handled_ != key) {
-            bus_.publish(msg::BattleCounted{pending_retreat_normal_, message.packet_time});
-            if (pending_retreat_normal_) ++normal_battles_;
+    if (pending_battle_ == key && battle_handled_ != key) {
+        pending_battle_.reset();
+        bus_.publish(msg::BattleCounted{pending_battle_normal_, message.packet_time});
+        if (login_started_) {
+            if (pending_battle_normal_) ++normal_battles_;
             else ++abnormal_battles_;
-            log(std::string(pending_retreat_normal_ ? "정상 전투 +1" : "비정상 전투 +1") +
+            log(std::string(pending_battle_normal_ ? "정상 전투 +1" : "비정상 전투 +1") +
                 " · 접속 누적 정상 " + std::to_string(normal_battles_) +
                 "회, 비정상 " + std::to_string(abnormal_battles_) + "회");
         }
@@ -784,16 +782,6 @@ void DecisionEngine::on_sequence_finished(const msg::SequenceFinished& finished)
                 arbiter_.pending.reset();
                 submit_input(next);
             }
-        }
-    }
-    if (login_tab_id_ && *login_tab_id_ == finished.id) {
-        // Tab 이 실제로 나갔을 때만 끝낸다. 실패·취소면 다음 전투 주기에 다시 누른다(미니맵 대비가 낮으면 패턴을 못 읽는다).
-        login_tab_id_.reset();
-        if (finished.result.ok()) {
-            login_tab_pending_ = false;
-            login_tab_settle_until_ = now_mono() + kLoginTabSettleSeconds;
-        } else {
-            log("접속 후 Tab 실패 · 다시 시도");
         }
     }
     arbiter_.deliver(finished.id, finished.result);
@@ -1063,10 +1051,8 @@ void DecisionEngine::finish_login_session() {
     bus_.publish(msg::HuntingSessionEnded{*login_started_, now_wall(), normal_battles_, abnormal_battles_});
     login_started_.reset();
     normal_battles_ = abnormal_battles_ = 0;
-    pending_retreat_.reset();
-    login_hunt_pending_ = login_tab_pending_ = false;
-    login_tab_id_.reset();
-    login_tab_settle_until_ = 0;
+    pending_battle_.reset();
+    login_hunt_pending_ = false;
 }
 
 /*
@@ -1540,7 +1526,6 @@ void DecisionEngine::advance_video() {
     input.retreat = battle_camera_ && battle_camera_->key == key && battle_camera_->finished &&
                     !(battle_handled_ && *battle_handled_ == key);
     input.recording = rejection_recording_;
-    input.hold_pattern = login_tab_id_.has_value() || now < login_tab_settle_until_;
     input.record_until = rejection_record_until_;
     input.hp_center_offset = battle_view(battle_inputs_.data).hp_center_offset;
     if (auto policy = video_.update(input)) {  // (언어/문법 설명) if (auto policy = f()) — optional 을 받아 값이 있을 때만 블록 실행. 조건이 안 바뀌었으면 nullopt 가 와서 아무것도 안 보낸다.
@@ -1630,8 +1615,7 @@ void DecisionEngine::keep_camera_rates() {
  * (앱으로서 설명) 패턴 판독 중인 전투 프레임 한 장을 보고 "미니맵을 못 읽는 상태" 가 이어지는지 센다.
  *   못 읽음 = 거상 화면은 판독했는데(camera 있음) 흰 사각형으로 내 방향조차 못 정한 프레임(배치·방향 없음).
  *   방향을 읽었으면(정상·예외 배치 모두) 미니맵은 읽힌 것이라 초기화한다. 예외 배치의 퇴각은 기존 경로가 맡는다.
- *   kPatternUnreadSeconds 동안 이어지면: 이 전투에서 Tab 을 아직 안 눌렀으면 Tab 을 요청하고(접속 후 Tab 과 같은 경로·대기),
- *   이미 눌렀으면 퇴각 사유를 정한다.
+ *   kPatternUnreadSeconds 동안 이어지면 퇴각한다.
  */
 void DecisionEngine::check_pattern_unread(BattleCamera& plan, const msg::FrameReading& frame) {
     const bool unread = frame.camera && !frame.pattern && !frame.direction;
@@ -1642,15 +1626,7 @@ void DecisionEngine::check_pattern_unread(BattleCamera& plan, const msg::FrameRe
     if (!pattern_unread_since_) pattern_unread_since_ = frame.requested_at;
     if (frame.requested_at - *pattern_unread_since_ < kPatternUnreadSeconds) return;
     pattern_unread_since_.reset();
-    // Tab 이 아직 안 나갔으면(키보드 연결 대기 등) 그 결과를 보기 전에 퇴각하지 않는다.
-    if (login_tab_pending_ || login_tab_id_) return;
-    if (!(pattern_tab_key_ && *pattern_tab_key_ == plan.key)) {
-        // Tab 을 보낼 때 pattern_tab_key_ 를 정한다. 보내는 동안·적용 대기 중에는 패턴 판독이 꺼져 있어(hold_pattern) 그 사이 프레임은 세지 않는다.
-        login_tab_pending_ = true;
-        pattern_tab_requested_ = true;
-        return;
-    }
-    plan.timeout_reason = "미니맵 판독 실패 · Tab 후에도 판독 불가";
+    plan.timeout_reason = "미니맵 판독 실패";
     trace_.record("pattern_unread", json{{"frame_id", frame.timing.frame_id}, {"detail", frame.detail}});
 }
 
@@ -1671,6 +1647,9 @@ void DecisionEngine::update_battle_camera(const BattleKey& key) {
     if (!plan || mobile_manual_ || !(plan->key == key) || (battle_handled_ && *battle_handled_ == key) || closing_ || rejection_paused_ ||
         reconnect_phase_ != ReconnectPhase::Idle)
         return;
+    // 퇴각 확인 입력 전에 종료돼도 마지막 자동 전투 결과를 종료 패킷과 연결한다.
+    pending_battle_ = key;
+    pending_battle_normal_ = plan->completed_targets;
     const msg::FrameReading* latest = latest_ ? &*latest_ : nullptr;
     battle_detail_ = pattern_text() + " · " + plan->detail;
     const double now = now_mono();
@@ -1698,17 +1677,6 @@ void DecisionEngine::update_battle_camera(const BattleKey& key) {
     }
     const bool keys_ready = ble_.running && ble_.keyboard;
     const bool mouse_ready = ble_.running && ble_.absolute_mouse;
-    if (login_tab_pending_ && !login_tab_id_ && keys_ready && !snapshot_->dead && !plan->finished && !trigger &&
-        !hunt_manually_stopped_) {
-        // Tab 우선순위가 실행 중 입력보다 낮으면 그 입력이 끝나기를 기다린다(run_sequence 가 거절하며 예외를 던지기 전에 거른다).
-        if (arbiter_.admit(input_settings_.priority(common::InputKind::LoginTab)) == Admission::Rejected) return;
-        login_tab_id_ = run_sequence(input_settings_.steps(common::InputKind::LoginTab), common::InputKind::LoginTab);
-        // 이 전투에서 이미 Tab 을 눌렀으므로, 그래도 미니맵을 못 읽으면 다시 누르지 않고 퇴각한다(Tab 은 켜고 끄는 키다).
-        pattern_tab_key_ = key;
-        log(pattern_tab_requested_ ? "미니맵 판독 실패 · Tab" : "접속 후 첫 전투 · Tab");
-        pattern_tab_requested_ = false;
-        return;
-    }
     if (!keys_ready && !plan->finished) {
         battle_detail_ = pattern_text() + " · 블루투스 키보드 연결 대기";
         trace_.decision(*plan, "ble_wait", latest, std::nullopt, battle_feed_status_, now, tick_.now_wall_ns);
@@ -1743,6 +1711,7 @@ void DecisionEngine::update_battle_camera(const BattleKey& key) {
         }
         const auto sequence =
             plan->next_sequence(observation, now, mouse_ready, keys_ready, retreat_view, scene);
+        pending_battle_normal_ = plan->completed_targets;
         if (plan->feedback_serial != previous_feedback && latest && trace_.active()) {
             json fields = plan->last_feedback;
             fields["input_id"] = trace_.trace_input;
@@ -1778,10 +1747,6 @@ void DecisionEngine::update_battle_camera(const BattleKey& key) {
             const std::int64_t id =
                 run_sequence(*sequence, plan->finished ? common::InputKind::Retreat : common::InputKind::Battle);
             plan->input_submitted(id);
-            if (plan->retreat_stage == RetreatStage::Confirm && (plan->completed_targets || plan->timeout_reason)) {
-                pending_retreat_ = key;
-                pending_retreat_normal_ = plan->completed_targets;
-            }
             trace_.trace_input += 1;
             trace_.decision(*plan, "input", latest, sequence, battle_feed_status_, now, tick_.now_wall_ns);
             battle_submissions_[id] = BattleSubmission{trace_.trace_id(), trace_.trace_input};  // (언어/문법 설명) map[key] = 값: 키가 없으면 새로 만들고 값을 대입한다.

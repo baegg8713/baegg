@@ -23,6 +23,7 @@
 #include <string>
 #include <utility>
 
+#include "common/game_types.hpp"
 #include "cp949.hpp"
 
 namespace pi::interpret::packet {
@@ -878,7 +879,7 @@ DecodeOutput decode_s2c_8000(ByteView raw, std::optional<std::uint32_t> player_i
 
 // (앱으로서 설명) 몬스터로 보는 type 바이트 값들. Hunter 의 사냥 대상 후보와 압축 엔티티 레코드 판정에 쓰인다.
 bool is_monster_type(std::uint64_t code) {
-    return code == 0x44 || code == 0x48 || code == 0x49 || code == 0x4A || code == 0x4D;
+    return code <= 0xFF && common::is_monster_type(static_cast<int>(code));
 }
 
 // (개발지식을 위한 설명) 실수를 "%.1f" 문자열로 만들었다가 다시 숫자로 읽는 것은 Python round(x, 1) 과 같은 결과를 얻는 실용적 기법이다(정확한 2진 값 기준 반올림).

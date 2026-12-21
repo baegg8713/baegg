@@ -50,7 +50,6 @@ json default_input_steps(InputKind kind) {
         }
         case InputKind::RejectionMove:
             return json::array({json{{"goto", {{"x", 1400}, {"y", 200}}}}, json{{"wait", 100}}});
-        case InputKind::LoginTab: return json::array({json{{"keyboard", "tab"}}});
         case InputKind::Satiety:
         case InputKind::PortraitBaseline:
         case InputKind::MemberRevive:
@@ -107,6 +106,7 @@ InputSettings InputSettings::from_json(const json& data) {
         const auto& priorities = data["priorities"];
         if (!priorities.is_object()) throw std::invalid_argument("priorities 는 객체여야 합니다.");
         for (const auto& [key, value] : priorities.items()) {
+            if (key == "login_tab") continue;  // 이전 버전의 자동 Tab 설정
             const InputKind kind = kind_by_key(key);
             if (kind == InputKind::Retreat) continue;   // 퇴각은 고정이라 파일 값은 쓰지 않는다
             if (!value.is_number_integer() || value.get<int>() < kMinInputPriority ||
@@ -121,6 +121,7 @@ InputSettings InputSettings::from_json(const json& data) {
         const auto& sequences = data["sequences"];
         if (!sequences.is_object()) throw std::invalid_argument("sequences 는 객체여야 합니다.");
         for (const auto& [key, value] : sequences.items()) {
+            if (key == "login_tab") continue;  // 이전 버전의 자동 Tab 설정
             const InputKind kind = kind_by_key(key);
             if (kind == InputKind::IdleRecovery) continue;  // 이전 버전의 Esc 복구 설정
             // Upgrade the old wait/Enter presets without replacing custom sequences.

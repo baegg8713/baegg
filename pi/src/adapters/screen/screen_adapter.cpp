@@ -513,6 +513,7 @@ void ScreenAdapter::serve(int fd) {
     send_all(fd, {'P'}, kFrameTimeoutS);  // (앱으로서 설명) 인사 바이트 'P'. 송신기가 Pi 와 연결됐음을 안다
     std::int64_t shuffle_round = 0;
     ShuffleProcess shuffle;
+    double next_shuffle_warning = 0;
     double normal_due = 0;
     std::optional<std::uint64_t> normal_token;
     cursor_connected_ = true;
@@ -553,15 +554,19 @@ void ScreenAdapter::serve(int fd) {
                 bus_.publish(msg::ShuffleFinished{shuffle_round, 0, "셔플 중지"});
             } else {
                 try {
+                    bus_.publish(msg::LogLine{"셔플 실행 요청 · /usr/bin/python3 " + options_.shuffle_script +
+                                              " --source -", "screen"});
                     shuffle.start(options_.shuffle_script);
-                    bus_.publish(msg::LogLine{"셔플 추적 시작", "screen"});
+                    next_shuffle_warning = 0;
+                    bus_.publish(msg::LogLine{"셔플 Python 프로세스 시작 · 화면 전송 대기", "screen"});
                 } catch (const std::exception& error) {
                     bus_.publish(msg::ShuffleFinished{shuffle_round, 0, error.what()});
                 }
             }
         }
-        if (auto result = shuffle.poll_result())
-            bus_.publish(msg::ShuffleFinished{shuffle_round, *result, *result ? "" : "Python 결과를 확인하세요"});
+        std::string shuffle_error;
+        if (auto result = shuffle.poll_result(shuffle_error))
+            bus_.publish(msg::ShuffleFinished{shuffle_round, *result, shuffle_error});
         Request request = current_request();
         const auto& policy = request.policy;
         int rate = negotiated ? policy.rate : (policy.rate ? policy.rate : 1);
@@ -618,6 +623,10 @@ void ScreenAdapter::serve(int fd) {
             detail = magic == "DNON" ? "거상 창 없음" : "화면 수신 중";
             // 본문이 온 경우에만 한 장 요청이 채워진 것으로 본다. NONE/FAIL 이면 다음 주기에 다시 요청한다.
             if (deliver_normal) once = request.token;
+        }
+        if (shuffle.running() && (!jpeg || magic == "DNON") && requested_at >= next_shuffle_warning) {
+            bus_.publish(msg::LogLine{"셔플 화면 확인 필요 · " + detail, "screen"});
+            next_shuffle_warning = requested_at + 3;
         }
         if (shuffle.running() && jpeg) {
             try {

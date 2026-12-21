@@ -38,7 +38,7 @@ using msg::Direction;
 inline constexpr std::array<std::uint8_t, 17> SHORT_CLIENT_MASK = {
     'g', 'e', 'r', 'A', 'k', 's', 'a', 'n', 'g', '5', '4', '8', '7', '6', '3', '2', '1'};
 
-// is_monster_type 은 엔티티 레코드의 type 바이트가 몬스터로 보는 값(0x44·0x48·0x49·0x4A·0x4D)인지 봅니다.
+// 엔티티 레코드의 type 바이트를 common/game_types.hpp 의 공통 몬스터 목록으로 판정합니다.
 // 22바이트 압축 엔티티 레코드를 다른 바이트열과 가르는 판정 기준입니다(Python MONSTER_TYPE_CANDIDATES).
 bool is_monster_type(std::uint64_t code);
 

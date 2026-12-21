@@ -32,7 +32,6 @@ enum class InputKind {
     Reconnect,         // 재접속 시퀀스 1·2
     RejectionMove,     // 거절 14 사진 전 커서 이동
     RejectionNotice,   // 거절 14 공지 입력
-    LoginTab,          // 접속 후 첫 전투 Tab
     Battle,            // 전투 입력(시작·시점 이동·공격)
     Retreat,           // 퇴각
 };
@@ -64,7 +63,7 @@ inline constexpr const char* kTargetPoint = "target";
 
 // kInputKinds 는 모든 입력 종류의 표입니다(화면에 보이는 순서).
 // 설정 파일의 키와 화면 문구, 기본 우선순위(사냥 1 · 수동 3 · 전투 5 · 퇴각 9)가 모두 여기서 나온다.
-inline constexpr std::array<InputKindInfo, 15> kInputKinds = {{
+inline constexpr std::array<InputKindInfo, 14> kInputKinds = {{
     {InputKind::HunterClick, "hunter_click", "사냥 우클릭", 1, SequenceSource::Settings, ""},
     {InputKind::CombatMode, "combat_mode", "전투모드 A", 1, SequenceSource::Settings, ""},
     {InputKind::CombatSetup, "combat_setup", "초상화 켜기 F", 1, SequenceSource::Settings, ""},
@@ -77,7 +76,6 @@ inline constexpr std::array<InputKindInfo, 15> kInputKinds = {{
     {InputKind::Reconnect, "reconnect", "재접속", 3, SequenceSource::ReconnectFiles, "재접속 시퀀스 1·2 파일"},
     {InputKind::RejectionMove, "rejection_move", "거절 14 커서 이동", 3, SequenceSource::Settings, ""},
     {InputKind::RejectionNotice, "rejection_notice", "거절 14 공지", 3, SequenceSource::Generated, "결과.txt 의 문구를 입력"},
-    {InputKind::LoginTab, "login_tab", "접속 후 Tab", 5, SequenceSource::Settings, ""},
     {InputKind::Battle, "battle", "전투 입력", 5, SequenceSource::BattleTab, "전투 탭에서 편집"},
     {InputKind::Retreat, "retreat", "퇴각", kRetreatPriority, SequenceSource::BattleTab, "전투 탭에서 편집"},
 }};

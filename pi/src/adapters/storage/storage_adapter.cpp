@@ -522,6 +522,8 @@ void StorageAdapter::archive_frame(const msg::FrameReceived& frame) {
 // (개발지식을 위한 설명) 로그 쓰기 실패를 다시 LogLine 으로 보내면 그것도 실패해 끝없이 되풀이된다. 그래서 stderr 로만 남긴다.
 void StorageAdapter::on_log(const msg::LogLine& line) {
     std::string text = storage_detail::clock_local_now() + " " + line.text + "\n";
+    if (line.text.starts_with("셔플") || line.text.starts_with("거절 분기 픽셀"))
+        std::fprintf(stderr, "[shuffle_live] %s", text.c_str());
     post([this, text = std::move(text)] {
         try {
             storage_detail::append_file((fs::path(paths_.log_dir) / "application.log").string(), text);

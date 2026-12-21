@@ -452,14 +452,14 @@ TEST_CASE("ui view carries the status header and input state at ten hertz") {
 TEST_CASE("saving input settings validates, stores and applies them") {
     EngineFixture f;
     bus::Recorder<msg::InputSettingsView> views{f.bus};
-    const json data = json::parse(R"({"priorities": {"satiety": 6}, "sequences": {"login_tab": [{"keyboard": "t"}]}})");
+    const json data = json::parse(R"({"priorities": {"satiety": 6}, "sequences": {"combat_mode": [{"keyboard": "t"}]}})");
     const json satiety = json::parse(R"([{"keyboard": "i"}, {"wait": 300}, {"keyboard": "i"}])");
 
     const auto reply = f.command(msg::SaveInputSettings{0, data, satiety});
 
     REQUIRE(reply.ok);
     CHECK(f.engine.input_settings().priority(common::InputKind::Satiety) == 6);
-    CHECK(f.engine.input_settings().steps(common::InputKind::LoginTab) == json::parse(R"([{"keyboard": "t"}])"));
+    CHECK(f.engine.input_settings().steps(common::InputKind::CombatMode) == json::parse(R"([{"keyboard": "t"}])"));
     REQUIRE(f.saves.size() == 2);
     CHECK(f.saves.messages[0].name == msg::ConfigName::SatietySequence);
     CHECK(f.saves.messages[0].data == satiety);

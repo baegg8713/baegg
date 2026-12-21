@@ -18,7 +18,7 @@ public:
     void start(const std::string& script);
     void stop();
     bool running() const { return pid_ > 0; }
-    std::optional<int> poll_result();
+    std::optional<int> poll_result(std::string& error);
     void offer(const msg::Bytes& jpeg);
 private:
     pid_t pid_ = -1;

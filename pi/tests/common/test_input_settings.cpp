@@ -32,7 +32,9 @@ TEST_CASE("input settings fill missing keys with defaults and keep retreat fixed
     CHECK(settings.priority(InputKind::Satiety) == 6);
     CHECK(settings.priority(InputKind::Retreat) == 9);
     CHECK(settings.priority(InputKind::Battle) == 5);
-    CHECK(settings.steps(InputKind::LoginTab) == Json::parse(R"([{"keyboard": "tab"}])"));
+    const auto migrated = InputSettings::from_json(Json::parse(
+        R"({"priorities":{"login_tab":5,"satiety":6},"sequences":{"login_tab":[{"keyboard":"tab"}]}})"));
+    CHECK(migrated.to_json() == settings.to_json());
 }
 
 // (앱으로서 설명) 범위 밖 우선순위·모르는 키·잘못된 시퀀스는 설정 전체를 거절한다.

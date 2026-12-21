@@ -249,8 +249,9 @@ TEST_CASE("field battle alarm requires fifty consecutive seconds outside battle 
     CHECK(alarms.size() == 1);
 }
 
-TEST_CASE("one login sends Tab once and counts only its confirmed retreats") {
+TEST_CASE("automatic battles read immediately and count each end once") {
     EngineFixture f;
+    bus::Recorder<msg::BattleCounted> counts{f.bus};
     bus::Recorder<msg::HuntingSessionEnded> summaries{f.bus};
     f.hid(true, true, true);
     msg::StateCause packet;
@@ -269,11 +270,8 @@ TEST_CASE("one login sends Tab once and counts only its confirmed retreats") {
         f.publish_state();
         auto before = f.submits.size();
         f.tick(start);
-        if (number == 1) {
-            REQUIRE(f.submits.size() == before + 1);
-            CHECK(f.submits.last().steps == json::array({json{{"keyboard", "tab"}}}));
-            f.finish(ok_result());
-        } else CHECK(f.submits.size() == before);
+        CHECK(f.submits.size() == before);
+        CHECK(f.engine.frame_policy().mode == msg::ReadingMode::Pattern);
         auto* plan = f.engine.battle_camera();
         REQUIRE(plan);
         plan->finished = true;
@@ -291,6 +289,9 @@ TEST_CASE("one login sends Tab once and counts only its confirmed retreats") {
         f.bus.publish(end);
         f.bus.publish(end);
         f.publish_state();
+        REQUIRE(counts.size() == static_cast<std::size_t>(number));
+        CHECK(counts.last().normal == (number == 1));
+        CHECK(counts.last().ended_at == start + 2);
     }
     f.bus.publish(msg::Shutdown{});
     f.bus.dispatch();
@@ -299,73 +300,18 @@ TEST_CASE("one login sends Tab once and counts only its confirmed retreats") {
     CHECK(summaries.last().abnormal == 1);
 }
 
-namespace {
-
-void login_and_enter_battle(EngineFixture& f) {
-    f.hid(true, true, true);
-    msg::StateCause packet;
-    packet.unix_s = 100;
-    f.publish_state(packet);
+TEST_CASE("mobile battle counts survive an early end without login or retreat confirmation") {
+    PolicyFixture f;
+    bus::Recorder<msg::BattleCounted> counts{f.bus};
     f.tick(100);
-    f.finish(ok_result());
-    f.state.battle_number = 1;
-    f.state.battle_entered_mono = 110;
-    f.state.battle = true;
+    f.state.battle = false;
+    msg::BattleEnded end{"test", {}, {}, 1001, 1};
+    f.bus.publish(end);
+    f.bus.publish(end);
     f.publish_state();
-}
-
-}  // namespace
-
-// (앱으로서 설명) 접속 후 첫 전투에서 Tab 이 끝나고 0.3초가 지나기 전에는 패턴 판독을 요청하지 않는다.
-TEST_CASE("login tab holds pattern reading until the tab finishes and settles") {
-    EngineFixture f;
-    login_and_enter_battle(f);
-    f.tick(110);
-    REQUIRE(f.submits.last().steps == json::array({json{{"keyboard", "tab"}}}));
-    f.tick(110.1);
-    CHECK(f.engine.frame_policy().mode == msg::ReadingMode::None);
-    f.finish(ok_result());
-    f.tick(110.2);
-    CHECK(f.engine.frame_policy().mode == msg::ReadingMode::None);
-    f.tick(110.6);
-    CHECK(f.engine.frame_policy().mode == msg::ReadingMode::Pattern);
-}
-
-// (앱으로서 설명) 전투가 시작될 때 사냥 시퀀스가 실행 중이면 busy 로 기다리지 않고, 그것을 취소한 결과가 오자마자 Tab 을 보낸다.
-TEST_CASE("login tab preempts a running hunter sequence at battle start") {
-    EngineFixture f;
-    f.hid(true, true, true);
-    msg::StateCause packet;
-    packet.unix_s = 100;
-    f.publish_state(packet);
-    f.tick(100);
-    REQUIRE(f.submits.size() == 1);
-    const auto feed = f.submits.last().id;
-    f.state.battle_number = 1;
-    f.state.battle_entered_mono = 110;
-    f.state.battle = true;
-    f.publish_state();
-    f.tick(110);
-    CHECK(f.submits.size() == 1);
-    REQUIRE_FALSE(f.cancels.empty());
-    CHECK(f.cancels.last().id == feed);
-    f.finish(result(msg::SequenceStatus::Cancelled), feed);
-    REQUIRE(f.submits.size() == 2);
-    CHECK(f.submits.last().steps == json::array({json{{"keyboard", "tab"}}}));
-    CHECK(f.submits.last().owner == msg::InputOwner::Battle);
-}
-
-// (앱으로서 설명) Tab 입력이 실패하면 같은 접속에서 Tab 을 다시 누른다.
-TEST_CASE("failed login tab is sent again") {
-    EngineFixture f;
-    login_and_enter_battle(f);
-    f.tick(110);
-    REQUIRE(f.submits.last().steps == json::array({json{{"keyboard", "tab"}}}));
-    const auto before = f.submits.size();
-    f.finish(failed_result());
-    f.tick(110.1);
-    REQUIRE(f.submits.size() == before + 1);
-    CHECK(f.submits.last().steps == json::array({json{{"keyboard", "tab"}}}));
+    REQUIRE(counts.size() == 1);
+    CHECK_FALSE(counts.last().normal);
+    CHECK(counts.last().ended_at == 1001);
 }
 
 TEST_CASE("local rejection test starts the photo workflow and emits a separate alarm") {
@@ -608,8 +554,7 @@ msg::FrameReading unread_frame(std::int64_t id, double requested_at) {
 
 }  // namespace
 
-// (앱으로서 설명) 전투 시작 미니맵을 계속 못 읽으면 Tab 을 한 번 누르고 다시 읽는다. 그래도 못 읽으면 퇴각한다.
-TEST_CASE("an unreadable opening minimap presses Tab once and then retreats") {
+TEST_CASE("an unreadable opening minimap retreats without Tab") {
     PolicyFixture f;
     f.tick(100);
     std::int64_t id = 0;
@@ -624,25 +569,11 @@ TEST_CASE("an unreadable opening minimap presses Tab once and then retreats") {
     f.frame(unread_frame(++id, 101.6));
     f.tick(101.65);
     REQUIRE(f.submits.messages.size() == 1);
-    CHECK(f.submits.last().steps == json::array({json{{"keyboard", "tab"}}}));
-    CHECK(f.logged("미니맵 판독 실패 · Tab"));
-    f.finish(ok_result());
-    // Tab 적용(0.3초)을 기다린 뒤 다시 패턴을 읽는다. 다시 1.5초 동안 못 읽으면 퇴각한다(Tab 은 다시 누르지 않는다).
-    now = 102;
-    f.tick(now);
-    REQUIRE(f.engine.frame_policy().mode == msg::ReadingMode::Pattern);
-    for (; now < 103.7 && f.submits.messages.size() == 1; now += .1) {
-        f.frame(unread_frame(++id, now - .01));
-        f.tick(now);
-    }
-    REQUIRE(f.submits.messages.size() == 2);
     CHECK(f.submits.last().steps == retreat_open());
-    CHECK(now > 103.4);
     REQUIRE(f.engine.battle_camera()->timeout_reason);
-    CHECK(*f.engine.battle_camera()->timeout_reason == "미니맵 판독 실패 · Tab 후에도 판독 불가");
+    CHECK(*f.engine.battle_camera()->timeout_reason == "미니맵 판독 실패");
 }
 
-// (앱으로서 설명) 중간에 내 방향을 한 번이라도 읽으면 미니맵은 읽히는 것이라 Tab 을 누르지 않는다.
 TEST_CASE("a readable minimap frame resets the unread timer") {
     PolicyFixture f;
     f.tick(100);

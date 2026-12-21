@@ -508,6 +508,20 @@ TEST_CASE("manual battle confirms the target paired with the own character only"
     CHECK(f.snap().battle_target->subtype == 110);
 }
 
+TEST_CASE("field type 0x4B confirms the paired target and preserves its subtype", "[state][world]") {
+    Fixture f;
+    f.ready();
+    f.s2c(msg::EntityDetailCandidate{ref(0x9692, 97, 113, 0x4B, 58)}, 101);
+    f.s2c(msg::EntityIdCandidate{0x10001, 1}, 102);
+    f.s2c(msg::EntityIdCandidate{0x19692, 0x9692}, 102.001);
+    f.s2c(msg::EntityIdCandidate{0x19889, 0x9889}, 102.002);
+    f.s2c(msg::BattleEntryCandidate{4, {}}, 106.5);
+    REQUIRE(f.snap().battle_target);
+    CHECK(f.snap().battle_target->id == 0x9692);
+    CHECK(f.snap().battle_target->type_code == 0x4B);
+    CHECK(f.snap().battle_target->subtype == 58);
+}
+
 // (앱으로서 설명) 내 짝이 둘이면 어느 쪽인지 모르므로 상대를 확정하지 않는다.
 TEST_CASE("two own pairs leave the battle target unconfirmed", "[state][world]") {
     Fixture f;
@@ -686,10 +700,10 @@ TEST_CASE("entities keep first seen order and battle end restores the own entity
     CHECK(ids == std::vector<std::uint16_t>{1});
 }
 
-// (앱으로서 설명) 필드 몬스터로 보는 유형 코드 목록이 Python 상수와 같은지 확인한다.
-TEST_CASE("monster type candidates match the python constant", "[state]") {
-    CHECK(state::MONSTER_TYPE_CANDIDATES == std::array<int, 5>{0x44, 0x48, 0x49, 0x4A, 0x4D});
-    CHECK(state::is_monster_type(0x4A));
+TEST_CASE("field monster types exclude players and unknown types", "[state]") {
+    for (int code : {0x44, 0x48, 0x49, 0x4A, 0x4B, 0x4D})
+        CHECK(state::is_monster_type(code));
     CHECK_FALSE(state::is_monster_type(0x42));
+    CHECK_FALSE(state::is_monster_type(0x43));
     CHECK_FALSE(state::is_monster_type(std::nullopt));
 }

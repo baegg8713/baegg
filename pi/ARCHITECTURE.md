@@ -452,7 +452,7 @@ A·F·정체 복구 앞부분·본캐 사망 회복 앞부분·우클릭 형태�
 - 미니맵 부대 추적(`observe`): 점을 각 부대의 직전 점들에 거리로 다시 배정한다(반경 18px, 애매하면 방향 구역으로). 방향 구역을 넘는 부대도 따라간다.
 - 퇴각은 단계마다 화면(`RetreatOverlay`)으로 확인하고 한 번 재시도한다. 화면이 없으면 감시 퇴각일 때만 직전 HID 성공을 근거로 넘어간다. 실패하면 16초 시각에 한 번 더 퇴각한다.
 - 전투 입력은 `InputOwner::Battle`, 지터 없이 `manual` 칸으로 보낸다. 우선순위는 `Battle`(기본 5), 퇴각 단계는 `Retreat`(9 고정)다. 사망(UI 수동)이면 퇴각 외 입력을 끊는다.
-- 게임 접속 후 첫 전투에서는 전투 입력보다 먼저 `LoginTab`(기본 Tab)을 한 번 낸다(`login_tab_pending_`). 실패·취소면 다시 내고, 실행 중과 끝난 뒤 0.3초 동안은 패턴 판독을 미룬다(§9.5).
+- Tab이 이미 켜져 있다고 가정해 첫 전투부터 패턴을 즉시 읽는다.
 - 진단(`BattleTraceRecorder`): `logs/battle_diagnostics/<전투>/trace.jsonl` 에 `start`·`frame_rate`·`frame`·`candidates_locked`, 판단(`input`·`wait`·`busy`·`ble_wait`·`watchdog`·`error`·`retreat_unconfirmed`, 같은 판단이 되풀이되면 한 번만), `input_result`·`camera_feedback`·`camera_after_return`·`battle_end_packet`·`stop_inputs`·`end` 를 남긴다. 판독 알고리즘은 [BATTLE_VISION.md](BATTLE_VISION.md).
 
 ### 9.4 전투 거절 14 와 전투 불가 영상 기록
@@ -472,7 +472,7 @@ A·F·정체 복구 앞부분·본캐 사망 회복 앞부분·우클릭 형태�
 | `자동`: 전투종료 | 1장 | None |
 | `자동`: 전투 가능 / 전투 불가 | 0(쉼) | None |
 | `20 FPS` / `사진 한 장` / `무시` | 20 / 1장(누를 때마다) / 0 | None |
-| 전투: 배치 확정 전 | 10(`kBattleFps`) | Pattern(접속 후 Tab 실행 중과 끝난 뒤 0.3초 `kLoginTabSettleSeconds` 동안은 None, `VideoInput.hold_pattern`) |
+| 전투: 배치 확정 전 | 10(`kBattleFps`) | Pattern |
 | 전투: 배치 확정 뒤 | 10 | Camera(미니맵 + 체력바) |
 | 전투: 퇴각 중 | 10 | Retreat(미니맵 + 퇴각 창) |
 | 전투 밖: 초상화 확인 중(`Hunter::awaiting_portraits`) | 2 | Portraits(12칸 밝기) |

@@ -18,8 +18,18 @@ from dataclasses import dataclass
 from itertools import combinations
 from pathlib import Path
 
-import cv2
-import numpy as np
+
+def terminal(message):
+    # stdout is the Pi result socket. Diagnostics must never go there.
+    print(f"[{time.strftime('%H:%M:%S')}] [shuffle_live] {message}", file=sys.stderr, flush=True)
+
+
+try:
+    import cv2
+    import numpy as np
+except ImportError as exc:
+    terminal(f"라이브러리 로드 실패 · {sys.executable} · {exc}")
+    raise
 
 SIZE = (418, 317)
 
@@ -55,13 +65,17 @@ def distance(mask):
 
 
 def calibrate(frame, gold):
+    return calibration_result(frame, gold)[0]
+
+
+def calibration_result(frame, gold):
     center, gold_mask = gold
     mask = foreground(frame)
     mask[cv2.dilate(gold_mask, np.ones((3, 3), np.uint8)) > 0] = 0
     dt = distance(mask)
     radius = float(dt.max())
     if radius < 3:
-        return None
+        return None, "금메달 검출 · 캐릭터 윤곽 미검출"
     work = dt.copy()
     points = []
     for _ in range(12):
@@ -80,12 +94,12 @@ def calibrate(frame, gold):
         if score > best_score:
             best, best_score = slots, score
     if best is None:
-        return None
+        return None, "금메달 검출 · 캐릭터 5개가 한 줄로 정렬된 위치 미검출"
     target = int(np.argmin(abs(best[:, 0] - center[0])))
     pitch = np.median(np.diff(best[:, 0]))
     if abs(center[0] - best[target, 0]) > 0.5 * pitch or center[1] >= best[target, 1]:
-        return None
-    return best, float(np.median(dt[best[:, 1], best[:, 0]])), target
+        return None, "캐릭터 5개 검출 · 금메달 위치가 캐릭터 위와 일치하지 않음"
+    return (best, float(np.median(dt[best[:, 1], best[:, 0]])), target), None
 
 
 class Silhouettes:
@@ -234,6 +248,8 @@ class ShuffleTracker:
         self.events = []
         self.unresolved = []
         self.medal_run = 0
+        self.medal_frames = max(1, round(0.12 * fps))
+        self.wait_reason = "금메달 미검출"
         self.quiet_since = None
         self.still_gray = None
         self.fallback = False
@@ -441,8 +457,9 @@ class ShuffleTracker:
         if self.state == "wait_medal":
             gold = medal(frame)
             self.medal_run = self.medal_run + 1 if gold is not None else 0
-            if self.medal_run >= max(1, round(0.12 * self.fps)):
-                cal = calibrate(frame, gold)
+            self.wait_reason = "금메달 연속 검출 대기" if gold is not None else "금메달 미검출"
+            if self.medal_run >= self.medal_frames:
+                cal, self.wait_reason = calibration_result(frame, gold)
                 if cal is not None:
                     self.slots, radius, self.target = cal
                     self.pitch = float(np.median(np.diff(self.slots[:, 0])))
@@ -596,6 +613,29 @@ def crop_game(im, crop):
     return im
 
 
+def progress(tracker):
+    if tracker.state == "wait_medal":
+        return tracker.wait_reason
+    if tracker.state == "wait_medal_off":
+        return f"초기 위치 {tracker.target + 1}번 확인 · 메달이 사라지길 기다리는 중"
+    if tracker.state == "wait_motion":
+        return "메달 사라짐 · 캐릭터 움직임 미검출"
+    if tracker.state == "tracking":
+        return (f"추적 중 · 교환 {len(tracker.events)}회 · 빈자리 {len(tracker.active)}개"
+                f" · 판정 대기 {len(tracker.pending)}개")
+    reasons = []
+    if not tracker.events:
+        reasons.append("교환 미검출")
+    if tracker.unresolved:
+        reasons.append(f"미해결 이동 {len(tracker.unresolved)}개")
+    if min(tracker.margins, default=1) < tracker.SURE_MARGIN:
+        reasons.append("교환 후보 점수 차이 작음")
+    result = "추정 결과" if tracker.fallback else "정상 판독"
+    return f"{result} · {tracker.answer}번 · 교환 {len(tracker.events)}회" + (
+        " · " + ", ".join(reasons) if reasons else ""
+    )
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--source", default="0")
@@ -611,9 +651,19 @@ def main():
     crop = (*a.roi, *SIZE) if a.roi else a.crop
     stream = read_frames(a.source, a.fps, request_game_size=crop is None)
     answer = None
+    terminal(f"실행 성공 · {Path(__file__).resolve()} · 입력 {a.source} · 첫 화면 대기")
+    next_log = 0
+    reported_calibration = False
     try:
         for timestamp, im in stream:
+            previous = tracker.state
             answer = tracker.push(crop_game(im, crop), timestamp)
+            now = time.monotonic()
+            calibration_pending = tracker.state == "wait_medal" and tracker.medal_run >= tracker.medal_frames
+            if previous != tracker.state or now >= next_log or (calibration_pending and not reported_calibration):
+                terminal(f"{tracker.frame + 1}프레임 · {progress(tracker)}")
+                reported_calibration |= calibration_pending
+                next_log = now + 3
             if answer is not None:
                 if a.source == "-":
                     # The Pi receiver expects exactly one ASCII digit and one LF byte.
@@ -622,8 +672,14 @@ def main():
                 else:
                     print(answer, flush=True)
                 break
+    except Exception as exc:
+        terminal(f"처리 오류 · {tracker.frame + 1}프레임 · {exc}")
+        raise
     finally:
         stream.close()
+    if answer is None:
+        reason = "수신한 화면 없음" if tracker.frame < 0 else progress(tracker)
+        terminal(f"결과 없이 입력 종료 · {tracker.frame + 1}프레임 · {reason}")
     if a.source == "-" and answer is None:
         p.exit(1, "Pi input ended before a shuffle result was available.\n")
     if a.report:

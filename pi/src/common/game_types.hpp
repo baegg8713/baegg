@@ -7,11 +7,11 @@
  *
  * (개발지식을 위한 설명)
  *   두 계층이 같은 규칙을 써야 하는데 계층끼리 include 할 수 없으므로 공용 디렉터리 common/ 에 "한 벌만" 둔다(DRY, 단일 출처).
- *   값은 리버스 엔지니어링으로 관찰한 것이라 Python 원본과 똑같이 유지한다.
+ *   필드 상세와 실제 전투 상대 신호에서 확인한 유형 코드를 사용한다.
  *
  * (언어/문법 설명)
  *   inline constexpr 함수·변수: 컴파일 시간에 계산할 수 있고 헤더에 두어도 중복 정의가 되지 않는다.
- *   std::array<int, 5>: 크기가 타입에 들어간 고정 배열(스택에 놓이고 constexpr 가능).
+ *   std::array 는 초기값에서 원소 타입과 개수를 추론한다.
  */
 // 게임 엔티티 유형 코드 상수입니다.
 // 상태 계층(유형 기억·전투 종료 추정)과 판단 계층(사냥 대상 선택)이 같은 기준을 써야 하는데 서로 include 할 수 없으므로 common 에 둡니다.
@@ -24,8 +24,8 @@
 namespace pi::common {
 
 // kMonsterTypeCandidates 는 엔티티 레코드의 type 바이트 가운데 몬스터로 보는 값입니다.
-// 22바이트 압축 엔티티 레코드를 다른 바이트열과 가르는 판정 기준이기도 해서 원본과 같은 값을 둡니다.
-inline constexpr std::array<int, 5> kMonsterTypeCandidates{0x44, 0x48, 0x49, 0x4A, 0x4D};
+// 22바이트 압축 레코드 판독과 전투 상대 확정이 이 목록을 공유합니다. 하위 유형은 패킷에서 읽습니다.
+inline constexpr std::array kMonsterTypeCandidates{0x44, 0x48, 0x49, 0x4A, 0x4B, 0x4D};
 
 // is_monster_type 은 유형 코드가 kMonsterTypeCandidates 에 드는지 봅니다(값이 없으면 false).
 // Python 의 `code in MONSTER_TYPE_CANDIDATES` 가 None 에 대해 False 인 것과 같게 optional 을 받습니다.

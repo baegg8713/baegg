@@ -51,8 +51,8 @@ std::optional<msg::FramePolicy> VideoPolicy::update(const VideoInput& input) {
     next.mode = reading;
     // 몬스터 중심 거리는 체력바를 읽는 Camera 판독에만 의미가 있다. 다른 모드에서 설정이 바뀌어도 진행 중 프레임을 버리지 않게 0 으로 둔다.
     next.hp_center_offset = reading == msg::ReadingMode::Camera ? input.hp_center_offset : 0;
-    // 색상 조건도 Camera 판독에만 싣는다. 값이 바뀌면 조건이 바뀐 것이라 판독 스레드가 새 값으로 다시 읽는다.
-    next.color = reading == msg::ReadingMode::Camera ? input.color : std::nullopt;
+    // 색상 조건은 Pattern(배경 이동량만)·Camera 판독에 싣는다. 값이 바뀌면 조건이 바뀐 것이라 판독 스레드가 새 값으로 다시 읽는다.
+    next.color = reading == msg::ReadingMode::Camera || reading == msg::ReadingMode::Pattern ? input.color : std::nullopt;
     next.recording = input.recording;
     next.record_until_mono = input.recording ? input.record_until : 0;
     const bool same = next.key == current_.key && next.rate == current_.rate && next.mode == current_.mode &&

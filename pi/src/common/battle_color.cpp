@@ -62,11 +62,13 @@ ColorSettings color_settings(const nlohmann::json& battle_data) {
     s.group_gap_px = integer("group_gap_px");
     s.density_px = integer("density_px");
     s.assoc_px = real("assoc_px");
+    s.assoc_relaxed_px = real("assoc_relaxed_px");
     s.skin_dx = integer("skin_dx");
     s.skin_dy = integer("skin_dy");
     s.ally_offset_px = integer("ally_offset_px");
     s.phase_correlation = toggle("phase_correlation");
     s.min_response = real("min_response");
+    s.motion_gap_ms = integer("motion_gap_ms");
     s.border_match = toggle("border_match");
     s.border_min_score = real("border_min_score");
     s.profile_learning = toggle("profile_learning");

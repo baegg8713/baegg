@@ -131,16 +131,20 @@ private:
     // 작업 스레드만 쓰는 값.
     std::optional<PatternCandidate> previous_pattern_;
     // MotionState 는 배경 이동량 누적 상태입니다(작업 스레드만 쓴다).
-    // 연속 두 판독 프레임의 이동을 이어 더해야 해서 직전 축소 영상과 누적값을 같은 조건(policy_id·연결) 동안 들고 있는다.
+    // 배치 확정(Pattern) 전부터 Camera 판독까지 한 전투 동안 이어 더해야 해서, 판독 조건이 아니라 전투(키)·연결 단위로 둔다.
+    // previous 는 마지막으로 이동을 잰 프레임이라, 이펙트 등으로 한 장을 못 재도 다음 프레임을 그 프레임과 비교한다.
     struct MotionState {
-        std::uint64_t policy_id = 0;
+        std::uint64_t capture_epoch = 0;
+        std::int64_t session = 0;
+        int battle_number = 0;
         std::uint64_t connection = 0;
-        cv::Mat previous;          // 직전 판독 프레임의 motion_gray
+        cv::Mat previous;          // 마지막으로 이동을 잰(또는 시작) 프레임의 motion_gray
+        double previous_at = 0;    // 그 프레임의 요청 시각(mono)
         msg::CameraMotion motion;  // 지금까지의 누적
     };
     std::optional<MotionState> motion_;
     // track_motion 은 판독한 프레임의 축소 영상으로 누적 이동량을 갱신해 돌려줍니다(작업 스레드).
-    // 조건·연결이 바뀌면 새로 시작하고, 이동을 못 재면 epoch 를 올려 판단 계층이 끊긴 누적을 섞지 않게 한다.
+    // 전투·연결이 바뀌면 새로 시작하고, 허용 시간(motion_gap_ms)을 넘게 못 재면 epoch 를 올려 판단 계층이 끊긴 누적을 섞지 않게 한다.
     msg::CameraMotion track_motion(const msg::FrameReceived& frame, const Policy& policy, const cv::Mat& gray);
     // 마지막 Tick 시각. 작업 스레드가 판독 끝 시각(ready_at·analyzed_wall_ns)을 시계 없이 채우는 데 쓴다.
     // (개발지식을 위한 설명) 계층 규칙상 해석 계층은 시계를 직접 읽지 않는다(시간은 Tick 으로만 받는다). 그래서 테스트가 시간을 완전히 통제할 수 있다

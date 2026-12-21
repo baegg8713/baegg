@@ -209,30 +209,45 @@ msg::FrameReading FrameInterpreter::interpret(const msg::FrameReceived& frame, c
  *   continue 는 루프의 다음 반복으로, return 은 함수(=스레드) 종료입니다.
  */
 msg::CameraMotion FrameInterpreter::track_motion(const msg::FrameReceived& frame, const Policy& policy, const cv::Mat& gray) {
-    if (!motion_ || motion_->policy_id != policy.policy_id || motion_->connection != frame.connection) {
-        // 새 조건의 첫 프레임: 비교할 직전 영상이 없으니 누적을 0 에서 시작하고 이전 조건과 섞이지 않게 epoch 를 올린다.
+    const bool same_battle = motion_ && motion_->capture_epoch == policy.key.capture_epoch &&
+                             motion_->session == policy.key.session && motion_->battle_number == policy.key.battle_number &&
+                             motion_->connection == frame.connection;
+    if (!same_battle) {
+        // 새 전투의 첫 프레임: 비교할 영상이 없으니 누적을 0 에서 시작하고 이전 전투와 섞이지 않게 epoch 를 올린다.
         const std::uint64_t epoch = motion_ ? motion_->motion.epoch + 1 : 0;
-        motion_ = MotionState{policy.policy_id, frame.connection, gray, {}};
+        motion_ = MotionState{policy.key.capture_epoch, policy.key.session, policy.key.battle_number, frame.connection,
+                              gray, frame.requested_at, {}};
         motion_->motion.epoch = epoch;
+        motion_->motion.current = true;
         return motion_->motion;
     }
     const double min_response = policy.color ? policy.color->min_response : 0;
+    const double gap = policy.color ? policy.color->motion_gap_ms / 1000.0 : 0;
     const auto estimate = vision::estimate_motion(motion_->previous, gray, min_response);
-    motion_->previous = gray;
     msg::CameraMotion& motion = motion_->motion;
     if (!estimate) {
-        // 이번 이동을 못 쟀으면 앞으로의 누적은 이전 값과 이어지지 않는다. 0 에서 새 epoch 로 다시 센다.
-        motion.offset = {};
         motion.step = {};
         motion.response = 0;
         motion.measured = false;
-        ++motion.epoch;
+        motion.current = false;
+        // 스킬 이펙트 같은 일시적 방해는 이 프레임만 건너뛴다(previous 를 유지해 다음 프레임을 마지막으로 잰 프레임과 비교).
+        // 허용 시간을 넘게 계속 못 재면 그 사이 움직임을 알 수 없으니, 지금 프레임에서 0 부터 새 epoch 로 다시 센다.
+        if (frame.requested_at - motion_->previous_at > gap) {
+            motion.offset = {};
+            motion.current = true;
+            ++motion.epoch;
+            motion_->previous = gray;
+            motion_->previous_at = frame.requested_at;
+        }
         return motion;
     }
+    motion_->previous = gray;
+    motion_->previous_at = frame.requested_at;
     motion.step = estimate->shift;
     motion.offset = {motion.offset.x + estimate->shift.x, motion.offset.y + estimate->shift.y};
     motion.response = estimate->response;
     motion.measured = true;
+    motion.current = true;
     return motion;
 }
 

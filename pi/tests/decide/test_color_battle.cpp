@@ -28,6 +28,14 @@ msg::CameraMotion motion_at(double x, double y, std::uint64_t epoch = 0) {
     motion.offset = {x, y};
     motion.epoch = epoch;
     motion.measured = true;
+    motion.current = true;
+    return motion;
+}
+
+msg::CameraMotion skipped_motion(double x, double y, std::uint64_t epoch = 0) {
+    msg::CameraMotion motion = motion_at(x, y, epoch);
+    motion.measured = false;
+    motion.current = false;
     return motion;
 }
 
@@ -122,13 +130,73 @@ TEST_CASE("camera tracker uses a border match only when it agrees with the motio
     CHECK(fix->center == P(102, 51));
 }
 
-TEST_CASE("camera tracker loses the view when the motion sum breaks") {
+TEST_CASE("camera tracker bridges a broken motion sum with the sent arrow moves") {
     CameraTracker tracker;
     tracker.update(1, P(100, 50), std::nullopt, motion_at(0, 0, 3), kScale);
-    CHECK_FALSE(tracker.update(2, std::nullopt, std::nullopt, motion_at(0, 0, 4), kScale));
+    // 오른쪽 화살표로 미니맵 5px 옮겼는데 그동안 이동량을 못 재 새 epoch 로 다시 시작했다.
+    tracker.add_command(P(5, 0));
+    auto fix = tracker.update(2, std::nullopt, std::nullopt, motion_at(0, 0, 4), kScale);
+    REQUIRE(fix);
+    CHECK(fix->source == CameraSource::DeadReckoning);
+    CHECK(fix->center == P(105, 50));
+    // 새 epoch 의 누적과 함께 기준을 다시 잡았으므로 이후는 이동량으로 이어 간다.
+    fix = tracker.update(3, std::nullopt, std::nullopt, motion_at(31, 0, 4), kScale);
+    REQUIRE(fix);
+    CHECK(fix->source == CameraSource::Motion);
+    CHECK(fix->center.x == Approx(107));
+}
+
+TEST_CASE("camera tracker keeps the last measured anchor across skipped motion frames") {
+    CameraTracker tracker;
+    tracker.update(1, P(100, 50), std::nullopt, motion_at(0, 0), kScale);
+    tracker.add_command(P(3, 0));
+    // 이펙트로 한 장을 못 쟀다: 누적은 마지막으로 잰 값이라 방향키 추정으로 본다.
+    auto fix = tracker.update(2, std::nullopt, std::nullopt, skipped_motion(0, 0), kScale);
+    REQUIRE(fix);
+    CHECK(fix->source == CameraSource::DeadReckoning);
+    CHECK(fix->center == P(103, 50));
+    // 다음 장은 마지막으로 잰 프레임과 비교한 누적이라 건너뛴 구간의 이동까지 들어 있다.
+    fix = tracker.update(3, std::nullopt, std::nullopt, motion_at(62, 0), kScale);
+    REQUIRE(fix);
+    CHECK(fix->source == CameraSource::Motion);
+    CHECK(fix->center.x == Approx(104));
+}
+
+TEST_CASE("camera tracker stops guessing after a move it cannot measure") {
+    CameraTracker tracker;
+    tracker.update(1, P(100, 50), std::nullopt, std::nullopt, kScale);
+    // 흰 사각형만 있고 이동량이 없을 때는 방향키 추정으로 이어 간다.
+    tracker.add_command(P(0, -4));
+    auto fix = tracker.update(2, std::nullopt, std::nullopt, std::nullopt, kScale);
+    REQUIRE(fix);
+    CHECK(fix->center == P(100, 46));
+    // 시점 복귀(3→3)처럼 이동량을 모르는 입력 뒤에는 다시 확인할 때까지 위치를 정하지 않는다.
+    tracker.mark_unknown();
     CHECK_FALSE(tracker.update(3, std::nullopt, std::nullopt, std::nullopt, kScale));
+    fix = tracker.update(4, std::nullopt, P(80, 40), std::nullopt, kScale);
+    REQUIRE(fix);
+    CHECK(fix->source == CameraSource::Border);
     // 같은 시각 이하의 프레임은 다시 계산하지 않는다.
-    CHECK_FALSE(tracker.update(3, P(1, 1), std::nullopt, std::nullopt, kScale));
+    CHECK(tracker.update(4, P(1, 1), std::nullopt, std::nullopt, kScale)->center == P(80, 40));
+}
+
+TEST_CASE("robust center ignores the one ally that walked away") {
+    const auto center = robust_center({P(110, 85), P(112, 86), P(111, 87), P(113, 85), P(112, 84), P(130, 70)});
+    CHECK(center.x == Approx(111.6));
+    CHECK(center.y == Approx(85.4));
+    CHECK(robust_center({P(5, 5)}) == P(5, 5));
+}
+
+TEST_CASE("visible color group falls back to the nearest clear cluster within the relaxed radius") {
+    const msg::PointF camera = P(117, 61);
+    // 화면 (454, 360) → 미니맵 (105, 61). 대상 점 (90, 61) 과 15px 떨어져 엄격한 반경(10)에는 못 든다.
+    const auto scene = scene_with({P(454, 360)});
+    CHECK_FALSE(visible_color_group(scene, camera, {P(90, 61)}, {P(150, 61)}, kScale, 10));
+    const auto relaxed = visible_color_group(scene, camera, {P(90, 61)}, {P(150, 61)}, kScale, 10, 20);
+    REQUIRE(relaxed);
+    CHECK(relaxed->relaxed);
+    // 다른 부대 점이 더 가까우면 완화 반경에서도 고르지 않는다.
+    CHECK_FALSE(visible_color_group(scene, camera, {P(90, 61)}, {P(110, 61)}, kScale, 10, 20));
 }
 
 TEST_CASE("color aim lands on the line between monster and ally at the lead distance") {
@@ -326,6 +394,47 @@ TEST_CASE("color battle retreats when the extra move limit is used up") {
     CHECK(*retreat == json::array({json{{"keyboard", "esc"}}}));
 }
 
+TEST_CASE("color battle aims from the ally center fixed at the pattern even when one ally walks") {
+    ColorBattle battle(1);
+    battle->set_pattern(6, {9, 3}, {P(116, 86), P(118, 86), P(117, 87), P(117, 85)},
+                        obs(1, P(117, 61), {{9, {P(105, 61)}}, {3, {P(176, 61)}}}));
+    REQUIRE(battle.start(1));
+    battle.complete(1.05);
+    // 아군 한 명이 (125, 80) 으로 걸어 나간 프레임에서도 기준점은 배치 확정 때의 (117, 86) 이다.
+    Observation moved = color_obs(1.15, P(117, 58), motion_at(0, 0));
+    moved.groups = {{6, {P(116, 86), P(125, 80), P(117, 87), P(117, 85)}}};
+    REQUIRE(battle.next(moved, 1.16, scene_with({P(454, 408)})));
+    CHECK(battle->last_aim["ally_minimap"] == json::array({117.0, 86.0}));
+}
+
+TEST_CASE("color battle attacks a relaxed match but does not learn from it") {
+    ColorBattle battle(1);
+    battle->rates = {{"left", {0.05}}, {"up", {0.03}}};
+    battle.lock(P(90, 61));
+    REQUIRE(battle.start(1));
+    battle.complete(1.05);
+    // 화면 (454, 408) 의 묶음은 대상 점 (90, 61) 에서 15px 떨어져 있지만 다른 부대보다 확실히 대상 쪽이다.
+    REQUIRE(battle.next(color_obs(1.15, P(117, 58), motion_at(0, 0)), 1.16, scene_with({P(454, 408)})));
+    CHECK(battle->attack_pending);
+    CHECK(battle->last_aim["association"] == "relaxed");
+    CHECK(battle->profile_samples.empty());
+}
+
+TEST_CASE("color battle bridges the first move on the motion sum started at the pattern frame") {
+    ColorBattle battle(1);
+    // 배치 확정 프레임부터 이동량을 잰다(epoch 0, 누적 0).
+    Observation pattern = obs(1, P(117, 61), {{6, {P(117, 86)}}, {9, {P(105, 61)}}, {3, {P(176, 61)}}});
+    pattern.motion = motion_at(0, 0);
+    battle->set_pattern(6, {9, 3}, {P(117, 86)}, pattern);
+    REQUIRE(battle.start(1));
+    battle.complete(1.05);
+    // 첫 카메라 프레임에 흰 사각형·테두리가 없어도, 시작 화살표로 위 48 frame px(3 미니맵 px) 간 것을 이동량으로 안다.
+    const auto sequence = battle.next(color_obs(1.15, std::nullopt, motion_at(0, -48)), 1.16, scene_with({P(454, 408)}));
+    REQUIRE(sequence);
+    CHECK(battle->last_aim["camera_source"] == "motion");
+    CHECK(battle->last_aim["center"] == json::array({117.0, 58.0}));
+}
+
 TEST_CASE("color mode is fixed when the battle starts") {
     BattleInputs settings;
     BattleCamera hp(BattleKey{1, 1, 1}, 1, settings);
@@ -335,7 +444,7 @@ TEST_CASE("color mode is fixed when the battle starts") {
     CHECK(color.color_mode);
 }
 
-TEST_CASE("video policy sends color reading conditions only for the camera reading") {
+TEST_CASE("video policy sends color reading conditions for the pattern and camera readings") {
     VideoPolicy policy;
     VideoInput input;
     input.battle_active = true;
@@ -344,7 +453,7 @@ TEST_CASE("video policy sends color reading conditions only for the camera readi
     auto first = policy.update(input);
     REQUIRE(first);
     CHECK(first->mode == msg::ReadingMode::Pattern);
-    CHECK_FALSE(first->color);
+    CHECK(first->color);  // 배치 확정 전부터 배경 이동량을 잰다
     input.has_pattern = true;
     auto camera = policy.update(input);
     REQUIRE(camera);

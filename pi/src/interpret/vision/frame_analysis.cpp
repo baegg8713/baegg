@@ -224,6 +224,9 @@ FrameAnalysis classify_decoded(const cv::Mat& frame, msg::ReadingMode mode, doub
         result.detail = kResolutionReason;
         return result;
     }
+    // 색상 식별 모드는 배치 확정(Pattern) 때부터 배경 이동량을 잰다. 배치 확정 시야를 기준으로 첫 카메라 이동을 이어 추적하려고.
+    if (color && color->phase_correlation && (mode == msg::ReadingMode::Pattern || mode == msg::ReadingMode::Camera))
+        result.motion_gray = motion_gray(frame);
     if (mode == msg::ReadingMode::Camera || mode == msg::ReadingMode::Retreat) {
         // 전투 중에는 어두워진 부대 점도 찾도록 네 방향 모두를 dim 후보로 넘긴다. 퇴각 중에는 점이 필요 없다.
         std::vector<int> dims;
@@ -245,7 +248,6 @@ FrameAnalysis classify_decoded(const cv::Mat& frame, msg::ReadingMode mode, doub
                 }
             }
             result.color = observe_color_scene(frame, *color);
-            if (color->phase_correlation) result.motion_gray = motion_gray(frame);
             result.detail = result.camera->center          ? "미니맵 추적 중"
                             : result.camera->border_center ? "흰 사각형 미검출 · 테두리 매칭"
                                                            : "흰 사각형 미검출";

@@ -261,6 +261,8 @@ void BattleCamera::set_pattern(int me, const std::vector<int>& slots, const std:
     // 내 부대 점이 없으면 조준 기준을 못 정하므로 후보군도 만들지 않는다.
     if (allies.empty()) return;
     own_center = mean_point(allies);  // (언어/문법 설명) mean_point 는 geometry.hpp 의 점들 평균 함수.
+    // 색상 식별 모드의 조준 기준점은 이 순간의 아군 중심(이상치 제외)으로 고정한다. 몇 명만 움직여도 기준이 흔들리지 않게.
+    if (color_mode) ally_anchor = robust_center(allies);
     for (int slot : *groups) {
         const auto points = opening(slot);
         if (!points.empty()) candidate_groups.push_back({slot, CandidateGroup{points, mean_point(points), points, points}});  // (언어/문법 설명) push_back({slot, CandidateGroup{...}}): 중괄호로 pair<int, CandidateGroup> 를 바로 만든다.
@@ -657,6 +659,8 @@ std::optional<json> BattleCamera::next_sequence(const std::optional<Observation>
         bool fall_through = true;  // (개발지식을 위한 설명) Python 의 if/elif 흐름을 그대로 옮기려고 둔 플래그(항상 true). 구조를 원본과 맞춰 비교하기 쉽게 한다.
         if (!result.ok()) {
             color_approach.failed_input = true;
+            // 중간에 끊긴 입력은 시점이 얼마나 움직였는지 알 수 없다.
+            if (color_mode) tracker.mark_unknown();
             pending_movement.reset();
             detail = "BLE 입력 실패 · 새 미니맵 대기";
             const auto repeat = attack_pending ? remaining_attack_steps(result) : std::nullopt;
@@ -953,6 +957,7 @@ json BattleCamera::opening_sequence(const json& start) {
         if (!opposed) measured.push_back(hold);
     }
     if (!measured.empty()) pending_movement = PendingMovement{measured, *home_center, tracked_at, true};
+    if (color_mode) track_command(holds);
     return sequence;
 }
 
@@ -960,6 +965,7 @@ json BattleCamera::opening_sequence(const json& start) {
 json BattleCamera::move_camera(const std::vector<ApproachMove>& moves, const msg::PointF& center, double stamp,
                                int target_direction, const char* steering) {
     pending_movement = PendingMovement{moves, center, stamp, false};
+    if (color_mode) track_command(moves);
     json rates_json = json::object();
     for (const auto& [arrow, value] : movement_rates()) rates_json[arrow] = value;
     json pressed = json::array();
@@ -1031,7 +1037,8 @@ std::optional<json> BattleCamera::color_attack(const std::optional<msg::ColorSce
     std::vector<msg::PointF> excluded = allies;
     for (const auto& [slot, other] : candidate_groups)
         if (slot != target_direction) excluded.insert(excluded.end(), other.reference.begin(), other.reference.end());
-    const auto visual = visible_color_group(color, center, target_group->reference, excluded, scale, options.assoc_px);
+    const auto visual =
+        visible_color_group(color, center, target_group->reference, excluded, scale, options.assoc_px, options.assoc_relaxed_px);
     const long long probe_ms = inputs.at("pan_ms").get<long long>();
     if (!visual) {
         if (!hidden_since) hidden_since = captured_after;
@@ -1073,8 +1080,8 @@ std::optional<json> BattleCamera::color_attack(const std::optional<msg::ColorSce
             return color_move(moves, center, captured_after, target_direction, "가장자리 잘림 · 중앙으로 이동", now,
                               mouse_ready, keys_ready);
     }
-    // 아군 기준점은 지금 추적 중인 아군 점들의 평균을 지금 시야로 투영한 점이다(아군이 움직여도 따라간다).
-    const msg::PointF ally_minimap = mean_point(allies);
+    // 아군 기준점은 배치 확정 때 고정한 아군 중심(이상치 제외)을 지금 시야로 투영한 점이다.
+    const msg::PointF ally_minimap = ally_anchor ? *ally_anchor : mean_point(allies);
     const json lead_json = inputs.at("lead_px");
     ColorAimInput aim_input;
     aim_input.monster_frame = cluster.center;
@@ -1104,6 +1111,7 @@ std::optional<json> BattleCamera::color_attack(const std::optional<msg::ColorSce
     last_aim["toward_ally"] = aim.toward_ally;
     last_aim["screen_roi_age_ms"] = py_round((now - captured_after) * 1000, 1);
     last_aim["association_error_minimap_px"] = py_round(visual->association_error, 2);
+    last_aim["association"] = visual->relaxed ? "relaxed" : "strict";
     if (!in_playfield(monster_frame)) {
         detail = prefix + "보정 조준점이 전투 화면 밖";
         return std::nullopt;
@@ -1119,7 +1127,9 @@ std::optional<json> BattleCamera::color_attack(const std::optional<msg::ColorSce
     // 이동 시간 표본: 출발 시야에서 '대상 부대 중심이 화면 중앙에 오는 시야' 까지의 이동을 학습 속도로 ms 로 바꾼다(§7-2).
     //   부대가 잘리지 않았고, 시야 중심을 확인했으며(흰 사각형·테두리·이동량), 입력 실패가 없었을 때만 배운다.
     //   첫 대상은 배치 확정 시야가 출발점이라, 그 시야가 없었으면(시작 화살표 이동을 뺄 수 없으니) 배우지 않는다.
-    if (options.profile_learning && !cluster.edge && fix.source != CameraSource::None && color_approach.origin &&
+    //   완화 반경으로 고른 묶음과 방향키 추정 위치는 대상·위치가 확실하지 않아 배우지 않는다.
+    if (options.profile_learning && !cluster.edge && !visual->relaxed && fix.source != CameraSource::None &&
+        fix.source != CameraSource::DeadReckoning && color_approach.origin &&
         !color_approach.failed_input && direction && !(index == 0 && !home_center)) {
         const msg::PointF displacement{visual->position.x - color_approach.origin->x, visual->position.y - color_approach.origin->y};
         ProfileSample sample;
@@ -1174,6 +1184,8 @@ std::optional<json> BattleCamera::color_attack(const std::optional<msg::ColorSce
     const bool has_return = !(return_steps.is_null() || (return_steps.is_array() && return_steps.empty()) ||
                               (return_steps.is_object() && return_steps.empty()));
     attack_returning = has_return && index + 1 < groups->size();
+    // 시점 복귀(3→3)는 이동량을 알 수 없으므로 그 뒤 위치는 흰 사각형·테두리·이어진 이동량으로 다시 확인한다.
+    if (attack_returning) tracker.mark_unknown();
     json sequence = at_aim(inputs.at("attack"), aim.aim);
     detail = std::to_string(index + 1) + "번째 · " + prefix + "색상 · 앞 " + py_number(lead_json) + "px (" +
              std::to_string(aim.aim.x) + "," + std::to_string(aim.aim.y) + ") · 공격 시퀀스";
@@ -1185,6 +1197,21 @@ std::optional<json> BattleCamera::color_attack(const std::optional<msg::ColorSce
     attack_started = false;
     attack_retries = 0;
     return sequence;
+}
+
+void BattleCamera::track_command(const std::vector<ApproachMove>& moves) {
+    const RateTable learned = movement_rates();
+    msg::PointF delta;
+    for (const auto& move : moves) {
+        const auto rate = move.rate ? move.rate : movement_rate(learned, move.arrow);
+        if (!rate || *rate <= 0) {
+            tracker.mark_unknown();
+            return;
+        }
+        const Arrow& info = arrow_info(move.arrow);
+        (info.axis == 0 ? delta.x : delta.y) += info.sign * *rate * static_cast<double>(move.hold_ms);
+    }
+    tracker.add_command(delta);
 }
 
 }  // namespace pi::decide

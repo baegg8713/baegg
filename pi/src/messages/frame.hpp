@@ -85,6 +85,7 @@ struct ColorDetectParams {
     int density_px = 25;      // 밀도 중심을 찾는 정사각 창의 반경(창 한 변 = 2×반경+1)
     bool phase_correlation = true;  // 배경 이동량(Phase Correlation) 측정
     double min_response = 0.1;      // 위상 상관 응답이 이보다 낮은 구역은 이동량 표본에서 뺀다
+    int motion_gap_ms = 500;        // 이동량을 이 시간(ms)보다 오래 계속 못 재면 누적을 끊는다(그 전까지는 실패 프레임만 건너뛴다)
     bool border_match = true;       // 흰 사각형을 못 찾을 때 고정 크기 테두리 매칭으로 시야 중심을 찾는다
     double border_min_score = 0.6;  // 테두리 매칭 결과를 믿는 최소 일치율
     bool operator==(const ColorDetectParams&) const = default;
@@ -99,7 +100,7 @@ struct FramePolicy {
     int rate = 0;                        // FPS. 0=쉼, 1=한 장
     ReadingMode mode = ReadingMode::None;
     double hp_center_offset = 0;         // Camera 판독의 몬스터 중심 = HP바 아래 끝 + 이 거리(frame px, 설정 hp_offset_px 에서 바꾼 값)
-    std::optional<ColorDetectParams> color;  // 있으면 Camera 판독이 체력바 대신 색상 검출·배경 이동량·테두리 매칭을 한다(색상 식별 모드)
+    std::optional<ColorDetectParams> color;  // 있으면 Camera 판독이 체력바 대신 색상 검출·테두리 매칭을, Pattern·Camera 판독이 배경 이동량을 한다(색상 식별 모드)
     std::optional<std::int64_t> recording;  // 전투 불가 영상 기록 ID(time_ns). 있으면 노트북도 같은 프레임을 저장한다.
     double record_until_mono = 0;
 };
@@ -227,15 +228,17 @@ struct ColorScene {
     bool center_overlay = false;
 };
 
-// CameraMotion 은 같은 요청 조건에서 판독한 프레임들의 배경 이동량으로 누적한 카메라 이동입니다(frame px).
+// CameraMotion 은 한 전투 동안 판독한 프레임들의 배경 이동량으로 누적한 카메라 이동입니다(frame px).
 // 미니맵 흰 사각형을 못 찾아도 마지막으로 확인한 시야 중심에서 얼마나 움직였는지 알기 위해 둔다.
-// 연속 두 프레임의 이동을 하나라도 재지 못하면 epoch 가 올라가고, 판단 계층은 epoch 가 같은 값끼리만 뺀다.
+// 이동을 못 잰 프레임은 건너뛰고 마지막으로 잰 프레임과 비교하며, 허용 시간(motion_gap_ms)을 넘게 못 재면 epoch 가 올라간다.
+// 판단 계층은 epoch 가 같은 값끼리만 뺀다.
 struct CameraMotion {
     PointF offset;              // 조건 시작 뒤 카메라가 움직인 누적량(오른쪽·아래가 +, frame px)
     PointF step;                // 직전 판독 프레임 대비 이동량(진단용)
     std::uint64_t epoch = 0;    // 누적이 끊길 때마다 오르는 번호
     double response = 0;        // 채택한 구역들의 평균 위상 상관 응답(0~1)
-    bool measured = false;      // 이번 프레임에서 직전 프레임과의 이동을 쟀는지(첫 프레임·실패면 false)
+    bool measured = false;      // 이번 프레임에서 마지막으로 잰 프레임과의 이동을 쟀는지(첫 프레임·실패면 false, 실패해도 누적은 유지될 수 있다)
+    bool current = false;       // offset 이 이 프레임 시점의 누적인지(쟀거나 새로 시작한 프레임). 건너뛴 프레임은 마지막으로 잰 시점의 값이라 false
 };
 
 // (앱으로서 설명) 퇴각 절차(Esc → 메뉴 → 확인창 → Enter) 중 지금 화면에 무엇이 떠 있는지. 단계마다 화면으로 확인하고 진행한다.
@@ -278,7 +281,7 @@ struct FrameReading {
     FrameTiming timing;
     std::optional<PortraitReading> portraits;
     std::optional<ColorScene> color;        // 색상 식별 모드의 Camera 판독일 때만 있다(scene 대신)
-    std::optional<CameraMotion> motion;     // 색상 식별 모드에서 배경 이동량을 켰을 때만 있다
+    std::optional<CameraMotion> motion;     // 색상 식별 모드에서 배경 이동량을 켰을 때만 있다(Pattern·Camera 판독)
     bool analyzed = true;                   // false 면 판독 전에 더 새 프레임에 밀려 건너뛴 프레임(판독 필드 없음). 판단 계층은 버린다
 };
 

@@ -437,13 +437,50 @@ TEST_CASE("Color camera reading accumulates the camera motion between analyzed f
     CHECK(reading.color.has_value());
     CHECK_FALSE(reading.scene.has_value());
     const std::uint64_t epoch = reading.motion->epoch;
-    // 새 요청 조건이면 누적을 0 에서 새 epoch 로 다시 센다.
+    // 같은 전투에서 판독 조건만 바뀌면(Pattern → Camera 등) 누적을 이어 간다.
     auto next = policy(2, msg::ReadingMode::Camera);
     next.color = msg::ColorDetectParams{};
     h.bus.publish(next);
-    h.bus.publish(frame(2, 1, shifted_background(-40, 0), 4));
+    h.bus.publish(frame(2, 1, shifted_background(-60, 0), 4));
     REQUIRE(h.wait_analyzed(4));
+    REQUIRE(h.last_analyzed().motion);
+    CHECK(h.last_analyzed().motion->epoch == epoch);
+    CHECK(h.last_analyzed().motion->offset.x > 58);
+    // 다른 전투면 0 에서 새 epoch 로 다시 센다.
+    auto other = policy(3, msg::ReadingMode::Camera);
+    other.key.battle_number = 2;
+    other.color = msg::ColorDetectParams{};
+    h.bus.publish(other);
+    h.bus.publish(frame(3, 1, shifted_background(-60, 0), 5));
+    REQUIRE(h.wait_analyzed(5));
     REQUIRE(h.last_analyzed().motion);
     CHECK(h.last_analyzed().motion->epoch == epoch + 1);
     CHECK(h.last_analyzed().motion->offset == msg::PointF{0, 0});
+}
+
+// (앱으로서 설명) 이펙트로 한 장을 못 재도 누적은 끊기지 않고, 다음 장을 마지막으로 잰 프레임과 비교해 이어 간다.
+TEST_CASE("Color camera reading skips one unmeasurable frame without breaking the motion sum") {
+    Harness h;
+    auto p = policy(1, msg::ReadingMode::Camera);
+    p.color = msg::ColorDetectParams{};
+    h.bus.publish(p);
+    h.bus.publish(frame(1, 1, shifted_background(0, 0), 1));
+    REQUIRE(h.wait_analyzed(1));
+    const std::uint64_t epoch = h.last_analyzed().motion->epoch;
+    // 화면 전체가 다른 무늬(스킬 이펙트로 가려진 것과 같은 상황).
+    cv::Mat flash(720, 1280, CV_8UC3);
+    cv::RNG rng(99);
+    rng.fill(flash, cv::RNG::UNIFORM, cv::Scalar(0, 0, 0), cv::Scalar(255, 255, 255));
+    h.bus.publish(frame(1, 1, msg::make_bytes(encode(flash)), 1.1));
+    REQUIRE(h.wait_analyzed(2));
+    REQUIRE(h.last_analyzed().motion);
+    CHECK_FALSE(h.last_analyzed().motion->current);
+    CHECK(h.last_analyzed().motion->epoch == epoch);
+    h.bus.publish(frame(1, 1, shifted_background(-40, 0), 1.2));
+    REQUIRE(h.wait_analyzed(3));
+    const auto motion = *h.last_analyzed().motion;
+    CHECK(motion.current);
+    CHECK(motion.epoch == epoch);
+    CHECK(motion.offset.x > 38);
+    CHECK(motion.offset.x < 42);
 }

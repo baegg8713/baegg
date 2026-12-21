@@ -24,23 +24,54 @@ constexpr double kExcludeMargin = 1.2;
 std::optional<ColorGroup> visible_color_group(const std::optional<msg::ColorScene>& scene, const msg::PointF& camera,
                                               const std::vector<msg::PointF>& group_points,
                                               const std::vector<msg::PointF>& excluded, const msg::PointF& scale,
-                                              double radius) {
+                                              double radius, double relaxed_radius) {
     if (!scene || scene->center_overlay || group_points.empty() || scale.x <= 0 || scale.y <= 0) return std::nullopt;
     std::optional<ColorGroup> best;
+    std::optional<ColorGroup> nearest;  // 완화 반경 후보 중 대상 점에 가장 가까운 묶음
     for (const auto& cluster : scene->clusters) {
         if (!in_playfield(cluster.center)) continue;
         const msg::PointF position{camera.x + (cluster.center.x - common::kFrameCenterX) / scale.x,
                                    camera.y + (cluster.center.y - common::kFrameCenterY) / scale.y};
         double error = std::hypot(position.x - group_points[0].x, position.y - group_points[0].y);
         for (const auto& point : group_points) error = std::min(error, std::hypot(position.x - point.x, position.y - point.y));
-        if (error > radius) continue;
+        if (error > std::max(radius, relaxed_radius)) continue;
         bool clear = true;
         for (const auto& dot : excluded)
             if (!(std::hypot(position.x - dot.x, position.y - dot.y) > error + kExcludeMargin)) clear = false;
         if (!clear) continue;
-        if (!best || cluster.pixels > best->cluster.pixels) best = ColorGroup{cluster, position, error};
+        if (error <= radius) {
+            if (!best || cluster.pixels > best->cluster.pixels) best = ColorGroup{cluster, position, error, false};
+        } else if (!nearest || error < nearest->association_error) {
+            nearest = ColorGroup{cluster, position, error, true};
+        }
     }
-    return best;
+    return best ? best : nearest;
+}
+
+msg::PointF robust_center(const std::vector<msg::PointF>& points) {
+    auto median = [](std::vector<double> values) {
+        std::sort(values.begin(), values.end());
+        const std::size_t n = values.size();
+        return n % 2 ? values[n / 2] : (values[n / 2 - 1] + values[n / 2]) / 2;
+    };
+    std::vector<double> xs, ys;
+    for (const auto& point : points) {
+        xs.push_back(point.x);
+        ys.push_back(point.y);
+    }
+    const msg::PointF middle{median(xs), median(ys)};
+    std::vector<double> distances;
+    for (const auto& point : points) distances.push_back(std::hypot(point.x - middle.x, point.y - middle.y));
+    const double limit = std::max(3.0, 2.5 * median(distances));
+    double sx = 0, sy = 0;
+    int kept = 0;
+    for (const auto& point : points) {
+        if (std::hypot(point.x - middle.x, point.y - middle.y) > limit) continue;
+        sx += point.x;
+        sy += point.y;
+        ++kept;
+    }
+    return kept ? msg::PointF{sx / kept, sy / kept} : middle;
 }
 
 ColorAim solve_color_aim(const ColorAimInput& input) {

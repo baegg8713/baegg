@@ -140,6 +140,7 @@ msg::ColorDetectParams color_detect_params(const common::ColorSettings& settings
     params.density_px = settings.density_px;
     params.phase_correlation = settings.phase_correlation;
     params.min_response = settings.min_response;
+    params.motion_gap_ms = settings.motion_gap_ms;
     params.border_match = settings.border_match;
     params.border_min_score = settings.border_min_score;
     return params;

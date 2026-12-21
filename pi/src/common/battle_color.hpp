@@ -35,7 +35,7 @@ struct ColorField {
 // kColorFields 는 색상 식별 모드의 모든 설정 칸입니다(화면에 보이는 순서).
 // 기본값은 new_battel_logic.md §16 의 초기 실험값(마젠타 #FF00FF 기준 OpenCV HSV)이다. 실측 후 UI 에서 고친다.
 //   Hue 최소가 최대보다 크면 179 에서 0 으로 넘어가는 범위(빨강 계열)로 본다.
-inline constexpr std::array<ColorField, 24> kColorFields = {{
+inline constexpr std::array<ColorField, 26> kColorFields = {{
     {"h_min", "Hue 최소", "0~179", "색상 검출", ColorFieldKind::Integer, 0, 179, 140},
     {"h_max", "Hue 최대", "0~179", "색상 검출", ColorFieldKind::Integer, 0, 179, 160},
     {"s_min", "채도 최소", "0~255", "색상 검출", ColorFieldKind::Integer, 0, 255, 150},
@@ -48,11 +48,13 @@ inline constexpr std::array<ColorField, 24> kColorFields = {{
     {"group_gap_px", "같은 부대로 묶는 간격", "영상 px", "부대 중심", ColorFieldKind::Integer, 0, 300, 30},
     {"density_px", "밀도 분석 반경", "영상 px", "부대 중심", ColorFieldKind::Integer, 3, 200, 25},
     {"assoc_px", "미니맵 부대 연관 반경", "미니맵 px", "부대 중심", ColorFieldKind::Number, 1, 40, 10},
+    {"assoc_relaxed_px", "연관 실패 시 완화 반경", "미니맵 px", "부대 중심", ColorFieldKind::Number, 1, 80, 20},
     {"skin_dx", "몬스터 X 보정", "노트북 px", "조준", ColorFieldKind::Integer, -400, 400, 0},
     {"skin_dy", "몬스터 Y 보정", "노트북 px", "조준", ColorFieldKind::Integer, -400, 400, 0},
     {"ally_offset_px", "아군 중앙 보정 거리", "노트북 px", "조준", ColorFieldKind::Integer, 0, 1000, 0},
     {"phase_correlation", "배경 이동량 측정(Phase Correlation)", "", "카메라", ColorFieldKind::Toggle, 0, 1, 1},
     {"min_response", "이동량 측정 최소 신뢰도", "0~1", "카메라", ColorFieldKind::Number, 0, 1, 0.1},
+    {"motion_gap_ms", "이동량 측정 끊김 허용 시간", "ms", "카메라", ColorFieldKind::Integer, 0, 3000, 500},
     {"border_match", "흰 사각형 테두리 매칭", "", "카메라", ColorFieldKind::Toggle, 0, 1, 1},
     {"border_min_score", "테두리 일치율 최소", "0~1", "카메라", ColorFieldKind::Number, 0.3, 1, 0.6},
     {"profile_learning", "패턴별 이동 시간 학습", "", "카메라", ColorFieldKind::Toggle, 0, 1, 1},
@@ -69,9 +71,11 @@ struct ColorSettings {
     int open_px = 3, close_px = 5, min_area = 50;
     int group_gap_px = 30, density_px = 25;
     double assoc_px = 10;
+    double assoc_relaxed_px = 20;
     int skin_dx = 0, skin_dy = 0, ally_offset_px = 0;
     bool phase_correlation = true;
     double min_response = 0.1;
+    int motion_gap_ms = 500;
     bool border_match = true;
     double border_min_score = 0.6;
     bool profile_learning = true;

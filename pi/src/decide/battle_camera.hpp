@@ -370,6 +370,7 @@ public:
     // 색상 식별 모드 상태. color_mode 는 만들 때 정해 이 전투 동안 바뀌지 않는다.
     bool color_mode = false;
     CameraTracker tracker;               // 흰 사각형·테두리·이동량으로 정한 시야 중심
+    std::optional<msg::PointF> ally_anchor;  // 배치 확정 때 이상치를 뺀 아군 중심(미니맵 px). 조준 기준점으로 전투 내내 고정한다
     // ColorApproach 는 지금 대상 하나로 시점을 옮기는 동안의 기록입니다.
     // 이동 시간 표 학습에 출발 위치·이동 횟수·표 사용 여부가 필요하고, 추가 이동 상한을 대상마다 세려고 둔다.
     struct ColorApproach {
@@ -415,6 +416,9 @@ private:
     // profile_for 는 지금 배치·대상·순번의 이동 시간 표 칸입니다(표가 없거나 배우지 않았으면 nullptr).
     // 첫 이동을 표로 보낼지 미니맵 계산으로 보낼지 정하는 데 쓴다.
     const CameraProfile* profile_for(int target_direction, std::size_t order) const;
+    // track_command 는 보낼 방향키 이동의 추정 이동량(누른 시간 × 학습 속도)을 시야 추적기에 알립니다(속도를 모르면 '모름').
+    // 배경 이동량을 못 재는 동안에도 마지막 확인 위치에서 얼마나 옮겼는지 추정하려고 둔다.
+    void track_command(const std::vector<ApproachMove>& moves);
     const CameraProfiles* profiles_ = nullptr;
     const BattleInputs& settings_;  // (언어/문법 설명) 참조 멤버: 생성자에서 한 번 묶이면 다른 객체로 바꿀 수 없다. 이 때문에 BattleCamera 는 복사 대입이 불가능하다.
     std::optional<std::int64_t> input_id_;

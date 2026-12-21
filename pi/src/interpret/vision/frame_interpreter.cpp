@@ -9,6 +9,8 @@
 // FrameInterpreter 구현입니다(원본 legacy/pi_app/frame_input.py 의 offer·_interpret).
 #include "interpret/vision/frame_interpreter.hpp"
 
+#include "interpret/vision/camera_motion.hpp"
+
 #include <algorithm>
 #include <exception>
 #include <string>
@@ -30,7 +32,11 @@ bool FrameInterpreter::PatternCandidate::same_as(const PatternCandidate& other) 
 }
 
 // (언어/문법 설명) 위임 생성자(C++11): 다른 생성자를 불러 초기화를 맡긴다. 운영은 실제 판독 함수를 기본으로 쓴다
-FrameInterpreter::FrameInterpreter(bus::Bus& bus) : FrameInterpreter(bus, vision::classify_battle_frame) {}
+FrameInterpreter::FrameInterpreter(bus::Bus& bus)
+    : FrameInterpreter(bus, ColorAnalyzer([](const std::vector<std::uint8_t>& jpeg, msg::ReadingMode mode, double offset,
+                                            const std::optional<msg::ColorDetectParams>& color) {
+          return vision::classify_battle_frame(jpeg, mode, offset, color);
+      })) {}
 
 /*
  * (앱으로서 설명) 생성자에서 이 계층이 받을 메시지를 모두 구독하고 판독 스레드를 띄웁니다. 구독 목록을 보면 이 계층의 입력이 한눈에 보입니다.
@@ -39,7 +45,14 @@ FrameInterpreter::FrameInterpreter(bus::Bus& bus) : FrameInterpreter(bus, vision
  *   [this](const msg::FramePolicy& policy) { ... } 는 this 포인터를 캡처한 람다로, 버스가 나중에 호출할 때 이 객체의 멤버 함수를 부릅니다.
  *   std::thread([this] { run(); }) 는 새 스레드에서 run() 을 실행합니다.
  */
-FrameInterpreter::FrameInterpreter(bus::Bus& bus, Analyzer analyzer) : bus_(bus), analyzer_(std::move(analyzer)) {
+FrameInterpreter::FrameInterpreter(bus::Bus& bus, Analyzer analyzer)
+    : FrameInterpreter(bus, ColorAnalyzer([analyzer = std::move(analyzer)](const std::vector<std::uint8_t>& jpeg,
+                                                                           msg::ReadingMode mode, double offset,
+                                                                           const std::optional<msg::ColorDetectParams>&) {
+          return analyzer(jpeg, mode, offset);
+      })) {}
+
+FrameInterpreter::FrameInterpreter(bus::Bus& bus, ColorAnalyzer analyzer) : bus_(bus), analyzer_(std::move(analyzer)) {
     bus_.subscribe<msg::FramePolicy>([this](const msg::FramePolicy& policy) { on_policy(policy); });
     bus_.subscribe<msg::FrameReceived>([this](const msg::FrameReceived& frame) { on_frame(frame); });
     bus_.subscribe<msg::FeedStatus>([this](const msg::FeedStatus& status) { on_feed(status); });
@@ -67,7 +80,7 @@ void FrameInterpreter::stop() {
 void FrameInterpreter::on_policy(const msg::FramePolicy& policy) {
     std::lock_guard lock(mutex_);
     if (policy_ && policy_->policy_id == policy.policy_id) return;  // (앱으로서 설명) 같은 조건이면 무시. policy_id 는 판단 계층이 조건이 바뀔 때만 올리는 세대 번호
-    policy_ = Policy{policy.policy_id, policy.key, policy.mode, policy.hp_center_offset};
+    policy_ = Policy{policy.policy_id, policy.key, policy.mode, policy.hp_center_offset, policy.color};
     // 이전 조건으로 요청한 대기 프레임은 해석할 가치가 없다(Python 은 작업 스레드가 꺼낸 뒤 버린다. 결과는 같다).
     pending_.reset();
 }
@@ -135,13 +148,15 @@ msg::FrameReading FrameInterpreter::interpret(const msg::FrameReceived& frame, c
     // 판독 모드가 있고, JPEG 가 있으며, 거상 창 프레임(GSC1)일 때만 판독한다. 바탕화면 프레임은 보여 주기만 한다.
     if (policy.mode != msg::ReadingMode::None && frame.jpeg && !frame.jpeg->empty() && frame.game_visible) {
         try {
-            auto analysis = analyzer_(*frame.jpeg, policy.mode, policy.hp_center_offset);  // (언어/문법 설명) frame.jpeg 는 shared_ptr<const vector<uint8_t>>(msg::Bytes). * 로 벡터를 꺼내 복사 없이 참조로 넘긴다
+            auto analysis = analyzer_(*frame.jpeg, policy.mode, policy.hp_center_offset, policy.color);  // (언어/문법 설명) frame.jpeg 는 shared_ptr<const vector<uint8_t>>(msg::Bytes). * 로 벡터를 꺼내 복사 없이 참조로 넘긴다
             reading.detail = analysis.detail;
             reading.portraits = analysis.portraits;
             reading.direction = analysis.direction;
             reading.camera = std::move(analysis.camera);
             reading.scene = std::move(analysis.scene);
             reading.retreat = analysis.retreat;
+            reading.color = std::move(analysis.color);
+            if (!analysis.motion_gray.empty()) reading.motion = track_motion(frame, policy, analysis.motion_gray);
             if (policy.mode == msg::ReadingMode::Pattern &&
                 (analysis.pattern || reading.detail.starts_with(kExceptionPrefix))) {
                 PatternCandidate candidate{policy.policy_id, frame.connection, !analysis.pattern, {}, {}, {}};
@@ -171,6 +186,8 @@ msg::FrameReading FrameInterpreter::interpret(const msg::FrameReceived& frame, c
             reading.pattern.reset();
             reading.camera.reset();
             reading.scene.reset();
+            reading.color.reset();
+            reading.motion.reset();
             reading.direction.reset();
             reading.retreat = msg::RetreatOverlay::Unknown;
             reading.detail = std::string("미니맵 분석 실패 · ") + error.what();
@@ -191,6 +208,34 @@ msg::FrameReading FrameInterpreter::interpret(const msg::FrameReceived& frame, c
  * (언어/문법 설명) std::unique_lock 은 condition_variable 이 기다리는 동안 락을 풀었다가 깨어날 때 다시 잡을 수 있는 락입니다(lock_guard 는 불가).
  *   continue 는 루프의 다음 반복으로, return 은 함수(=스레드) 종료입니다.
  */
+msg::CameraMotion FrameInterpreter::track_motion(const msg::FrameReceived& frame, const Policy& policy, const cv::Mat& gray) {
+    if (!motion_ || motion_->policy_id != policy.policy_id || motion_->connection != frame.connection) {
+        // 새 조건의 첫 프레임: 비교할 직전 영상이 없으니 누적을 0 에서 시작하고 이전 조건과 섞이지 않게 epoch 를 올린다.
+        const std::uint64_t epoch = motion_ ? motion_->motion.epoch + 1 : 0;
+        motion_ = MotionState{policy.policy_id, frame.connection, gray, {}};
+        motion_->motion.epoch = epoch;
+        return motion_->motion;
+    }
+    const double min_response = policy.color ? policy.color->min_response : 0;
+    const auto estimate = vision::estimate_motion(motion_->previous, gray, min_response);
+    motion_->previous = gray;
+    msg::CameraMotion& motion = motion_->motion;
+    if (!estimate) {
+        // 이번 이동을 못 쟀으면 앞으로의 누적은 이전 값과 이어지지 않는다. 0 에서 새 epoch 로 다시 센다.
+        motion.offset = {};
+        motion.step = {};
+        motion.response = 0;
+        motion.measured = false;
+        ++motion.epoch;
+        return motion;
+    }
+    motion.step = estimate->shift;
+    motion.offset = {motion.offset.x + estimate->shift.x, motion.offset.y + estimate->shift.y};
+    motion.response = estimate->response;
+    motion.measured = true;
+    return motion;
+}
+
 void FrameInterpreter::run() {
     while (true) {
         msg::FrameReceived frame;

@@ -220,7 +220,11 @@ inline const msg::PointF kScale{common::kDefaultViewportScaleX, common::kDefault
 // obs 는 Python 관측 튜플 (시각, 중심, {방향: 점들}) 을 만듭니다. 방향 0 은 Python None.
 inline Observation obs(double stamp, std::optional<msg::PointF> center,
                        std::vector<std::pair<int, std::vector<msg::PointF>>> groups = {}) {
-    return Observation{stamp, center, std::move(groups)};
+    Observation observation;
+    observation.stamp = stamp;
+    observation.center = center;
+    observation.groups = std::move(groups);
+    return observation;
 }
 
 // actor_at 은 기준점 (x,y) 위 126px 에 106×6 체력바 하나가 있는 장면입니다(Python actor_at).

@@ -151,7 +151,7 @@ TEST_CASE("Saved configs round trip through reload in Python indent format", "[s
     CHECK_FALSE(fs::exists(fs::path(h.paths.config_dir) / "mapping.tmp"));
 
     h.publish(msg::ReloadConfigs{});
-    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 8; }));
+    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 9; }));
     const auto* m = h.last_loaded(msg::ConfigName::Mapping);
     REQUIRE(m);
     CHECK(m->exists);
@@ -159,7 +159,7 @@ TEST_CASE("Saved configs round trip through reload in Python indent format", "[s
     CHECK(m->data == mapping);
     for (auto name : {msg::ConfigName::CornerRecords, msg::ConfigName::BattleInputs, msg::ConfigName::SequenceButtons,
                       msg::ConfigName::SatietySequence, msg::ConfigName::InputSettings, msg::ConfigName::Reconnect,
-                      msg::ConfigName::MobileSlots}) {
+                      msg::ConfigName::MobileSlots, msg::ConfigName::CameraProfiles}) {
         const auto* other = h.last_loaded(name);
         REQUIRE(other);
         CHECK_FALSE(other->exists);
@@ -220,24 +220,24 @@ TEST_CASE("Satiety sequence is BOM tolerant and reloaded when it changes", "[sto
     std::ofstream(h.paths.satiety_sequence) << "\xEF\xBB\xBF[{\"wait\": 100}]";
 
     h.publish(msg::ReloadConfigs{});
-    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 8; }));
+    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 9; }));
     const auto* satiety = h.last_loaded(msg::ConfigName::SatietySequence);
     REQUIRE(satiety);
     CHECK(satiety->data == msg::Json::parse(R"([{"wait": 100}])"));
 
     std::ofstream(h.paths.satiety_sequence) << "[{\"wait\": 250}, {\"wait\": 1}]";
-    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 9; }, 3));
+    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 10; }, 3));
     CHECK(h.loaded.last().name == msg::ConfigName::SatietySequence);
     CHECK(h.loaded.last().data == msg::Json::parse(R"([{"wait": 250}, {"wait": 1}])"));
 
     std::ofstream(h.paths.satiety_sequence) << "[{broken";
-    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 10; }, 3));
+    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 11; }, 3));
     CHECK(h.loaded.last().exists);
     CHECK(h.loaded.last().data.is_null());
     CHECK_FALSE(h.loaded.last().error.empty());
 
     fs::remove(h.paths.satiety_sequence);
-    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 11; }, 3));
+    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 12; }, 3));
     CHECK_FALSE(h.loaded.last().exists);
 }
 
@@ -246,12 +246,12 @@ TEST_CASE("Satiety sequence can be saved and the change is reloaded", "[storage]
     Harness h;
     std::ofstream(h.paths.satiety_sequence) << "[{\"wait\": 100}]";
     h.publish(msg::ReloadConfigs{});
-    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 8; }));
+    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 9; }));
 
     h.publish(msg::SaveConfig{msg::ConfigName::SatietySequence, msg::Json::parse(R"([{"wait": 300}])"), 1});
     REQUIRE(pump(h.bus, [&] { return h.saved.size() == 1; }));
     CHECK(h.saved.last().ok);
-    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 9; }, 3));
+    REQUIRE(pump(h.bus, [&] { return h.loaded.size() == 10; }, 3));
     CHECK(h.loaded.last().name == msg::ConfigName::SatietySequence);
     CHECK(h.loaded.last().data == msg::Json::parse(R"([{"wait": 300}])"));
 }

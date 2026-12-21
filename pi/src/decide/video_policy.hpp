@@ -57,6 +57,7 @@ struct VideoInput {
     bool portraits = false;
     bool mobile_viewing = false;
     double hp_center_offset = 0; // HP바 아래 끝 → 몬스터 중심 거리(frame px). 전투 입력 설정 hp_offset_px 에서 바꾼다
+    std::optional<msg::ColorDetectParams> color;  // 이 전투가 색상 식별 모드면 판독 조건(Camera 판독에만 싣는다)
 };
 
 /*

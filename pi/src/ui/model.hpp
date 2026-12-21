@@ -142,6 +142,7 @@ public:
     void apply(const msg::BattleInputsView& view);
     void apply(const msg::InputSettingsView& view);
     void apply(const msg::ReconnectSettingsView& view);
+    void apply(const msg::CameraProfilesView& view);
     void apply(const msg::ConfigLoaded& loaded);
     void apply(const msg::JsonFileRead& read);
     void apply(const msg::JsonFileWritten& written);
@@ -216,6 +217,27 @@ public:
     // 사본을 고쳐 화면 쪽 검사를 먼저 하고 보내므로, 실패해도 받은 설정(battle_data)은 그대로다.
     // (앱으로서 설명) 전투 탭: 전투 중 화면을 판독(미니맵·체력바)해 적 부대를 조준·공격·퇴각하는 자동 입력(decide/battle_camera.cpp)의 설정을 고친다.
     void save_battle_numbers();
+    // set_battle_mode 는 전투 모드 버튼입니다(false = 1번 HP바 식별, true = 2번 색상 식별). 바로 저장하고 다음 전투부터 적용된다.
+    // 두 모드가 한 전투 안에서 섞이면 기준점이 어긋나므로, 진행 중인 전투는 시작할 때의 모드로 끝난다(판단 계층이 고정).
+    void set_battle_mode(bool color);
+    // save_color_settings 는 '색상 설정 저장' 입니다: 색상 식별 입력칸을 표의 형식(정수·실수·켜기)으로 읽어 SaveBattleInputs.
+    // 저장 전에 공용 검사를 먼저 해, 틀린 값은 판단 계층에 보내기 전에 칸 이름과 범위로 알려 준다.
+    void save_color_settings();
+    // reset_color_fields 는 '기본값 복원' 입니다: 입력칸만 기본값으로 바꾸고 저장은 하지 않는다.
+    // 실험값을 고치다 처음 값으로 돌아갈 때 저장 전에 확인할 수 있게 한다.
+    void reset_color_fields();
+    // load_profile_fields 는 고른 (아군·대상·순번) 칸의 이동 시간을 입력칸에 채웁니다(없으면 비움).
+    // 콤보를 바꿀 때마다 불러, 화면이 항상 고른 칸의 값을 보여 주게 한다.
+    void load_profile_fields();
+    // save_camera_profile 은 '현재 값 저장' 입니다: 고른 칸의 화살표·시간을 SaveCameraProfile 로 보낸다.
+    // 학습 전에도 사용자가 맞춘 시간으로 첫 이동을 보내게 한다.
+    void save_camera_profile();
+    // reset_camera_profiles 는 '이 칸 초기화'(all=false)·'학습 데이터 초기화'(all=true) 입니다.
+    // 사냥터가 바뀌어 배운 시간이 맞지 않을 때 다시 배우게 한다.
+    void reset_camera_profiles(bool all);
+    // profile_stats_text 는 고른 칸의 학습 표본·성공·실패·성공률·평균 추가 이동 문구입니다.
+    // 표의 값을 믿어도 되는지 화면에서 바로 판단하게 한다.
+    std::string profile_stats_text() const;
     // open_battle_edit 는 전투 시퀀스 편집 창을 엽니다. pointer 예: "/start", "/targets/0/attack", "/retreat/open".
     // 편집기 검사는 그 자리에 끼운 전체 설정을 검사해, 시퀀스만 보면 맞아도 결합 후 틀리는 경우(공격+복귀)를 잡는다.
     void open_battle_edit(const std::string& title, const std::string& pointer);
@@ -382,6 +404,19 @@ public:
     std::string view_margin_text = "15";
     std::string ally_center_text = "0";
     std::optional<BattleEditSession> battle_session;
+    // 전투 모드와 색상 식별 입력칸(common::kColorFields 의 키 → 문자열, 켜기 칸은 color_toggles).
+    bool battle_color_mode = false;
+    std::map<std::string, std::string> color_texts;
+    std::map<std::string, bool> color_toggles;
+    // 패턴별 이동 시간 표(camera_profiles.json 형식)와 편집 칸. 방향은 kProfileDirections 의 번호, 화살표는 0=없음·1·2.
+    nlohmann::json camera_profiles = nlohmann::json{{"profiles", nlohmann::json::array()}};
+    int profile_me = 1;
+    int profile_target = 2;
+    int profile_order = 0;
+    int profile_h_arrow = 0;
+    int profile_v_arrow = 0;
+    std::string profile_h_ms_text = "0";
+    std::string profile_v_ms_text = "0";
     // 입력 설정 탭: 받은 설정, 화면에서 고치는 우선순위, 포만감.json 시퀀스(없으면 null), 재접속 파일 경로, 편집 창.
     std::optional<common::InputSettings> input_settings;
     std::map<common::InputKind, int> input_priority_edits;

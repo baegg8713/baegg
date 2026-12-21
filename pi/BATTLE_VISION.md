@@ -24,7 +24,7 @@
 | 모드 | 판독 | 결과 |
 |---|---|---|
 | Pattern(배치 확정 전) | `analyze_roi` → 맞으면 `observe_camera`(내 방향+상대 방향의 어두운 점 보충) | `pattern`(배치 문구·me·others·아군 점), `camera`, 또는 `예외 패턴 · <사유>` |
-| Camera(전투 중) | `observe_camera`(네 방향 모두 어두운 점 보충) + `observe_battle_scene` | `camera`, `scene`, `미니맵 추적 중`/`흰 사각형 미검출` |
+| Camera(전투 중) | `observe_camera`(네 방향 모두 어두운 점 보충) + `observe_battle_scene`. 색상 식별 모드(`FramePolicy.color`)면 체력바 대신 §9 | `camera`, `scene`(색상 모드는 `color`·`motion`), `미니맵 추적 중`/`흰 사각형 미검출`(· `테두리 매칭`) |
 | Retreat(퇴각 중) | `observe_camera`(보충 없음) + `detect_retreat_overlay` | `camera`, `retreat` |
 | Portraits(전투 밖 초상화 확인) | 1280×720 기준 HP 바의 왼쪽 1/3 지점 주변 5×3픽셀 중 8개 이상이 빨강이면 생존. 빨강이 없으면 아래 테두리 대비(≥18)로 칸의 유무를 확인한다 | `PortraitReading.hp_red`: 생존·사망 추정·미표시 |
 
@@ -100,3 +100,23 @@
 - 이동량 학습(`measure_movement`): 화살표 입력이 끝나고 35ms 지난 뒤 요청된 프레임에서 흰 사각형 중앙 이동을 잰다. 누른 축으로 0.75px 이상, 다른 축 흔들림이 max(3px, 이동량/2) 이하면 표본(px/ms)이고 화살표별 최근 3개 중앙값을 쓴다. 0.24초 안에 움직이지 않으면 그 화살표를 막힘으로 기록한다(어느 쪽이든 움직이면 지운다).
 - 조준(`attack_cursor` → `lead_cursor`): 내 부대 중심을 화면으로 투영하고, 보정한 대상 부대 중심에서 그쪽으로 `lead_px`(데스크톱 px)만큼 당긴다. 내 부대 중심과 playfield 경계를 넘지 않게 줄인다. 대상 중앙(`desktop_target`)과 실제 마우스(`desktop_aim`), 실제 당긴 거리(`applied_lead_px`)를 진단에 남긴다.
 - 프레임 조건: 입력이 끝난 뒤 요청된 프레임만 쓰고, 판단은 0.6초·조준은 0.2초보다 오래된 프레임으로 하지 않는다. 시야 중앙이 없는 프레임(`흰 테두리 전체 확인 대기`)이나 중앙 배너가 있는 프레임에서는 공격하지 않는다.
+
+## 9. 색상 식별 모드 (전투 모드 2번)
+
+전투 설정 `battle_mode: "color"` 인 전투는 Camera 판독에서 체력바를 읽지 않고 단색 스킨을 찾는다. 설계 배경은 [new_battel_logic.md](new_battel_logic.md), 설정 칸과 기본값의 원본은 `common/battle_color.hpp` 의 `kColorFields` 다. 전투 모드는 `BattleCamera` 를 만들 때 정해 그 전투 동안 바뀌지 않는다.
+
+### 9.1 판독 (`interpret/vision/`)
+
+- 색 묶음(`color_detector.cpp`): playfield 를 HSV 로 바꿔 설정 범위로 마스크(H 최소 > 최대면 179→0 을 넘는 두 범위) → 타원 커널 Opening·Closing → 8-연결 성분 중 최소 면적 이상만(큰 순 300개까지) → 외접 사각형 간격이 `group_gap_px` 이하인 성분을 Union-Find 로 한 부대로 묶는다. 묶음마다 그 묶음 픽셀만 남긴 마스크에 (2r+1)² 정규화하지 않은 box filter(적분 영상과 같은 창 합)를 해 최댓값 창을 찾고 그 창 안 moments 로 중심(`center`)을 낸다. 전체 무게중심(`centroid`)은 진단용이다. playfield 가장자리 2px 안에 닿으면 `edge`. 중앙 결과 배너는 체력바 판독과 같은 `center_banner` 로 본다.
+- 테두리 매칭(`border_match.cpp`): 흰 사각형을 못 찾은 프레임만. `find_white_boxes` 와 같은 흰색 기준의 마스크를 변 방향으로 3px 넓혀 적분하고, 63~65×44~46 크기의 모든 위치(아래 변은 10px 잘림 허용)에서 변마다 "선이 있는 위치의 비율"을 매겨 평균한다. `border_min_score` 미만, 4px 넘게 떨어진 2위와 0.05 미만 차이, 안쪽이 30% 넘게 흰색이면 버린다.
+- 배경 이동량(`camera_motion.cpp`): playfield 회색조를 1/2 로 줄여 2×2 구역마다 Hanning 창 위상 상관을 하고, 응답이 `min_response` 이상인 구역의 중앙값에서 2px(축소 기준) 안인 구역이 둘 이상일 때만 평균을 채택한다. 카메라 이동은 배경 이동의 반대다. `FrameInterpreter` 가 같은 `policy_id`·연결에서 판독한 연속 프레임끼리 비교해 누적(`CameraMotion.offset`, frame px)하고, 한 번이라도 못 재거나 조건이 바뀌면 0 에서 새 `epoch` 로 센다.
+
+### 9.2 판단 (`decide/`)
+
+- 시야 중심(`camera_tracker.cpp`): 흰 사각형 → 테두리 매칭(이동량 예측과 6px 안일 때만) → 마지막 확인 위치 + 같은 epoch 의 이동량 차이(frame px ÷ `viewport_scale`) 순. 흰 사각형·테두리로 확인할 때마다 그 순간 누적을 기준으로 다시 잡는다. 셋 다 없으면 `시야 위치 확인 대기` 로 기다린다. 이 중심을 기존 시점 이동(`plan_view_move`)·속도 학습·투영이 그대로 쓴다.
+- 대상 연관(`color_aim.cpp` `visible_color_group`): 묶음 중심을 시야 중심 기준으로 미니맵 px 로 되돌려 대상 부대 점과의 최소 거리가 `assoc_px` 이내이고 내 부대·다른 부대 점이 그보다 1.2px 넘게 멀 때 후보, 후보 중 픽셀이 가장 많은 묶음.
+- 조준(`solve_color_aim`): 노트북 px 로 통일한다. M' = 묶음 중심×1.5 + (`skin_dx`, `skin_dy`), A = 추적 중인 아군 점 평균을 지금 시야로 투영×1.5(화면 밖이어도 자르지 않음), A' = A 에서 맵 정중앙 쪽으로 `ally_offset_px`. P = M' 에서 A' 쪽으로 대상 `lead_px`(A' 와 playfield 경계를 넘지 않게 선분을 따라 줄임). 진단에 `line_error_px`(P 와 직선 M'A' 의 거리)·`applied_lead_px`·`toward_ally` 를 남긴다.
+- 잘린 부대: `edge` 묶음은 추가 이동이 남았으면 화면 중앙 쪽으로 한 번 더 옮긴 뒤 조준한다.
+- 이동 시간 표(`camera_profile.cpp`, `camera_profiles.json`): 키 (내 방향, 대상 방향, 공격 순번). 대상의 첫 이동에 표 값이 있으면 그 화살표·시간으로 보낸다(첫 대상은 시작 시퀀스 뒤에 붙이고, 표는 배치 확정 시야 기준이라 시작 화살표만큼 축마다 뺀다). 공격 때 출발 시야 → 대상 부대 중심이 화면 중앙에 오는 시야의 이동을 학습 속도로 ms 로 바꿔 부호 있는 EWMA(`learning_rate`)로 반영한다. 묶음이 잘렸거나, 입력이 실패했거나, 첫 대상인데 배치 확정 시야가 없었으면 배우지 않는다. 표의 성공/실패는 표로 첫 이동한 뒤 추가 이동이 없었는지다.
+- 추가 이동 상한: 한 대상에 첫 이동 뒤 `max_extra_moves` 를 넘게 옮기게 되면 `색상 검출 실패 · 추가 이동 N회 초과` 로 퇴각한다(0 = 제한 없음).
+- 진단: 공격 직전 `last_aim` 에 `mode: color`·`camera_source`·묶음·기준점이 들어가고, `save_overlay` 면 저장 adapter 의 기록 스레드가 그 프레임에 묶음 상자(초록)·스킨 중심(흰 원)·M'(빨강)·A(파랑)·A'(청록)·조준선(청록)·P(노랑)와 수치를 그린 `*_aim_overlay.jpg` 를 남긴다. 학습은 `camera_profile_learned` 로 기록한다.

@@ -73,6 +73,7 @@ const char* config_file_name(msg::ConfigName name) {
         case msg::ConfigName::InputSettings: return "input_settings.json";
         case msg::ConfigName::Reconnect: return "reconnect.json";
         case msg::ConfigName::MobileSlots: return "mobile_slots.json";
+        case msg::ConfigName::CameraProfiles: return "camera_profiles.json";
     }
     return "";
 }
@@ -87,7 +88,8 @@ namespace {
 constexpr msg::ConfigName kAllConfigs[] = {msg::ConfigName::Mapping, msg::ConfigName::CornerRecords,
                                            msg::ConfigName::BattleInputs, msg::ConfigName::SequenceButtons,
                                            msg::ConfigName::SatietySequence, msg::ConfigName::InputSettings,
-                                           msg::ConfigName::Reconnect, msg::ConfigName::MobileSlots};
+                                           msg::ConfigName::Reconnect, msg::ConfigName::MobileSlots,
+                                           msg::ConfigName::CameraProfiles};
 
 // kReasonQueueLimit 은 처리를 기다리는 거절 사진 수의 상한입니다.
 // 후처리가 늦을 때 사진이 끝없이 쌓이지 않게 한다(거절 14 는 드물어 보통 하나다).

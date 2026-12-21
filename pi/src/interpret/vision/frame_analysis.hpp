@@ -59,6 +59,8 @@ struct FrameAnalysis {
     std::optional<msg::BattleScene> scene;
     std::optional<msg::PortraitReading> portraits;
     msg::RetreatOverlay retreat = msg::RetreatOverlay::Unknown;
+    std::optional<msg::ColorScene> color;  // 색상 식별 모드 Camera 판독의 색상 묶음(scene 대신)
+    cv::Mat motion_gray;                   // 배경 이동량을 켰을 때 다음 프레임과 비교할 축소 회색조 영상(FrameInterpreter 가 보관)
 };
 
 /*
@@ -69,13 +71,16 @@ struct FrameAnalysis {
 // classify_battle_frame 은 JPEG 를 디코드해 mode 에 맞는 판독을 합니다.
 // mode: Pattern(시작 배치), Camera(미니맵 추적 + 체력바), Retreat(미니맵 + 퇴각 창). None 이면 Pattern 처럼 다룬다(Python 기본값 'pattern').
 // hp_center_offset 은 Camera 판독에서 HP바 아래 끝부터 몬스터 중심까지 거리(frame px)다(FramePolicy 가 설정값을 실어 온다).
+// color 가 있으면 Camera 판독이 체력바 대신 색상 검출을 하고, 흰 사각형이 없을 때 테두리 매칭·배경 이동량용 영상을 더한다.
 FrameAnalysis classify_battle_frame(const std::vector<std::uint8_t>& jpeg, msg::ReadingMode mode,
-                                    double hp_center_offset = common::desktop_to_frame_y(common::kDefaultHpCenterOffsetPx));
+                                    double hp_center_offset = common::desktop_to_frame_y(common::kDefaultHpCenterOffsetPx),
+                                    const std::optional<msg::ColorDetectParams>& color = std::nullopt);
 
 // classify_decoded 는 이미 디코드한 BGR 프레임으로 classify_battle_frame 과 같은 판독을 합니다.
 // 골든 테스트와 성능 측정이 디코드 시간을 따로 보게 하려고 나눈다.
 FrameAnalysis classify_decoded(const cv::Mat& frame, msg::ReadingMode mode,
-                               double hp_center_offset = common::desktop_to_frame_y(common::kDefaultHpCenterOffsetPx));
+                               double hp_center_offset = common::desktop_to_frame_y(common::kDefaultHpCenterOffsetPx),
+                               const std::optional<msg::ColorDetectParams>& color = std::nullopt);
 
 /*
  * (앱으로서 설명) 퇴각 절차(Esc → 메뉴 → 퇴각 클릭 → 확인창 → Enter)에서 지금 어느 창이 떠 있는지 확인합니다.

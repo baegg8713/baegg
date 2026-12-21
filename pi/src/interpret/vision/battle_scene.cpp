@@ -40,6 +40,8 @@ bool in_playfield(double x, double y) {
  * (언어/문법 설명) frame.ptr<cv::Vec3b>(r) 은 r 번째 행의 첫 픽셀 포인터입니다. cv::Vec3b 는 B,G,R 세 바이트 묶음이라
  *   p[c][0] 은 c 열의 파랑 값입니다. 행 포인터로 접근하면 at<>() 보다 빠릅니다.
  */
+}  // namespace
+
 // center_banner 는 화면 중앙 (548,328)-(732,393) 에 밝은 결과 배너가 덮였는지 돌려줍니다.
 // 배너 아래의 체력바는 믿을 수 없어 조준을 멈추게 한다.
 // 밝음: 채널 최소 >= 170 이고 최대 >= 206. 행의 64% 이상이 밝은 행이 32줄 이상이면 배너다.
@@ -57,8 +59,6 @@ bool center_banner(const cv::Mat& frame) {
     }
     return bright_rows >= 32;
 }
-
-}  // namespace
 
 /*
  * (앱으로서 설명) 체력바 판독 본체입니다. 반환하는 BattleScene.bars 각각은 화면(frame) 좌표의 바 위치·크기와 발밑점입니다.

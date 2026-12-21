@@ -15,7 +15,9 @@
 
 #include <nlohmann/json.hpp>
 
+#include "common/battle_color.hpp"
 #include "messages/common.hpp"
+#include "messages/frame.hpp"
 
 namespace pi::decide {
 
@@ -73,6 +75,10 @@ struct BattleView {
 // battle_view 는 설정 JSON 에서 BattleView 를 읽습니다(없는 값은 기본값).
 // 설정 키 이름과 단위 변환을 한 곳에 모아 BattleCamera·영상 정책이 같은 값을 쓰게 한다.
 BattleView battle_view(const Json& data);
+
+// color_detect_params 는 색상 식별 설정에서 판독 스레드가 쓰는 값만 골라 FramePolicy 용으로 바꿉니다.
+// 해석 계층은 설정 파일 형식을 모르므로, 판독 단위(frame px)의 값만 메시지로 넘긴다.
+msg::ColorDetectParams color_detect_params(const common::ColorSettings& settings);
 
 // validate_battle_inputs 는 설정 전체를 실제 실행 형태로 조립해 시퀀스 검증을 통과하는지 확인합니다. 실패는 DecisionError.
 // 시퀀스 단독이 아니라 at_aim·join_steps 로 결합한 결과를 검증해야 실행 때 처음 실패하는 일이 없다.

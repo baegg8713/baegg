@@ -21,6 +21,9 @@
 
 #include "common/screen_geometry.hpp"
 #include "interpret/vision/battle_scene.hpp"
+#include "interpret/vision/border_match.hpp"
+#include "interpret/vision/camera_motion.hpp"
+#include "interpret/vision/color_detector.hpp"
 #include "interpret/vision/minimap.hpp"
 #include "interpret/vision/numpy_like.hpp"
 
@@ -185,13 +188,14 @@ msg::RetreatOverlay detect_retreat_overlay(const cv::Mat& frame) {
  * (언어/문법 설명) cv::Mat(1, n, CV_8U, ptr) 은 기존 메모리를 감싸는 "복사 없는" 1×n 행렬입니다. OpenCV API 가 non-const 포인터를 받아서
  *   const_cast 로 const 를 떼지만, imdecode 는 입력을 읽기만 하므로 안전합니다.
  */
-FrameAnalysis classify_battle_frame(const std::vector<std::uint8_t>& jpeg, msg::ReadingMode mode, double hp_center_offset) {
+FrameAnalysis classify_battle_frame(const std::vector<std::uint8_t>& jpeg, msg::ReadingMode mode, double hp_center_offset,
+                                    const std::optional<msg::ColorDetectParams>& color) {
     cv::Mat frame;
     if (!jpeg.empty()) {
         frame = cv::imdecode(cv::Mat(1, static_cast<int>(jpeg.size()), CV_8U, const_cast<std::uint8_t*>(jpeg.data())),
                              cv::IMREAD_COLOR);  // (언어/문법 설명) IMREAD_COLOR: 항상 3채널 BGR 로 디코드
     }
-    return classify_decoded(frame, mode, hp_center_offset);
+    return classify_decoded(frame, mode, hp_center_offset, color);
 }
 
 /*
@@ -203,7 +207,8 @@ FrameAnalysis classify_battle_frame(const std::vector<std::uint8_t>& jpeg, msg::
  * (언어/문법 설명) .clone() 은 픽셀까지 복사하는 깊은 복사입니다. 이후 판독이 ROI 를 연속 메모리로 다루고 원본 frame 과 분리하려고 씁니다.
  *   std::move(camera) 는 camera 의 내용을 result.camera 로 "옮겨" 복사 비용을 줄입니다(이후 camera 는 쓰지 않는다).
  */
-FrameAnalysis classify_decoded(const cv::Mat& frame, msg::ReadingMode mode, double hp_center_offset) {
+FrameAnalysis classify_decoded(const cv::Mat& frame, msg::ReadingMode mode, double hp_center_offset,
+                               const std::optional<msg::ColorDetectParams>& color) {
     FrameAnalysis result;
     if (mode == msg::ReadingMode::Portraits && !frame.empty()) {
         cv::Mat view;
@@ -229,6 +234,21 @@ FrameAnalysis classify_decoded(const cv::Mat& frame, msg::ReadingMode mode, doub
         if (mode == msg::ReadingMode::Retreat) {
             result.retreat = detect_retreat_overlay(frame);
             result.detail = retreat_text(result.retreat);
+            return result;
+        }
+        if (color) {
+            // 색상 식별 모드: 체력바 대신 색 묶음을 찾고, 흰 사각형이 없으면 테두리 매칭으로 시야 중심을 보충한다.
+            if (!result.camera->center && color->border_match) {
+                if (const auto match = match_box_border(roi, color->border_min_score)) {
+                    result.camera->border_center = match->center;
+                    result.camera->border_score = match->score;
+                }
+            }
+            result.color = observe_color_scene(frame, *color);
+            if (color->phase_correlation) result.motion_gray = motion_gray(frame);
+            result.detail = result.camera->center          ? "미니맵 추적 중"
+                            : result.camera->border_center ? "흰 사각형 미검출 · 테두리 매칭"
+                                                           : "흰 사각형 미검출";
             return result;
         }
         result.scene = observe_battle_scene(frame, hp_center_offset);

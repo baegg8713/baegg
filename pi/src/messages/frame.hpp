@@ -73,6 +73,23 @@ struct FrameKey {
  * (개발지식을 위한 설명)
  *   조건이 바뀔 때만 보내는 "변경 통지(edge-triggered)" 방식이라 버스 부하가 적다.
  */
+// ColorDetectParams 는 색상 식별 모드의 판독 조건입니다(전투 설정 color 를 판독 단위로 옮긴 값).
+// 판단 계층이 정한 설정을 FramePolicy 로 판독 스레드에 넘겨, 해석 계층이 설정 파일을 모른 채 같은 값으로 판독하게 한다.
+// HSV 는 OpenCV 8비트 기준(H 0~179)이고 h_min > h_max 이면 179→0 으로 넘어가는 범위다. 크기·면적은 frame px 이다.
+struct ColorDetectParams {
+    int h_min = 140, h_max = 160, s_min = 150, s_max = 255, v_min = 130, v_max = 255;
+    int open_px = 3;          // Opening 커널 한 변(작은 색 잡음 제거)
+    int close_px = 5;         // Closing 커널 한 변(몬스터 안 구멍 메우기)
+    int min_area = 50;        // 이보다 작은 연결 영역은 잡음으로 버린다(px²)
+    int group_gap_px = 30;    // 외접 사각형 사이가 이 거리 이하인 영역을 같은 부대로 묶는다
+    int density_px = 25;      // 밀도 중심을 찾는 정사각 창의 반경(창 한 변 = 2×반경+1)
+    bool phase_correlation = true;  // 배경 이동량(Phase Correlation) 측정
+    double min_response = 0.1;      // 위상 상관 응답이 이보다 낮은 구역은 이동량 표본에서 뺀다
+    bool border_match = true;       // 흰 사각형을 못 찾을 때 고정 크기 테두리 매칭으로 시야 중심을 찾는다
+    double border_min_score = 0.6;  // 테두리 매칭 결과를 믿는 최소 일치율
+    bool operator==(const ColorDetectParams&) const = default;
+};
+
 // FramePolicy 는 판단 계층이 정한 지금의 프레임 요청 조건입니다(Python FrameInterpretation.configure).
 // 화면 adapter 는 rate 로 요청 간격을, 해석 계층은 mode 로 판독 종류를 정한다.
 // policy_id 는 조건이 바뀔 때만 오른다. 늦게 도착한 이전 조건의 프레임을 policy_id 로 버린다.
@@ -82,6 +99,7 @@ struct FramePolicy {
     int rate = 0;                        // FPS. 0=쉼, 1=한 장
     ReadingMode mode = ReadingMode::None;
     double hp_center_offset = 0;         // Camera 판독의 몬스터 중심 = HP바 아래 끝 + 이 거리(frame px, 설정 hp_offset_px 에서 바꾼 값)
+    std::optional<ColorDetectParams> color;  // 있으면 Camera 판독이 체력바 대신 색상 검출·배경 이동량·테두리 매칭을 한다(색상 식별 모드)
     std::optional<std::int64_t> recording;  // 전투 불가 영상 기록 ID(time_ns). 있으면 노트북도 같은 프레임을 저장한다.
     double record_until_mono = 0;
 };
@@ -172,6 +190,8 @@ struct PatternReading {
 struct CameraReading {
     std::optional<PointF> center;              // minimap 좌표
     std::map<int, std::vector<PointF>> groups; // 방향(3·6·9·12, 0) → 점들(minimap)
+    std::optional<PointF> border_center;       // 색상 식별 모드에서 center 가 없을 때 테두리 매칭으로 찾은 시야 중심(minimap)
+    double border_score = 0;                   // border_center 의 네 변 평균 일치율(0~1)
 };
 
 // (앱으로서 설명) 전투 화면에 보이는 적 체력바 하나. anchor(몬스터 중심)를 기준으로 공격 클릭 위치를 정한다.
@@ -187,6 +207,35 @@ struct HealthBar {
 struct BattleScene {
     std::vector<HealthBar> bars;
     bool center_overlay = false;
+};
+
+// ColorCluster 는 색상 마스크에서 같은 부대로 묶인 영역 하나입니다(frame px).
+// 단색 스킨 몬스터가 겹쳐 개별 몬스터를 나눌 수 없어, 부대 단위로 묶은 뒤 밀집한 곳의 중심을 조준 기준으로 쓴다.
+struct ColorCluster {
+    PointF center;             // 밀도 중심: 가장 밀집한 창 안의 픽셀 무게중심(조준 기준)
+    PointF centroid;           // 묶음 전체 픽셀의 무게중심(진단용)
+    int x = 0, y = 0, w = 0, h = 0;  // 외접 사각형
+    int pixels = 0;            // 색 픽셀 수
+    bool edge = false;         // 전투 화면 가장자리에 닿아 잘렸을 수 있음
+};
+
+// ColorScene 은 색상 식별 모드의 전투 화면 판독입니다.
+// center_overlay 면 화면 중앙에 결과 배너 등이 있어 조준하지 않는다(체력바 판독과 같은 기준).
+struct ColorScene {
+    std::vector<ColorCluster> clusters;  // 픽셀 수가 많은 순
+    int pixels = 0;                      // 잡음 제거 뒤 전체 색 픽셀 수
+    bool center_overlay = false;
+};
+
+// CameraMotion 은 같은 요청 조건에서 판독한 프레임들의 배경 이동량으로 누적한 카메라 이동입니다(frame px).
+// 미니맵 흰 사각형을 못 찾아도 마지막으로 확인한 시야 중심에서 얼마나 움직였는지 알기 위해 둔다.
+// 연속 두 프레임의 이동을 하나라도 재지 못하면 epoch 가 올라가고, 판단 계층은 epoch 가 같은 값끼리만 뺀다.
+struct CameraMotion {
+    PointF offset;              // 조건 시작 뒤 카메라가 움직인 누적량(오른쪽·아래가 +, frame px)
+    PointF step;                // 직전 판독 프레임 대비 이동량(진단용)
+    std::uint64_t epoch = 0;    // 누적이 끊길 때마다 오르는 번호
+    double response = 0;        // 채택한 구역들의 평균 위상 상관 응답(0~1)
+    bool measured = false;      // 이번 프레임에서 직전 프레임과의 이동을 쟀는지(첫 프레임·실패면 false)
 };
 
 // (앱으로서 설명) 퇴각 절차(Esc → 메뉴 → 확인창 → Enter) 중 지금 화면에 무엇이 떠 있는지. 단계마다 화면으로 확인하고 진행한다.
@@ -228,6 +277,8 @@ struct FrameReading {
     double requested_at = 0;                // mono
     FrameTiming timing;
     std::optional<PortraitReading> portraits;
+    std::optional<ColorScene> color;        // 색상 식별 모드의 Camera 판독일 때만 있다(scene 대신)
+    std::optional<CameraMotion> motion;     // 색상 식별 모드에서 배경 이동량을 켰을 때만 있다
     bool analyzed = true;                   // false 면 판독 전에 더 새 프레임에 밀려 건너뛴 프레임(판독 필드 없음). 판단 계층은 버린다
 };
 

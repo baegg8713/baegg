@@ -16,14 +16,18 @@
 #include "ui/views.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 #include <imgui.h>
 #include <imgui_stdlib.h>  // (개발지식을 위한 설명) ImGui::InputText 가 std::string* 을 직접 받게 해 주는 확장(크기 자동 조절).
 
+#include "common/battle_color.hpp"
 #include "common/input_settings.hpp"
 #include "ui/sequence_editor_model.hpp"
 
@@ -371,8 +375,113 @@ void draw_mobile_tab(UiModel& model) {
  *   아래 '최소 포만감'은 자동 사냥 켜기 때 함께 보내는 값이고, 귓속말/사망 버튼은 사람이 상태를 표시하는 토글이다.
  * (언어/문법 설명) auto& fields : 참조로 받아 InputText 가 model.battle_targets 의 원소를 직접 고치게 한다(auto 만 쓰면 복사본을 고친다).
  */
+// kHsvKeys 는 모드 버튼 옆 한 줄에 놓는 HSV 범위 칸(키·짧은 이름)입니다.
+// 사냥터마다 가장 자주 바꾸는 값이라 접힌 상세 설정이 아니라 모드 버튼 옆에 바로 둔다.
+constexpr std::pair<const char*, const char*> kHsvKeys[] = {{"h_min", "H최소"}, {"h_max", "H최대"}, {"s_min", "S최소"},
+                                                           {"s_max", "S최대"}, {"v_min", "V최소"}, {"v_max", "V최대"}};
+
+// draw_color_field 는 색상 식별 설정 칸 하나(숫자 입력칸 또는 체크박스)를 그립니다.
+// 칸 모양과 이름·단위를 공용 표(common::kColorFields)에서 읽어, 칸을 더해도 화면 코드를 고치지 않게 한다.
+void draw_color_field(UiModel& model, const common::ColorField& field) {
+    const std::string label = std::string(field.label) + (field.unit[0] ? std::string(" (") + field.unit + ")" : "") + "##" + field.key;
+    if (field.kind == common::ColorFieldKind::Toggle) {
+        ImGui::Checkbox(label.c_str(), &model.color_toggles[field.key]);
+        return;
+    }
+    ImGui::SetNextItemWidth(80);
+    ImGui::InputText(label.c_str(), &model.color_texts[field.key]);
+}
+
+// draw_battle_mode 는 전투 탭 맨 위의 전투 모드 전환·HSV 입력·색상 상세 설정·이동 시간 표입니다.
+// 1번(HP바 식별)·2번(색상 식별) 중 하나만 쓰므로 라디오 버튼으로 두고, 바꾸면 바로 저장해 다음 전투부터 적용한다.
+void draw_battle_mode(UiModel& model) {
+    ImGui::SeparatorText("전투 모드");
+    if (ImGui::RadioButton("1번 HP바 식별", !model.battle_color_mode) && model.battle_color_mode) model.set_battle_mode(false);
+    ImGui::SameLine();
+    if (ImGui::RadioButton("2번 색상 식별", model.battle_color_mode) && !model.battle_color_mode) model.set_battle_mode(true);
+    ImGui::SameLine();
+    ImGui::TextUnformatted("|  HSV");
+    for (const auto& [key, label] : kHsvKeys) {
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(42);
+        ImGui::InputText((std::string("##") + key).c_str(), &model.color_texts[key]);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s (OpenCV HSV: H 0~179, S·V 0~255)", label);
+    }
+    // 범위 가운데 색을 미리 보여 준다(Hue 최소가 최대보다 크면 179→0 으로 넘어가는 범위의 가운데).
+    auto number = [&](const char* key, double fallback) {
+        try { return std::stod(model.color_texts[key]); } catch (const std::exception&) { return fallback; }
+    };
+    const double h_min = number("h_min", 140), h_max = number("h_max", 160);
+    const double hue = h_min <= h_max ? (h_min + h_max) / 2 : std::fmod((h_min + h_max + 180) / 2, 180.0);
+    float r = 0, g = 0, b = 0;
+    ImGui::ColorConvertHSVtoRGB(static_cast<float>(hue / 180.0),
+                                static_cast<float>((number("s_min", 150) + number("s_max", 255)) / 2 / 255.0),
+                                static_cast<float>((number("v_min", 130) + number("v_max", 255)) / 2 / 255.0), r, g, b);
+    ImGui::SameLine();
+    ImGui::ColorButton("##hsv_preview", ImVec4(r, g, b, 1), ImGuiColorEditFlags_NoTooltip, ImVec2(20, 20));
+    ImGui::SameLine();
+    if (ImGui::Button("색상 설정 저장")) model.save_color_settings();
+    text(model.battle_color_mode ? "색상 식별: 체력바 대신 위 HSV 범위의 단색 스킨으로 몬스터 부대를 찾는다(다음 전투부터)"
+                                 : "HP바 식별: 적 체력바로 몬스터를 찾는다(기존 방식)");
+    if (ImGui::TreeNode("색상 식별 상세 설정")) {
+        const char* section = "";
+        for (const auto& field : common::kColorFields) {
+            const bool hsv = std::any_of(std::begin(kHsvKeys), std::end(kHsvKeys),
+                                         [&](const auto& item) { return std::string_view(item.first) == field.key; });
+            if (hsv) continue;  // HSV 범위는 모드 버튼 옆 칸에서 고친다
+            if (std::string_view(section) != field.section) {
+                section = field.section;
+                ImGui::SeparatorText(section);
+            }
+            draw_color_field(model, field);
+        }
+        if (ImGui::Button("색상 설정 저장##detail")) model.save_color_settings();
+        ImGui::SameLine();
+        if (ImGui::Button("기본값 복원")) model.reset_color_fields();
+        ImGui::SameLine();
+        ImGui::TextUnformatted("복원은 입력칸만 바꾼다 · 저장해야 적용");
+        ImGui::TreePop();
+    }
+    if (ImGui::TreeNode("패턴별 카메라 이동 시간 (색상 식별)")) {
+        static const char* directions[] = {"3시", "6시", "9시", "12시"};
+        static const char* orders[] = {"첫 번째", "두 번째", "세 번째"};
+        static const char* horizontal[] = {"없음", "LEFT", "RIGHT"};
+        static const char* vertical[] = {"없음", "UP", "DOWN"};
+        bool changed = false;
+        ImGui::SetNextItemWidth(80);
+        changed |= ImGui::Combo("아군 방향", &model.profile_me, directions, 4);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(80);
+        changed |= ImGui::Combo("대상 방향", &model.profile_target, directions, 4);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(90);
+        changed |= ImGui::Combo("공격 순번", &model.profile_order, orders, 3);
+        if (changed) model.load_profile_fields();
+        ImGui::SetNextItemWidth(80);
+        ImGui::Combo("##h_arrow", &model.profile_h_arrow, horizontal, 3);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(70);
+        ImGui::InputText("가로 이동 (ms)", &model.profile_h_ms_text);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(80);
+        ImGui::Combo("##v_arrow", &model.profile_v_arrow, vertical, 3);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(70);
+        ImGui::InputText("세로 이동 (ms)", &model.profile_v_ms_text);
+        text(model.profile_stats_text());
+        ImGui::Checkbox("자동 학습 활성화 (색상 설정 저장으로 적용)", &model.color_toggles["profile_learning"]);
+        if (ImGui::Button("현재 값 저장")) model.save_camera_profile();
+        ImGui::SameLine();
+        if (ImGui::Button("이 칸 초기화")) model.reset_camera_profiles(false);
+        ImGui::SameLine();
+        if (ImGui::Button("학습 데이터 초기화")) model.reset_camera_profiles(true);
+        ImGui::TreePop();
+    }
+}
+
 void draw_battle_tab(UiModel& model) {
     text(model.battle_detail_text());
+    if (model.battle_data) draw_battle_mode(model);
     ImGui::SeparatorText("전투 입력 설정");
     if (!model.battle_data) {
         ImGui::TextUnformatted("전투 입력 설정을 기다리는 중");
@@ -385,7 +494,7 @@ void draw_battle_tab(UiModel& model) {
         }
         if (ImGui::Button("전투 시작 시퀀스 2")) model.open_battle_edit("전투 시작 시퀀스 2", "/start");
         ImGui::SetNextItemWidth(80);
-        ImGui::InputText("HP바 아래 몬스터 중심 (노트북 px)", &model.hp_offset_text);
+        ImGui::InputText("HP바 아래 몬스터 중심 (노트북 px, HP바 식별)", &model.hp_offset_text);
         ImGui::SetNextItemWidth(80);
         ImGui::InputText("##scale_x", &model.scale_x_text);
         ImGui::SameLine();
@@ -394,7 +503,7 @@ void draw_battle_tab(UiModel& model) {
         ImGui::SetNextItemWidth(80);
         ImGui::InputText("흰 사각형 안쪽 여유 (%)", &model.view_margin_text);
         ImGui::SetNextItemWidth(80);
-        ImGui::InputText("아군 위치 맵 중앙 보정 (미니맵 px)", &model.ally_center_text);
+        ImGui::InputText("아군 위치 맵 중앙 보정 (미니맵 px, HP바 식별)", &model.ally_center_text);
         if (ImGui::BeginTable("battle_inputs", 5, ImGuiTableFlags_SizingFixedFit)) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();

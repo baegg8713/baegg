@@ -85,6 +85,15 @@ build libpi_bus.a: CXX_STATIC_LIBRARY_LINKER__pi_bus_Release CMakeFiles/pi_bus.d
 
 build cmake_object_order_depends_target_pi_common: phony || .
 
+build CMakeFiles/pi_common.dir/src/common/battle_color.cpp.o: CXX_COMPILER__pi_common_unscanned_Release /home/ai-baegyounggeun/bom_builder_refactor/pi/src/common/battle_color.cpp || cmake_object_order_depends_target_pi_common
+  CONFIG = Release
+  DEP_FILE = CMakeFiles/pi_common.dir/src/common/battle_color.cpp.o.d
+  FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src
+  OBJECT_DIR = CMakeFiles/pi_common.dir
+  OBJECT_FILE_DIR = CMakeFiles/pi_common.dir/src/common
+  TARGET_SUPPORT_DIR = CMakeFiles/pi_common.dir
+
 build CMakeFiles/pi_common.dir/src/common/input_settings.cpp.o: CXX_COMPILER__pi_common_unscanned_Release /home/ai-baegyounggeun/bom_builder_refactor/pi/src/common/input_settings.cpp || cmake_object_order_depends_target_pi_common
   CONFIG = Release
   DEP_FILE = CMakeFiles/pi_common.dir/src/common/input_settings.cpp.o.d
@@ -129,7 +138,7 @@ build CMakeFiles/pi_common.dir/src/common/sequence_buttons.cpp.o: CXX_COMPILER__
 #############################################
 # Link the static library libpi_common.a
 
-build libpi_common.a: CXX_STATIC_LIBRARY_LINKER__pi_common_Release CMakeFiles/pi_common.dir/src/common/input_settings.cpp.o CMakeFiles/pi_common.dir/src/common/reconnect_settings.cpp.o CMakeFiles/pi_common.dir/src/common/sequence.cpp.o CMakeFiles/pi_common.dir/src/common/sequence_buttons.cpp.o
+build libpi_common.a: CXX_STATIC_LIBRARY_LINKER__pi_common_Release CMakeFiles/pi_common.dir/src/common/battle_color.cpp.o CMakeFiles/pi_common.dir/src/common/input_settings.cpp.o CMakeFiles/pi_common.dir/src/common/reconnect_settings.cpp.o CMakeFiles/pi_common.dir/src/common/sequence.cpp.o CMakeFiles/pi_common.dir/src/common/sequence_buttons.cpp.o
   CONFIG = Release
   LANGUAGE_COMPILE_FLAGS = -O3 -DNDEBUG
   OBJECT_DIR = CMakeFiles/pi_common.dir
@@ -229,6 +238,33 @@ build CMakeFiles/pi_interpret.dir/src/interpret/vision/battle_scene.cpp.o: CXX_C
   OBJECT_FILE_DIR = CMakeFiles/pi_interpret.dir/src/interpret/vision
   TARGET_SUPPORT_DIR = CMakeFiles/pi_interpret.dir
 
+build CMakeFiles/pi_interpret.dir/src/interpret/vision/border_match.cpp.o: CXX_COMPILER__pi_interpret_unscanned_Release /home/ai-baegyounggeun/bom_builder_refactor/pi/src/interpret/vision/border_match.cpp || cmake_object_order_depends_target_pi_interpret
+  CONFIG = Release
+  DEP_FILE = CMakeFiles/pi_interpret.dir/src/interpret/vision/border_match.cpp.o.d
+  FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/opencv4
+  OBJECT_DIR = CMakeFiles/pi_interpret.dir
+  OBJECT_FILE_DIR = CMakeFiles/pi_interpret.dir/src/interpret/vision
+  TARGET_SUPPORT_DIR = CMakeFiles/pi_interpret.dir
+
+build CMakeFiles/pi_interpret.dir/src/interpret/vision/camera_motion.cpp.o: CXX_COMPILER__pi_interpret_unscanned_Release /home/ai-baegyounggeun/bom_builder_refactor/pi/src/interpret/vision/camera_motion.cpp || cmake_object_order_depends_target_pi_interpret
+  CONFIG = Release
+  DEP_FILE = CMakeFiles/pi_interpret.dir/src/interpret/vision/camera_motion.cpp.o.d
+  FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/opencv4
+  OBJECT_DIR = CMakeFiles/pi_interpret.dir
+  OBJECT_FILE_DIR = CMakeFiles/pi_interpret.dir/src/interpret/vision
+  TARGET_SUPPORT_DIR = CMakeFiles/pi_interpret.dir
+
+build CMakeFiles/pi_interpret.dir/src/interpret/vision/color_detector.cpp.o: CXX_COMPILER__pi_interpret_unscanned_Release /home/ai-baegyounggeun/bom_builder_refactor/pi/src/interpret/vision/color_detector.cpp || cmake_object_order_depends_target_pi_interpret
+  CONFIG = Release
+  DEP_FILE = CMakeFiles/pi_interpret.dir/src/interpret/vision/color_detector.cpp.o.d
+  FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/opencv4
+  OBJECT_DIR = CMakeFiles/pi_interpret.dir
+  OBJECT_FILE_DIR = CMakeFiles/pi_interpret.dir/src/interpret/vision
+  TARGET_SUPPORT_DIR = CMakeFiles/pi_interpret.dir
+
 build CMakeFiles/pi_interpret.dir/src/interpret/vision/frame_analysis.cpp.o: CXX_COMPILER__pi_interpret_unscanned_Release /home/ai-baegyounggeun/bom_builder_refactor/pi/src/interpret/vision/frame_analysis.cpp || cmake_object_order_depends_target_pi_interpret
   CONFIG = Release
   DEP_FILE = CMakeFiles/pi_interpret.dir/src/interpret/vision/frame_analysis.cpp.o.d
@@ -264,7 +300,7 @@ build CMakeFiles/pi_interpret.dir/src/interpret/vision/minimap.cpp.o: CXX_COMPIL
 #############################################
 # Link the static library libpi_interpret.a
 
-build libpi_interpret.a: CXX_STATIC_LIBRARY_LINKER__pi_interpret_Release CMakeFiles/pi_interpret.dir/src/interpret/packet/cp949.cpp.o CMakeFiles/pi_interpret.dir/src/interpret/packet/decode.cpp.o CMakeFiles/pi_interpret.dir/src/interpret/packet/evidence.cpp.o CMakeFiles/pi_interpret.dir/src/interpret/packet/game_lookup.cpp.o CMakeFiles/pi_interpret.dir/src/interpret/packet/monitor_decoder.cpp.o CMakeFiles/pi_interpret.dir/src/interpret/packet/packet_interpreter.cpp.o CMakeFiles/pi_interpret.dir/src/interpret/packet/pcapng.cpp.o CMakeFiles/pi_interpret.dir/src/interpret/packet/typed_event.cpp.o CMakeFiles/pi_interpret.dir/src/interpret/vision/battle_scene.cpp.o CMakeFiles/pi_interpret.dir/src/interpret/vision/frame_analysis.cpp.o CMakeFiles/pi_interpret.dir/src/interpret/vision/frame_interpreter.cpp.o CMakeFiles/pi_interpret.dir/src/interpret/vision/minimap.cpp.o || libpi_bus.a libpi_common.a
+build libpi_interpret.a: CXX_STATIC_LIBRARY_LINKER__pi_interpret_Release CMakeFiles/pi_interpret.dir/src/interpret/packet/cp949.cpp.o CMakeFiles/pi_interpret.dir/src/interpret/packet/decode.cpp.o CMakeFiles/pi_interpret.dir/src/interpret/packet/evidence.cpp.o CMakeFiles/pi_interpret.dir/src/interpret/packet/game_lookup.cpp.o CMakeFiles/pi_interpret.dir/src/interpret/packet/monitor_decoder.cpp.o CMakeFiles/pi_interpret.dir/src/interpret/packet/packet_interpreter.cpp.o CMakeFiles/pi_interpret.dir/src/interpret/packet/pcapng.cpp.o CMakeFiles/pi_interpret.dir/src/interpret/packet/typed_event.cpp.o CMakeFiles/pi_interpret.dir/src/interpret/vision/battle_scene.cpp.o CMakeFiles/pi_interpret.dir/src/interpret/vision/border_match.cpp.o CMakeFiles/pi_interpret.dir/src/interpret/vision/camera_motion.cpp.o CMakeFiles/pi_interpret.dir/src/interpret/vision/color_detector.cpp.o CMakeFiles/pi_interpret.dir/src/interpret/vision/frame_analysis.cpp.o CMakeFiles/pi_interpret.dir/src/interpret/vision/frame_interpreter.cpp.o CMakeFiles/pi_interpret.dir/src/interpret/vision/minimap.cpp.o || libpi_bus.a libpi_common.a
   CONFIG = Release
   LANGUAGE_COMPILE_FLAGS = -O3 -DNDEBUG
   OBJECT_DIR = CMakeFiles/pi_interpret.dir
@@ -349,6 +385,33 @@ build CMakeFiles/pi_decide.dir/src/decide/battle_camera.cpp.o: CXX_COMPILER__pi_
 build CMakeFiles/pi_decide.dir/src/decide/battle_inputs.cpp.o: CXX_COMPILER__pi_decide_unscanned_Release /home/ai-baegyounggeun/bom_builder_refactor/pi/src/decide/battle_inputs.cpp || cmake_object_order_depends_target_pi_decide
   CONFIG = Release
   DEP_FILE = CMakeFiles/pi_decide.dir/src/decide/battle_inputs.cpp.o.d
+  FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src
+  OBJECT_DIR = CMakeFiles/pi_decide.dir
+  OBJECT_FILE_DIR = CMakeFiles/pi_decide.dir/src/decide
+  TARGET_SUPPORT_DIR = CMakeFiles/pi_decide.dir
+
+build CMakeFiles/pi_decide.dir/src/decide/camera_profile.cpp.o: CXX_COMPILER__pi_decide_unscanned_Release /home/ai-baegyounggeun/bom_builder_refactor/pi/src/decide/camera_profile.cpp || cmake_object_order_depends_target_pi_decide
+  CONFIG = Release
+  DEP_FILE = CMakeFiles/pi_decide.dir/src/decide/camera_profile.cpp.o.d
+  FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src
+  OBJECT_DIR = CMakeFiles/pi_decide.dir
+  OBJECT_FILE_DIR = CMakeFiles/pi_decide.dir/src/decide
+  TARGET_SUPPORT_DIR = CMakeFiles/pi_decide.dir
+
+build CMakeFiles/pi_decide.dir/src/decide/camera_tracker.cpp.o: CXX_COMPILER__pi_decide_unscanned_Release /home/ai-baegyounggeun/bom_builder_refactor/pi/src/decide/camera_tracker.cpp || cmake_object_order_depends_target_pi_decide
+  CONFIG = Release
+  DEP_FILE = CMakeFiles/pi_decide.dir/src/decide/camera_tracker.cpp.o.d
+  FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src
+  OBJECT_DIR = CMakeFiles/pi_decide.dir
+  OBJECT_FILE_DIR = CMakeFiles/pi_decide.dir/src/decide
+  TARGET_SUPPORT_DIR = CMakeFiles/pi_decide.dir
+
+build CMakeFiles/pi_decide.dir/src/decide/color_aim.cpp.o: CXX_COMPILER__pi_decide_unscanned_Release /home/ai-baegyounggeun/bom_builder_refactor/pi/src/decide/color_aim.cpp || cmake_object_order_depends_target_pi_decide
+  CONFIG = Release
+  DEP_FILE = CMakeFiles/pi_decide.dir/src/decide/color_aim.cpp.o.d
   FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter
   INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src
   OBJECT_DIR = CMakeFiles/pi_decide.dir
@@ -462,7 +525,7 @@ build CMakeFiles/pi_decide.dir/src/decide/video_policy.cpp.o: CXX_COMPILER__pi_d
 #############################################
 # Link the static library libpi_decide.a
 
-build libpi_decide.a: CXX_STATIC_LIBRARY_LINKER__pi_decide_Release CMakeFiles/pi_decide.dir/src/decide/battle_camera.cpp.o CMakeFiles/pi_decide.dir/src/decide/battle_inputs.cpp.o CMakeFiles/pi_decide.dir/src/decide/corner_calibration.cpp.o CMakeFiles/pi_decide.dir/src/decide/decision_engine.cpp.o CMakeFiles/pi_decide.dir/src/decide/geometry.cpp.o CMakeFiles/pi_decide.dir/src/decide/hunter.cpp.o CMakeFiles/pi_decide.dir/src/decide/input_arbiter.cpp.o CMakeFiles/pi_decide.dir/src/decide/pyfmt.cpp.o CMakeFiles/pi_decide.dir/src/decide/screen_mapping.cpp.o CMakeFiles/pi_decide.dir/src/decide/status_view.cpp.o CMakeFiles/pi_decide.dir/src/decide/targeting.cpp.o CMakeFiles/pi_decide.dir/src/decide/trace_recorder.cpp.o CMakeFiles/pi_decide.dir/src/decide/video_policy.cpp.o || libpi_bus.a libpi_common.a
+build libpi_decide.a: CXX_STATIC_LIBRARY_LINKER__pi_decide_Release CMakeFiles/pi_decide.dir/src/decide/battle_camera.cpp.o CMakeFiles/pi_decide.dir/src/decide/battle_inputs.cpp.o CMakeFiles/pi_decide.dir/src/decide/camera_profile.cpp.o CMakeFiles/pi_decide.dir/src/decide/camera_tracker.cpp.o CMakeFiles/pi_decide.dir/src/decide/color_aim.cpp.o CMakeFiles/pi_decide.dir/src/decide/corner_calibration.cpp.o CMakeFiles/pi_decide.dir/src/decide/decision_engine.cpp.o CMakeFiles/pi_decide.dir/src/decide/geometry.cpp.o CMakeFiles/pi_decide.dir/src/decide/hunter.cpp.o CMakeFiles/pi_decide.dir/src/decide/input_arbiter.cpp.o CMakeFiles/pi_decide.dir/src/decide/pyfmt.cpp.o CMakeFiles/pi_decide.dir/src/decide/screen_mapping.cpp.o CMakeFiles/pi_decide.dir/src/decide/status_view.cpp.o CMakeFiles/pi_decide.dir/src/decide/targeting.cpp.o CMakeFiles/pi_decide.dir/src/decide/trace_recorder.cpp.o CMakeFiles/pi_decide.dir/src/decide/video_policy.cpp.o || libpi_bus.a libpi_common.a
   CONFIG = Release
   LANGUAGE_COMPILE_FLAGS = -O3 -DNDEBUG
   OBJECT_DIR = CMakeFiles/pi_decide.dir
@@ -625,6 +688,15 @@ build libpi_adapter_hid.a: CXX_STATIC_LIBRARY_LINKER__pi_adapter_hid_Release CMa
 
 build cmake_object_order_depends_target_pi_adapter_storage: phony || cmake_object_order_depends_target_pi_bus cmake_object_order_depends_target_pi_common
 
+build CMakeFiles/pi_adapter_storage.dir/src/adapters/storage/aim_overlay.cpp.o: CXX_COMPILER__pi_adapter_storage_unscanned_Release /home/ai-baegyounggeun/bom_builder_refactor/pi/src/adapters/storage/aim_overlay.cpp || cmake_object_order_depends_target_pi_adapter_storage
+  CONFIG = Release
+  DEP_FILE = CMakeFiles/pi_adapter_storage.dir/src/adapters/storage/aim_overlay.cpp.o.d
+  FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/opencv4
+  OBJECT_DIR = CMakeFiles/pi_adapter_storage.dir
+  OBJECT_FILE_DIR = CMakeFiles/pi_adapter_storage.dir/src/adapters/storage
+  TARGET_SUPPORT_DIR = CMakeFiles/pi_adapter_storage.dir
+
 build CMakeFiles/pi_adapter_storage.dir/src/adapters/storage/file_util.cpp.o: CXX_COMPILER__pi_adapter_storage_unscanned_Release /home/ai-baegyounggeun/bom_builder_refactor/pi/src/adapters/storage/file_util.cpp || cmake_object_order_depends_target_pi_adapter_storage
   CONFIG = Release
   DEP_FILE = CMakeFiles/pi_adapter_storage.dir/src/adapters/storage/file_util.cpp.o.d
@@ -660,7 +732,7 @@ build CMakeFiles/pi_adapter_storage.dir/src/adapters/storage/trace_writer.cpp.o:
 #############################################
 # Link the static library libpi_adapter_storage.a
 
-build libpi_adapter_storage.a: CXX_STATIC_LIBRARY_LINKER__pi_adapter_storage_Release CMakeFiles/pi_adapter_storage.dir/src/adapters/storage/file_util.cpp.o CMakeFiles/pi_adapter_storage.dir/src/adapters/storage/storage_adapter.cpp.o CMakeFiles/pi_adapter_storage.dir/src/adapters/storage/trace_writer.cpp.o || libpi_bus.a libpi_common.a
+build libpi_adapter_storage.a: CXX_STATIC_LIBRARY_LINKER__pi_adapter_storage_Release CMakeFiles/pi_adapter_storage.dir/src/adapters/storage/aim_overlay.cpp.o CMakeFiles/pi_adapter_storage.dir/src/adapters/storage/file_util.cpp.o CMakeFiles/pi_adapter_storage.dir/src/adapters/storage/storage_adapter.cpp.o CMakeFiles/pi_adapter_storage.dir/src/adapters/storage/trace_writer.cpp.o || libpi_bus.a libpi_common.a
   CONFIG = Release
   LANGUAGE_COMPILE_FLAGS = -O3 -DNDEBUG
   OBJECT_DIR = CMakeFiles/pi_adapter_storage.dir
@@ -1144,6 +1216,16 @@ build test_bus test_bus-b12d07c_tests.cmake | ${cmake_ninja_workdir}test_bus-b12
 
 build cmake_object_order_depends_target_test_common: phony || cmake_object_order_depends_target_pi_common
 
+build CMakeFiles/test_common.dir/tests/common/test_battle_color.cpp.o: CXX_COMPILER__test_common_unscanned_Release /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/common/test_battle_color.cpp || cmake_object_order_depends_target_test_common
+  CONFIG = Release
+  DEFINES = -DPI_SOURCE_DIR=\"/home/ai-baegyounggeun/bom_builder_refactor/pi\" -DPI_TEST_DATA=\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\"
+  DEP_FILE = CMakeFiles/test_common.dir/tests/common/test_battle_color.cpp.o.d
+  FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src
+  OBJECT_DIR = CMakeFiles/test_common.dir
+  OBJECT_FILE_DIR = CMakeFiles/test_common.dir/tests/common
+  TARGET_SUPPORT_DIR = CMakeFiles/test_common.dir
+
 build CMakeFiles/test_common.dir/tests/common/test_input_settings.cpp.o: CXX_COMPILER__test_common_unscanned_Release /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/common/test_input_settings.cpp || cmake_object_order_depends_target_test_common
   CONFIG = Release
   DEFINES = -DPI_SOURCE_DIR=\"/home/ai-baegyounggeun/bom_builder_refactor/pi\" -DPI_TEST_DATA=\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\"
@@ -1192,7 +1274,7 @@ build CMakeFiles/test_common.dir/tests/common/test_sequence_buttons.cpp.o: CXX_C
 #############################################
 # Link the executable test_common
 
-build test_common test_common-b12d07c_tests.cmake | ${cmake_ninja_workdir}test_common-b12d07c_tests.cmake: CXX_EXECUTABLE_LINKER__test_common_Release CMakeFiles/test_common.dir/tests/common/test_input_settings.cpp.o CMakeFiles/test_common.dir/tests/common/test_reconnect_settings.cpp.o CMakeFiles/test_common.dir/tests/common/test_sequence.cpp.o CMakeFiles/test_common.dir/tests/common/test_sequence_buttons.cpp.o | libpi_common.a /usr/lib/libCatch2Main.a /usr/lib/libCatch2.a || libpi_common.a
+build test_common test_common-b12d07c_tests.cmake | ${cmake_ninja_workdir}test_common-b12d07c_tests.cmake: CXX_EXECUTABLE_LINKER__test_common_Release CMakeFiles/test_common.dir/tests/common/test_battle_color.cpp.o CMakeFiles/test_common.dir/tests/common/test_input_settings.cpp.o CMakeFiles/test_common.dir/tests/common/test_reconnect_settings.cpp.o CMakeFiles/test_common.dir/tests/common/test_sequence.cpp.o CMakeFiles/test_common.dir/tests/common/test_sequence_buttons.cpp.o | libpi_common.a /usr/lib/libCatch2Main.a /usr/lib/libCatch2.a || libpi_common.a
   CONFIG = Release
   DEP_FILE = CMakeFiles/test_common.dir/link.d
   FLAGS = -O3 -DNDEBUG
@@ -1265,6 +1347,16 @@ build CMakeFiles/test_interpret.dir/tests/interpret/vision/test_battle_vision.cp
   OBJECT_FILE_DIR = CMakeFiles/test_interpret.dir/tests/interpret/vision
   TARGET_SUPPORT_DIR = CMakeFiles/test_interpret.dir
 
+build CMakeFiles/test_interpret.dir/tests/interpret/vision/test_color_vision.cpp.o: CXX_COMPILER__test_interpret_unscanned_Release /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/interpret/vision/test_color_vision.cpp || cmake_object_order_depends_target_test_interpret
+  CONFIG = Release
+  DEFINES = -DPI_SOURCE_DIR=\"/home/ai-baegyounggeun/bom_builder_refactor/pi\" -DPI_TEST_DATA=\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\"
+  DEP_FILE = CMakeFiles/test_interpret.dir/tests/interpret/vision/test_color_vision.cpp.o.d
+  FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/opencv4
+  OBJECT_DIR = CMakeFiles/test_interpret.dir
+  OBJECT_FILE_DIR = CMakeFiles/test_interpret.dir/tests/interpret/vision
+  TARGET_SUPPORT_DIR = CMakeFiles/test_interpret.dir
+
 build CMakeFiles/test_interpret.dir/tests/interpret/vision/test_frame_interpreter.cpp.o: CXX_COMPILER__test_interpret_unscanned_Release /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/interpret/vision/test_frame_interpreter.cpp || cmake_object_order_depends_target_test_interpret
   CONFIG = Release
   DEFINES = -DPI_SOURCE_DIR=\"/home/ai-baegyounggeun/bom_builder_refactor/pi\" -DPI_TEST_DATA=\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\"
@@ -1293,7 +1385,7 @@ build CMakeFiles/test_interpret.dir/tests/interpret/vision/test_vision_golden.cp
 #############################################
 # Link the executable test_interpret
 
-build test_interpret test_interpret-b12d07c_tests.cmake | ${cmake_ninja_workdir}test_interpret-b12d07c_tests.cmake: CXX_EXECUTABLE_LINKER__test_interpret_Release CMakeFiles/test_interpret.dir/tests/interpret/packet/test_golden_decode.cpp.o CMakeFiles/test_interpret.dir/tests/interpret/packet/test_golden_monitor.cpp.o CMakeFiles/test_interpret.dir/tests/interpret/packet/test_legacy_packet_scenarios.cpp.o CMakeFiles/test_interpret.dir/tests/interpret/packet/test_packet_interpreter.cpp.o CMakeFiles/test_interpret.dir/tests/interpret/vision/test_battle_vision.cpp.o CMakeFiles/test_interpret.dir/tests/interpret/vision/test_frame_interpreter.cpp.o CMakeFiles/test_interpret.dir/tests/interpret/vision/test_vision_golden.cpp.o | libpi_interpret.a /usr/lib/libCatch2Main.a libpi_bus.a libpi_common.a /usr/lib/x86_64-linux-gnu/libopencv_stitching.so /usr/lib/x86_64-linux-gnu/libopencv_alphamat.so /usr/lib/x86_64-linux-gnu/libopencv_aruco.so /usr/lib/x86_64-linux-gnu/libopencv_bgsegm.so /usr/lib/x86_64-linux-gnu/libopencv_bioinspired.so /usr/lib/x86_64-linux-gnu/libopencv_ccalib.so /usr/lib/x86_64-linux-gnu/libopencv_cvv.so /usr/lib/x86_64-linux-gnu/libopencv_dnn_objdetect.so /usr/lib/x86_64-linux-gnu/libopencv_dnn_superres.so /usr/lib/x86_64-linux-gnu/libopencv_dpm.so /usr/lib/x86_64-linux-gnu/libopencv_face.so /usr/lib/x86_64-linux-gnu/libopencv_freetype.so /usr/lib/x86_64-linux-gnu/libopencv_fuzzy.so /usr/lib/x86_64-linux-gnu/libopencv_hdf.so /usr/lib/x86_64-linux-gnu/libopencv_hfs.so /usr/lib/x86_64-linux-gnu/libopencv_img_hash.so /usr/lib/x86_64-linux-gnu/libopencv_intensity_transform.so /usr/lib/x86_64-linux-gnu/libopencv_line_descriptor.so /usr/lib/x86_64-linux-gnu/libopencv_mcc.so /usr/lib/x86_64-linux-gnu/libopencv_quality.so /usr/lib/x86_64-linux-gnu/libopencv_rapid.so /usr/lib/x86_64-linux-gnu/libopencv_reg.so /usr/lib/x86_64-linux-gnu/libopencv_rgbd.so /usr/lib/x86_64-linux-gnu/libopencv_saliency.so /usr/lib/x86_64-linux-gnu/libopencv_shape.so /usr/lib/x86_64-linux-gnu/libopencv_signal.so /usr/lib/x86_64-linux-gnu/libopencv_stereo.so /usr/lib/x86_64-linux-gnu/libopencv_structured_light.so /usr/lib/x86_64-linux-gnu/libopencv_phase_unwrapping.so /usr/lib/x86_64-linux-gnu/libopencv_superres.so /usr/lib/x86_64-linux-gnu/libopencv_optflow.so /usr/lib/x86_64-linux-gnu/libopencv_surface_matching.so /usr/lib/x86_64-linux-gnu/libopencv_tracking.so /usr/lib/x86_64-linux-gnu/libopencv_highgui.so /usr/lib/x86_64-linux-gnu/libopencv_datasets.so /usr/lib/x86_64-linux-gnu/libopencv_text.so /usr/lib/x86_64-linux-gnu/libopencv_plot.so /usr/lib/x86_64-linux-gnu/libopencv_ml.so /usr/lib/x86_64-linux-gnu/libopencv_videostab.so /usr/lib/x86_64-linux-gnu/libopencv_videoio.so /usr/lib/x86_64-linux-gnu/libopencv_viz.so /usr/lib/x86_64-linux-gnu/libopencv_wechat_qrcode.so /usr/lib/x86_64-linux-gnu/libopencv_ximgproc.so /usr/lib/x86_64-linux-gnu/libopencv_video.so /usr/lib/x86_64-linux-gnu/libopencv_xobjdetect.so /usr/lib/x86_64-linux-gnu/libopencv_objdetect.so /usr/lib/x86_64-linux-gnu/libopencv_calib3d.so /usr/lib/x86_64-linux-gnu/libopencv_imgcodecs.so /usr/lib/x86_64-linux-gnu/libopencv_features2d.so /usr/lib/x86_64-linux-gnu/libopencv_dnn.so /usr/lib/x86_64-linux-gnu/libopencv_flann.so /usr/lib/x86_64-linux-gnu/libopencv_xphoto.so /usr/lib/x86_64-linux-gnu/libopencv_photo.so /usr/lib/x86_64-linux-gnu/libopencv_imgproc.so /usr/lib/x86_64-linux-gnu/libopencv_core.so /usr/lib/libCatch2.a || libpi_bus.a libpi_common.a libpi_interpret.a
+build test_interpret test_interpret-b12d07c_tests.cmake | ${cmake_ninja_workdir}test_interpret-b12d07c_tests.cmake: CXX_EXECUTABLE_LINKER__test_interpret_Release CMakeFiles/test_interpret.dir/tests/interpret/packet/test_golden_decode.cpp.o CMakeFiles/test_interpret.dir/tests/interpret/packet/test_golden_monitor.cpp.o CMakeFiles/test_interpret.dir/tests/interpret/packet/test_legacy_packet_scenarios.cpp.o CMakeFiles/test_interpret.dir/tests/interpret/packet/test_packet_interpreter.cpp.o CMakeFiles/test_interpret.dir/tests/interpret/vision/test_battle_vision.cpp.o CMakeFiles/test_interpret.dir/tests/interpret/vision/test_color_vision.cpp.o CMakeFiles/test_interpret.dir/tests/interpret/vision/test_frame_interpreter.cpp.o CMakeFiles/test_interpret.dir/tests/interpret/vision/test_vision_golden.cpp.o | libpi_interpret.a /usr/lib/libCatch2Main.a libpi_bus.a libpi_common.a /usr/lib/x86_64-linux-gnu/libopencv_stitching.so /usr/lib/x86_64-linux-gnu/libopencv_alphamat.so /usr/lib/x86_64-linux-gnu/libopencv_aruco.so /usr/lib/x86_64-linux-gnu/libopencv_bgsegm.so /usr/lib/x86_64-linux-gnu/libopencv_bioinspired.so /usr/lib/x86_64-linux-gnu/libopencv_ccalib.so /usr/lib/x86_64-linux-gnu/libopencv_cvv.so /usr/lib/x86_64-linux-gnu/libopencv_dnn_objdetect.so /usr/lib/x86_64-linux-gnu/libopencv_dnn_superres.so /usr/lib/x86_64-linux-gnu/libopencv_dpm.so /usr/lib/x86_64-linux-gnu/libopencv_face.so /usr/lib/x86_64-linux-gnu/libopencv_freetype.so /usr/lib/x86_64-linux-gnu/libopencv_fuzzy.so /usr/lib/x86_64-linux-gnu/libopencv_hdf.so /usr/lib/x86_64-linux-gnu/libopencv_hfs.so /usr/lib/x86_64-linux-gnu/libopencv_img_hash.so /usr/lib/x86_64-linux-gnu/libopencv_intensity_transform.so /usr/lib/x86_64-linux-gnu/libopencv_line_descriptor.so /usr/lib/x86_64-linux-gnu/libopencv_mcc.so /usr/lib/x86_64-linux-gnu/libopencv_quality.so /usr/lib/x86_64-linux-gnu/libopencv_rapid.so /usr/lib/x86_64-linux-gnu/libopencv_reg.so /usr/lib/x86_64-linux-gnu/libopencv_rgbd.so /usr/lib/x86_64-linux-gnu/libopencv_saliency.so /usr/lib/x86_64-linux-gnu/libopencv_shape.so /usr/lib/x86_64-linux-gnu/libopencv_signal.so /usr/lib/x86_64-linux-gnu/libopencv_stereo.so /usr/lib/x86_64-linux-gnu/libopencv_structured_light.so /usr/lib/x86_64-linux-gnu/libopencv_phase_unwrapping.so /usr/lib/x86_64-linux-gnu/libopencv_superres.so /usr/lib/x86_64-linux-gnu/libopencv_optflow.so /usr/lib/x86_64-linux-gnu/libopencv_surface_matching.so /usr/lib/x86_64-linux-gnu/libopencv_tracking.so /usr/lib/x86_64-linux-gnu/libopencv_highgui.so /usr/lib/x86_64-linux-gnu/libopencv_datasets.so /usr/lib/x86_64-linux-gnu/libopencv_text.so /usr/lib/x86_64-linux-gnu/libopencv_plot.so /usr/lib/x86_64-linux-gnu/libopencv_ml.so /usr/lib/x86_64-linux-gnu/libopencv_videostab.so /usr/lib/x86_64-linux-gnu/libopencv_videoio.so /usr/lib/x86_64-linux-gnu/libopencv_viz.so /usr/lib/x86_64-linux-gnu/libopencv_wechat_qrcode.so /usr/lib/x86_64-linux-gnu/libopencv_ximgproc.so /usr/lib/x86_64-linux-gnu/libopencv_video.so /usr/lib/x86_64-linux-gnu/libopencv_xobjdetect.so /usr/lib/x86_64-linux-gnu/libopencv_objdetect.so /usr/lib/x86_64-linux-gnu/libopencv_calib3d.so /usr/lib/x86_64-linux-gnu/libopencv_imgcodecs.so /usr/lib/x86_64-linux-gnu/libopencv_features2d.so /usr/lib/x86_64-linux-gnu/libopencv_dnn.so /usr/lib/x86_64-linux-gnu/libopencv_flann.so /usr/lib/x86_64-linux-gnu/libopencv_xphoto.so /usr/lib/x86_64-linux-gnu/libopencv_photo.so /usr/lib/x86_64-linux-gnu/libopencv_imgproc.so /usr/lib/x86_64-linux-gnu/libopencv_core.so /usr/lib/libCatch2.a || libpi_bus.a libpi_common.a libpi_interpret.a
   CONFIG = Release
   DEP_FILE = CMakeFiles/test_interpret.dir/link.d
   FLAGS = -O3 -DNDEBUG
@@ -1387,6 +1479,16 @@ build CMakeFiles/test_decide.dir/tests/decide/test_battle_policy.cpp.o: CXX_COMP
   OBJECT_FILE_DIR = CMakeFiles/test_decide.dir/tests/decide
   TARGET_SUPPORT_DIR = CMakeFiles/test_decide.dir
 
+build CMakeFiles/test_decide.dir/tests/decide/test_color_battle.cpp.o: CXX_COMPILER__test_decide_unscanned_Release /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/decide/test_color_battle.cpp || cmake_object_order_depends_target_test_decide
+  CONFIG = Release
+  DEFINES = -DPI_SOURCE_DIR=\"/home/ai-baegyounggeun/bom_builder_refactor/pi\" -DPI_TEST_DATA=\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\"
+  DEP_FILE = CMakeFiles/test_decide.dir/tests/decide/test_color_battle.cpp.o.d
+  FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src
+  OBJECT_DIR = CMakeFiles/test_decide.dir
+  OBJECT_FILE_DIR = CMakeFiles/test_decide.dir/tests/decide
+  TARGET_SUPPORT_DIR = CMakeFiles/test_decide.dir
+
 build CMakeFiles/test_decide.dir/tests/decide/test_engine.cpp.o: CXX_COMPILER__test_decide_unscanned_Release /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/decide/test_engine.cpp || cmake_object_order_depends_target_test_decide
   CONFIG = Release
   DEFINES = -DPI_SOURCE_DIR=\"/home/ai-baegyounggeun/bom_builder_refactor/pi\" -DPI_TEST_DATA=\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\"
@@ -1445,7 +1547,7 @@ build CMakeFiles/test_decide.dir/tests/decide/test_mapping.cpp.o: CXX_COMPILER__
 #############################################
 # Link the executable test_decide
 
-build test_decide test_decide-b12d07c_tests.cmake | ${cmake_ninja_workdir}test_decide-b12d07c_tests.cmake: CXX_EXECUTABLE_LINKER__test_decide_Release CMakeFiles/test_decide.dir/tests/decide/test_battle_camera.cpp.o CMakeFiles/test_decide.dir/tests/decide/test_battle_policy.cpp.o CMakeFiles/test_decide.dir/tests/decide/test_engine.cpp.o CMakeFiles/test_decide.dir/tests/decide/test_geometry.cpp.o CMakeFiles/test_decide.dir/tests/decide/test_golden.cpp.o CMakeFiles/test_decide.dir/tests/decide/test_hunter.cpp.o CMakeFiles/test_decide.dir/tests/decide/test_mapping.cpp.o | libpi_decide.a /usr/lib/libCatch2Main.a libpi_bus.a libpi_common.a /usr/lib/libCatch2.a || libpi_bus.a libpi_common.a libpi_decide.a
+build test_decide test_decide-b12d07c_tests.cmake | ${cmake_ninja_workdir}test_decide-b12d07c_tests.cmake: CXX_EXECUTABLE_LINKER__test_decide_Release CMakeFiles/test_decide.dir/tests/decide/test_battle_camera.cpp.o CMakeFiles/test_decide.dir/tests/decide/test_battle_policy.cpp.o CMakeFiles/test_decide.dir/tests/decide/test_color_battle.cpp.o CMakeFiles/test_decide.dir/tests/decide/test_engine.cpp.o CMakeFiles/test_decide.dir/tests/decide/test_geometry.cpp.o CMakeFiles/test_decide.dir/tests/decide/test_golden.cpp.o CMakeFiles/test_decide.dir/tests/decide/test_hunter.cpp.o CMakeFiles/test_decide.dir/tests/decide/test_mapping.cpp.o | libpi_decide.a /usr/lib/libCatch2Main.a libpi_bus.a libpi_common.a /usr/lib/libCatch2.a || libpi_bus.a libpi_common.a libpi_decide.a
   CONFIG = Release
   DEP_FILE = CMakeFiles/test_decide.dir/link.d
   FLAGS = -O3 -DNDEBUG
@@ -1508,6 +1610,16 @@ build CMakeFiles/test_adapters.dir/tests/adapters/screen/test_screen_adapter.cpp
   OBJECT_FILE_DIR = CMakeFiles/test_adapters.dir/tests/adapters/screen
   TARGET_SUPPORT_DIR = CMakeFiles/test_adapters.dir
 
+build CMakeFiles/test_adapters.dir/tests/adapters/storage/test_aim_overlay.cpp.o: CXX_COMPILER__test_adapters_unscanned_Release /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/adapters/storage/test_aim_overlay.cpp || cmake_object_order_depends_target_test_adapters
+  CONFIG = Release
+  DEFINES = -DPI_SOURCE_DIR=\"/home/ai-baegyounggeun/bom_builder_refactor/pi\" -DPI_TEST_DATA=\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\"
+  DEP_FILE = CMakeFiles/test_adapters.dir/tests/adapters/storage/test_aim_overlay.cpp.o.d
+  FLAGS = -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -pthread
+  INCLUDES = -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/opencv4 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6
+  OBJECT_DIR = CMakeFiles/test_adapters.dir
+  OBJECT_FILE_DIR = CMakeFiles/test_adapters.dir/tests/adapters/storage
+  TARGET_SUPPORT_DIR = CMakeFiles/test_adapters.dir
+
 build CMakeFiles/test_adapters.dir/tests/adapters/storage/test_storage_adapter.cpp.o: CXX_COMPILER__test_adapters_unscanned_Release /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/adapters/storage/test_storage_adapter.cpp || cmake_object_order_depends_target_test_adapters
   CONFIG = Release
   DEFINES = -DPI_SOURCE_DIR=\"/home/ai-baegyounggeun/bom_builder_refactor/pi\" -DPI_TEST_DATA=\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\"
@@ -1526,7 +1638,7 @@ build CMakeFiles/test_adapters.dir/tests/adapters/storage/test_storage_adapter.c
 #############################################
 # Link the executable test_adapters
 
-build test_adapters test_adapters-b12d07c_tests.cmake | ${cmake_ninja_workdir}test_adapters-b12d07c_tests.cmake: CXX_EXECUTABLE_LINKER__test_adapters_Release CMakeFiles/test_adapters.dir/tests/adapters/capture/test_capture_adapter.cpp.o CMakeFiles/test_adapters.dir/tests/adapters/hid/test_hid_adapter.cpp.o CMakeFiles/test_adapters.dir/tests/adapters/hid/test_hid_worker.cpp.o CMakeFiles/test_adapters.dir/tests/adapters/screen/test_screen_adapter.cpp.o CMakeFiles/test_adapters.dir/tests/adapters/storage/test_storage_adapter.cpp.o | libpi_adapter_capture.a libpi_adapter_screen.a libpi_adapter_hid.a libpi_adapter_storage.a /usr/lib/libCatch2Main.a /usr/lib/x86_64-linux-gnu/libpcap.so /usr/lib/x86_64-linux-gnu/libgio-2.0.so /usr/lib/x86_64-linux-gnu/libgobject-2.0.so /usr/lib/x86_64-linux-gnu/libglib-2.0.so libpi_bus.a libpi_common.a /usr/lib/x86_64-linux-gnu/libopencv_stitching.so /usr/lib/x86_64-linux-gnu/libopencv_alphamat.so /usr/lib/x86_64-linux-gnu/libopencv_aruco.so /usr/lib/x86_64-linux-gnu/libopencv_bgsegm.so /usr/lib/x86_64-linux-gnu/libopencv_bioinspired.so /usr/lib/x86_64-linux-gnu/libopencv_ccalib.so /usr/lib/x86_64-linux-gnu/libopencv_cvv.so /usr/lib/x86_64-linux-gnu/libopencv_dnn_objdetect.so /usr/lib/x86_64-linux-gnu/libopencv_dnn_superres.so /usr/lib/x86_64-linux-gnu/libopencv_dpm.so /usr/lib/x86_64-linux-gnu/libopencv_face.so /usr/lib/x86_64-linux-gnu/libopencv_freetype.so /usr/lib/x86_64-linux-gnu/libopencv_fuzzy.so /usr/lib/x86_64-linux-gnu/libopencv_hdf.so /usr/lib/x86_64-linux-gnu/libopencv_hfs.so /usr/lib/x86_64-linux-gnu/libopencv_img_hash.so /usr/lib/x86_64-linux-gnu/libopencv_intensity_transform.so /usr/lib/x86_64-linux-gnu/libopencv_line_descriptor.so /usr/lib/x86_64-linux-gnu/libopencv_mcc.so /usr/lib/x86_64-linux-gnu/libopencv_quality.so /usr/lib/x86_64-linux-gnu/libopencv_rapid.so /usr/lib/x86_64-linux-gnu/libopencv_reg.so /usr/lib/x86_64-linux-gnu/libopencv_rgbd.so /usr/lib/x86_64-linux-gnu/libopencv_saliency.so /usr/lib/x86_64-linux-gnu/libopencv_shape.so /usr/lib/x86_64-linux-gnu/libopencv_signal.so /usr/lib/x86_64-linux-gnu/libopencv_stereo.so /usr/lib/x86_64-linux-gnu/libopencv_structured_light.so /usr/lib/x86_64-linux-gnu/libopencv_phase_unwrapping.so /usr/lib/x86_64-linux-gnu/libopencv_superres.so /usr/lib/x86_64-linux-gnu/libopencv_optflow.so /usr/lib/x86_64-linux-gnu/libopencv_surface_matching.so /usr/lib/x86_64-linux-gnu/libopencv_tracking.so /usr/lib/x86_64-linux-gnu/libopencv_highgui.so /usr/lib/x86_64-linux-gnu/libopencv_datasets.so /usr/lib/x86_64-linux-gnu/libopencv_text.so /usr/lib/x86_64-linux-gnu/libopencv_plot.so /usr/lib/x86_64-linux-gnu/libopencv_ml.so /usr/lib/x86_64-linux-gnu/libopencv_videostab.so /usr/lib/x86_64-linux-gnu/libopencv_videoio.so /usr/lib/x86_64-linux-gnu/libopencv_viz.so /usr/lib/x86_64-linux-gnu/libopencv_wechat_qrcode.so /usr/lib/x86_64-linux-gnu/libopencv_ximgproc.so /usr/lib/x86_64-linux-gnu/libopencv_video.so /usr/lib/x86_64-linux-gnu/libopencv_xobjdetect.so /usr/lib/x86_64-linux-gnu/libopencv_objdetect.so /usr/lib/x86_64-linux-gnu/libopencv_calib3d.so /usr/lib/x86_64-linux-gnu/libopencv_imgcodecs.so /usr/lib/x86_64-linux-gnu/libopencv_features2d.so /usr/lib/x86_64-linux-gnu/libopencv_dnn.so /usr/lib/x86_64-linux-gnu/libopencv_flann.so /usr/lib/x86_64-linux-gnu/libopencv_xphoto.so /usr/lib/x86_64-linux-gnu/libopencv_photo.so /usr/lib/x86_64-linux-gnu/libopencv_imgproc.so /usr/lib/x86_64-linux-gnu/libopencv_core.so /usr/lib/libCatch2.a || libpi_adapter_capture.a libpi_adapter_hid.a libpi_adapter_screen.a libpi_adapter_storage.a libpi_bus.a libpi_common.a
+build test_adapters test_adapters-b12d07c_tests.cmake | ${cmake_ninja_workdir}test_adapters-b12d07c_tests.cmake: CXX_EXECUTABLE_LINKER__test_adapters_Release CMakeFiles/test_adapters.dir/tests/adapters/capture/test_capture_adapter.cpp.o CMakeFiles/test_adapters.dir/tests/adapters/hid/test_hid_adapter.cpp.o CMakeFiles/test_adapters.dir/tests/adapters/hid/test_hid_worker.cpp.o CMakeFiles/test_adapters.dir/tests/adapters/screen/test_screen_adapter.cpp.o CMakeFiles/test_adapters.dir/tests/adapters/storage/test_aim_overlay.cpp.o CMakeFiles/test_adapters.dir/tests/adapters/storage/test_storage_adapter.cpp.o | libpi_adapter_capture.a libpi_adapter_screen.a libpi_adapter_hid.a libpi_adapter_storage.a /usr/lib/libCatch2Main.a /usr/lib/x86_64-linux-gnu/libpcap.so /usr/lib/x86_64-linux-gnu/libgio-2.0.so /usr/lib/x86_64-linux-gnu/libgobject-2.0.so /usr/lib/x86_64-linux-gnu/libglib-2.0.so libpi_bus.a libpi_common.a /usr/lib/x86_64-linux-gnu/libopencv_stitching.so /usr/lib/x86_64-linux-gnu/libopencv_alphamat.so /usr/lib/x86_64-linux-gnu/libopencv_aruco.so /usr/lib/x86_64-linux-gnu/libopencv_bgsegm.so /usr/lib/x86_64-linux-gnu/libopencv_bioinspired.so /usr/lib/x86_64-linux-gnu/libopencv_ccalib.so /usr/lib/x86_64-linux-gnu/libopencv_cvv.so /usr/lib/x86_64-linux-gnu/libopencv_dnn_objdetect.so /usr/lib/x86_64-linux-gnu/libopencv_dnn_superres.so /usr/lib/x86_64-linux-gnu/libopencv_dpm.so /usr/lib/x86_64-linux-gnu/libopencv_face.so /usr/lib/x86_64-linux-gnu/libopencv_freetype.so /usr/lib/x86_64-linux-gnu/libopencv_fuzzy.so /usr/lib/x86_64-linux-gnu/libopencv_hdf.so /usr/lib/x86_64-linux-gnu/libopencv_hfs.so /usr/lib/x86_64-linux-gnu/libopencv_img_hash.so /usr/lib/x86_64-linux-gnu/libopencv_intensity_transform.so /usr/lib/x86_64-linux-gnu/libopencv_line_descriptor.so /usr/lib/x86_64-linux-gnu/libopencv_mcc.so /usr/lib/x86_64-linux-gnu/libopencv_quality.so /usr/lib/x86_64-linux-gnu/libopencv_rapid.so /usr/lib/x86_64-linux-gnu/libopencv_reg.so /usr/lib/x86_64-linux-gnu/libopencv_rgbd.so /usr/lib/x86_64-linux-gnu/libopencv_saliency.so /usr/lib/x86_64-linux-gnu/libopencv_shape.so /usr/lib/x86_64-linux-gnu/libopencv_signal.so /usr/lib/x86_64-linux-gnu/libopencv_stereo.so /usr/lib/x86_64-linux-gnu/libopencv_structured_light.so /usr/lib/x86_64-linux-gnu/libopencv_phase_unwrapping.so /usr/lib/x86_64-linux-gnu/libopencv_superres.so /usr/lib/x86_64-linux-gnu/libopencv_optflow.so /usr/lib/x86_64-linux-gnu/libopencv_surface_matching.so /usr/lib/x86_64-linux-gnu/libopencv_tracking.so /usr/lib/x86_64-linux-gnu/libopencv_highgui.so /usr/lib/x86_64-linux-gnu/libopencv_datasets.so /usr/lib/x86_64-linux-gnu/libopencv_text.so /usr/lib/x86_64-linux-gnu/libopencv_plot.so /usr/lib/x86_64-linux-gnu/libopencv_ml.so /usr/lib/x86_64-linux-gnu/libopencv_videostab.so /usr/lib/x86_64-linux-gnu/libopencv_videoio.so /usr/lib/x86_64-linux-gnu/libopencv_viz.so /usr/lib/x86_64-linux-gnu/libopencv_wechat_qrcode.so /usr/lib/x86_64-linux-gnu/libopencv_ximgproc.so /usr/lib/x86_64-linux-gnu/libopencv_video.so /usr/lib/x86_64-linux-gnu/libopencv_xobjdetect.so /usr/lib/x86_64-linux-gnu/libopencv_objdetect.so /usr/lib/x86_64-linux-gnu/libopencv_calib3d.so /usr/lib/x86_64-linux-gnu/libopencv_imgcodecs.so /usr/lib/x86_64-linux-gnu/libopencv_features2d.so /usr/lib/x86_64-linux-gnu/libopencv_dnn.so /usr/lib/x86_64-linux-gnu/libopencv_flann.so /usr/lib/x86_64-linux-gnu/libopencv_xphoto.so /usr/lib/x86_64-linux-gnu/libopencv_photo.so /usr/lib/x86_64-linux-gnu/libopencv_imgproc.so /usr/lib/x86_64-linux-gnu/libopencv_core.so /usr/lib/libCatch2.a || libpi_adapter_capture.a libpi_adapter_hid.a libpi_adapter_screen.a libpi_adapter_storage.a libpi_bus.a libpi_common.a
   CONFIG = Release
   DEP_FILE = CMakeFiles/test_adapters.dir/link.d
   FLAGS = -O3 -DNDEBUG

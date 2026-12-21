@@ -46,9 +46,14 @@ public:
     // (개발지식을 위한 설명) 의존성 주입(DI): 판독 함수를 생성자로 바꿔 넣을 수 있어 mock 라이브러리 없이도 테스트가 결과를 통제한다
     // 세 번째 인자는 Camera 판독의 몬스터 중심 거리(frame px, FramePolicy.hp_center_offset)다.
     using Analyzer = std::function<vision::FrameAnalysis(const std::vector<std::uint8_t>&, msg::ReadingMode, double)>;
+    // ColorAnalyzer 는 색상 식별 조건(FramePolicy.color)까지 받는 판독 함수입니다(기본은 vision::classify_battle_frame).
+    // 색상 식별 모드가 생기며 네 번째 인자가 늘었고, 색상 조건을 쓰지 않는 기존 테스트의 Analyzer 는 그대로 받으려고 따로 둔다.
+    using ColorAnalyzer = std::function<vision::FrameAnalysis(const std::vector<std::uint8_t>&, msg::ReadingMode, double,
+                                                              const std::optional<msg::ColorDetectParams>&)>;
 
     explicit FrameInterpreter(bus::Bus& bus);  // (언어/문법 설명) explicit: Bus 가 FrameInterpreter 로 암시적 변환되는 것을 막는다
     FrameInterpreter(bus::Bus& bus, Analyzer analyzer);
+    FrameInterpreter(bus::Bus& bus, ColorAnalyzer analyzer);
     ~FrameInterpreter();  // (개발지식을 위한 설명) 소멸자에서 stop() 으로 스레드를 join 한다. 스레드를 가진 객체는 소멸 전에 반드시 스레드를 정리해야 한다(RAII)
     FrameInterpreter(const FrameInterpreter&) = delete;  // (언어/문법 설명) 복사 금지. 스레드·뮤텍스·버스 참조를 가진 객체는 복사 의미가 없다
     FrameInterpreter& operator=(const FrameInterpreter&) = delete;
@@ -65,6 +70,7 @@ private:
         msg::FrameKey key;
         msg::ReadingMode mode = msg::ReadingMode::None;
         double hp_center_offset = 0;
+        std::optional<msg::ColorDetectParams> color;
     };
 
     /*
@@ -112,7 +118,7 @@ private:
     // (개발지식을 위한 설명) 아래 멤버 중 mutex_ 로 지키는 값(policy_, connection_floor_, max_connection_, pending_, closed_)은
     //   엔진 스레드(handler)와 판독 스레드(run)가 함께 쓴다. previous_pattern_ 은 판독 스레드만 쓰므로 락이 필요 없다
     bus::Bus& bus_;  // (언어/문법 설명) 참조 멤버: 버스는 App 이 소유하고 이 객체보다 오래 산다. 참조 멤버가 있으면 대입 연산자가 자동 생성되지 않는다
-    Analyzer analyzer_;
+    ColorAnalyzer analyzer_;
     mutable std::mutex mutex_;  // (언어/문법 설명) mutable: const 멤버 함수(is_current 를 부르는 쪽 등)에서도 잠글 수 있게 한다
     std::condition_variable wake_;
     std::optional<Policy> policy_;
@@ -124,6 +130,18 @@ private:
     bool closed_ = false;
     // 작업 스레드만 쓰는 값.
     std::optional<PatternCandidate> previous_pattern_;
+    // MotionState 는 배경 이동량 누적 상태입니다(작업 스레드만 쓴다).
+    // 연속 두 판독 프레임의 이동을 이어 더해야 해서 직전 축소 영상과 누적값을 같은 조건(policy_id·연결) 동안 들고 있는다.
+    struct MotionState {
+        std::uint64_t policy_id = 0;
+        std::uint64_t connection = 0;
+        cv::Mat previous;          // 직전 판독 프레임의 motion_gray
+        msg::CameraMotion motion;  // 지금까지의 누적
+    };
+    std::optional<MotionState> motion_;
+    // track_motion 은 판독한 프레임의 축소 영상으로 누적 이동량을 갱신해 돌려줍니다(작업 스레드).
+    // 조건·연결이 바뀌면 새로 시작하고, 이동을 못 재면 epoch 를 올려 판단 계층이 끊긴 누적을 섞지 않게 한다.
+    msg::CameraMotion track_motion(const msg::FrameReceived& frame, const Policy& policy, const cv::Mat& gray);
     // 마지막 Tick 시각. 작업 스레드가 판독 끝 시각(ready_at·analyzed_wall_ns)을 시계 없이 채우는 데 쓴다.
     // (개발지식을 위한 설명) 계층 규칙상 해석 계층은 시계를 직접 읽지 않는다(시간은 Tick 으로만 받는다). 그래서 테스트가 시간을 완전히 통제할 수 있다
     std::atomic<double> tick_mono_{0};  // (언어/문법 설명) {0} 중괄호 초기화. atomic 은 복사할 수 없어 = 초기화 대신 이 형태를 쓴다

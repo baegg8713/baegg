@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <functional>
 #include <mutex>
+#include <cmath>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -397,4 +398,52 @@ TEST_CASE("Stop finishes the pending frame and can be called twice") {
     h.interpreter.stop();
     h.bus.dispatch();
     CHECK(h.readings.size() == 1);
+}
+
+namespace {
+
+// 무늬 배경을 (dx, dy) 만큼 옮긴 1280×720 JPEG 입니다(카메라가 -dx, -dy 로 움직인 화면).
+msg::Bytes shifted_background(double dx, double dy) {
+    cv::Mat noise(720, 1280, CV_8UC3);
+    cv::RNG rng(21);
+    rng.fill(noise, cv::RNG::UNIFORM, cv::Scalar(30, 60, 70), cv::Scalar(70, 120, 120));
+    cv::GaussianBlur(noise, noise, cv::Size(0, 0), 3);
+    cv::Mat moved;
+    const cv::Mat shift = (cv::Mat_<double>(2, 3) << 1, 0, dx, 0, 1, dy);
+    cv::warpAffine(noise, moved, shift, noise.size(), cv::INTER_LINEAR, cv::BORDER_REFLECT);
+    return msg::make_bytes(encode(moved));
+}
+
+}  // namespace
+
+// (앱으로서 설명) 색상 식별 모드의 Camera 판독은 연속 프레임의 배경 이동량을 이어 더해 카메라 이동 누적을 싣는다.
+TEST_CASE("Color camera reading accumulates the camera motion between analyzed frames") {
+    Harness h;
+    auto p = policy(1, msg::ReadingMode::Camera);
+    p.color = msg::ColorDetectParams{};
+    h.bus.publish(p);
+    // 배경이 왼쪽으로 20px 씩 가면 카메라는 오른쪽으로 20px 씩 간다.
+    const double shifts[] = {0, -20, -40};
+    for (int i = 0; i < 3; ++i) {
+        h.bus.publish(frame(1, 1, shifted_background(shifts[i], 0), i + 1));
+        REQUIRE(h.wait_analyzed(static_cast<std::size_t>(i + 1)));
+    }
+    const auto& reading = h.last_analyzed();
+    REQUIRE(reading.motion);
+    CHECK(reading.motion->measured);
+    CHECK(reading.motion->offset.x > 38);
+    CHECK(reading.motion->offset.x < 42);
+    CHECK(std::abs(reading.motion->offset.y) < 2);
+    CHECK(reading.color.has_value());
+    CHECK_FALSE(reading.scene.has_value());
+    const std::uint64_t epoch = reading.motion->epoch;
+    // 새 요청 조건이면 누적을 0 에서 새 epoch 로 다시 센다.
+    auto next = policy(2, msg::ReadingMode::Camera);
+    next.color = msg::ColorDetectParams{};
+    h.bus.publish(next);
+    h.bus.publish(frame(2, 1, shifted_background(-40, 0), 4));
+    REQUIRE(h.wait_analyzed(4));
+    REQUIRE(h.last_analyzed().motion);
+    CHECK(h.last_analyzed().motion->epoch == epoch + 1);
+    CHECK(h.last_analyzed().motion->offset == msg::PointF{0, 0});
 }

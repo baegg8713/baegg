@@ -33,7 +33,7 @@ namespace pi::ui {
  */
 using InboxItem = std::variant<msg::UiView, msg::LogLine, msg::InterfacesListed, msg::CommandReply,
                                msg::FeedStatus, msg::HidStatus, msg::BattleInputsView, msg::InputSettingsView,
-                               msg::ReconnectSettingsView,
+                               msg::ReconnectSettingsView, msg::CameraProfilesView,
                                msg::ConfigLoaded, msg::JsonFileRead, msg::JsonFileWritten, msg::ConfigSaved,
                                msg::MobilePanelStatus, msg::Shutdown>;
 

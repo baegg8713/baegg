@@ -81,7 +81,7 @@ TEST_CASE("three enemy groups are kept in the battle plan") {
     f.tick(100.05);
     msg::FrameReading reading;
     reading.pattern = msg::PatternReading{"16번", 12, {3, 6, 9}, {P(117, 31)}, false};
-    reading.camera = msg::CameraReading{P(117, 31), {}};
+    reading.camera = msg::CameraReading{P(117, 31), {}, std::nullopt, 0};
     reading.requested_at = 100.04;
     f.frame(reading);
     f.tick(100.1);
@@ -99,7 +99,7 @@ TEST_CASE("bad group count sends escape before starting the battle sequence") {
         msg::FrameReading reading;
         reading.pattern = msg::PatternReading{"확정된 예외 패턴", 12, groups, {}, true};
         reading.detail = "확정된 예외 패턴";
-        reading.camera = msg::CameraReading{P(117, 31), {}};
+        reading.camera = msg::CameraReading{P(117, 31), {}, std::nullopt, 0};
         reading.requested_at = 100.04;
         reading.timing.frame_id = 1;
         reading.timing.sequence = 1;
@@ -546,7 +546,7 @@ namespace {
 msg::FrameReading unread_frame(std::int64_t id, double requested_at) {
     msg::FrameReading reading;
     reading.detail = "흰 테두리 미검출";
-    reading.camera = msg::CameraReading{std::nullopt, {}};
+    reading.camera = msg::CameraReading{std::nullopt, {}, std::nullopt, 0};
     reading.requested_at = requested_at;
     reading.timing.frame_id = id;
     return reading;
@@ -599,7 +599,7 @@ TEST_CASE("the health bar center offset is sent with camera readings in frame pi
     CHECK(f.engine.frame_policy().hp_center_offset == 0);
     msg::FrameReading reading;
     reading.pattern = msg::PatternReading{"1번", 12, {3, 9}, {P(117, 31)}, false};
-    reading.camera = msg::CameraReading{P(117, 31), {{12, {P(117, 31)}}, {3, {P(176, 61)}}, {9, {P(59, 61)}}}};
+    reading.camera = msg::CameraReading{P(117, 31), {{12, {P(117, 31)}}, {3, {P(176, 61)}}, {9, {P(59, 61)}}}, std::nullopt, 0};
     reading.requested_at = 100.04;
     reading.timing.frame_id = 1;
     f.frame(reading);

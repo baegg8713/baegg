@@ -21,6 +21,7 @@
 #include <type_traits>
 #include <utility>
 
+#include "common/battle_color.hpp"
 #include "common/py_json.hpp"
 #include "common/sequence.hpp"
 #include "ui/battle_inputs_check.hpp"
@@ -250,6 +251,12 @@ void UiModel::apply(const msg::HidStatus& status) {
 void UiModel::apply(const msg::BattleInputsView& next) {
     battle_data = next.data;
     refresh_battle_fields();
+}
+
+// (앱으로서 설명) 판단 계층이 보낸 패턴별 이동 시간 표. 로드·학습·저장 때 오며, 고른 칸의 입력칸도 새 값으로 다시 채운다.
+void UiModel::apply(const msg::CameraProfilesView& next) {
+    camera_profiles = next.data.is_object() ? next.data : Json{{"profiles", Json::array()}};
+    load_profile_fields();
 }
 
 // (앱으로서 설명) 판단 계층이 보낸 재접속 설정. 로드·저장 때만 오므로 입력칸을 받은 값으로 다시 채운다.
@@ -606,6 +613,14 @@ void UiModel::refresh_battle_fields() {
     view_margin_text = text_of(battle_data->value("view_margin_pct", Json(15)));
     ally_center_text = text_of(battle_data->value("ally_center_px", Json(0)));
     if (battle_data->contains("retreat_gap_ms")) retreat_gap_text = text_of((*battle_data)["retreat_gap_ms"]);
+    battle_color_mode = common::is_color_mode(*battle_data);
+    const Json color = battle_data->contains("color") ? (*battle_data)["color"] : common::default_color_json();
+    const Json defaults = common::default_color_json();
+    for (const auto& field : common::kColorFields) {
+        const Json& value = color.contains(field.key) ? color[field.key] : defaults[field.key];
+        if (field.kind == common::ColorFieldKind::Toggle) color_toggles[field.key] = value.is_boolean() && value.get<bool>();
+        else color_texts[field.key] = text_of(value);
+    }
 }
 
 // (언어/문법 설명) data[pointer] = steps : JSON Pointer 로 깊은 위치를 바로 덮어쓴다. data 는 사본이라 원본 battle_data 는 그대로다.
@@ -637,6 +652,124 @@ void UiModel::save_battle_numbers() {
     } catch (const std::exception& error) {
         popup("전투 설정 저장", error.what());
     }
+}
+
+namespace {
+
+// kProfileDirections 는 이동 시간 표 콤보의 방향 목록(3·6·9·12시)입니다.
+// 콤보 번호와 방향 값을 한 표로 바꿔, 화면과 저장 명령이 같은 순서를 쓰게 한다.
+constexpr int kProfileDirections[] = {3, 6, 9, 12};
+
+// find_profile 은 표 JSON 에서 (아군·대상·순번) 칸을 찾습니다(없으면 nullptr).
+// 화면은 판단 계층이 보낸 JSON 을 그대로 들고 있어 구조체로 바꾸지 않고 찾는다.
+const Json* find_profile(const Json& table, int me, int target, int order) {
+    if (!table.contains("profiles") || !table["profiles"].is_array()) return nullptr;
+    for (const auto& item : table["profiles"])
+        if (item.value("me", 0) == me && item.value("target", 0) == target && item.value("order", -1) == order) return &item;
+    return nullptr;
+}
+
+}  // namespace
+
+void UiModel::set_battle_mode(bool color) {
+    if (!battle_data) return;
+    try {
+        Json data = *battle_data;
+        data["battle_mode"] = color ? common::kBattleModeColor : common::kBattleModeHp;
+        validate_battle_inputs(data);
+        msg::SaveBattleInputs command;
+        command.data = std::move(data);
+        send(command, "전투 모드 저장", [this, color](const msg::CommandReply&) {
+            log(color ? "전투 모드 · 2번 색상 식별(다음 전투부터)" : "전투 모드 · 1번 HP바 식별(다음 전투부터)");
+        });
+    } catch (const std::exception& error) {
+        popup("전투 모드 저장", error.what());
+    }
+}
+
+void UiModel::save_color_settings() {
+    if (!battle_data) return;
+    try {
+        Json data = *battle_data;
+        Json color = Json::object();
+        for (const auto& field : common::kColorFields) {
+            if (field.kind == common::ColorFieldKind::Toggle) {
+                color[field.key] = color_toggles[field.key];
+                continue;
+            }
+            try {
+                if (field.kind == common::ColorFieldKind::Integer) color[field.key] = python_int(color_texts[field.key]);
+                else color[field.key] = python_float(color_texts[field.key]);
+            } catch (const std::exception&) {
+                throw std::invalid_argument(std::string(field.label) + "은 " +
+                                            (field.kind == common::ColorFieldKind::Integer ? "정수" : "숫자") + "여야 합니다.");
+            }
+        }
+        data["color"] = color;
+        validate_battle_inputs(data);
+        msg::SaveBattleInputs command;
+        command.data = std::move(data);
+        send(command, "색상 설정 저장", [this](const msg::CommandReply&) { log("색상 식별 설정 저장"); });
+    } catch (const std::exception& error) {
+        popup("색상 설정 저장", error.what());
+    }
+}
+
+void UiModel::reset_color_fields() {
+    const Json defaults = common::default_color_json();
+    auto text_of = [](const Json& value) { return value.is_string() ? value.get<std::string>() : common::py_dumps(value); };
+    for (const auto& field : common::kColorFields) {
+        if (field.kind == common::ColorFieldKind::Toggle) color_toggles[field.key] = defaults[field.key].get<bool>();
+        else color_texts[field.key] = text_of(defaults[field.key]);
+    }
+}
+
+void UiModel::load_profile_fields() {
+    const Json* item = find_profile(camera_profiles, kProfileDirections[profile_me], kProfileDirections[profile_target], profile_order);
+    const std::string h_arrow = item ? item->value("h_arrow", std::string()) : "";
+    const std::string v_arrow = item ? item->value("v_arrow", std::string()) : "";
+    profile_h_arrow = h_arrow == "left" ? 1 : h_arrow == "right" ? 2 : 0;
+    profile_v_arrow = v_arrow == "up" ? 1 : v_arrow == "down" ? 2 : 0;
+    profile_h_ms_text = std::to_string(item ? item->value("h_ms", 0LL) : 0LL);
+    profile_v_ms_text = std::to_string(item ? item->value("v_ms", 0LL) : 0LL);
+}
+
+void UiModel::save_camera_profile() {
+    try {
+        msg::SaveCameraProfile command;
+        command.me = kProfileDirections[profile_me];
+        command.target = kProfileDirections[profile_target];
+        command.order = profile_order;
+        command.h_arrow = profile_h_arrow == 1 ? "left" : profile_h_arrow == 2 ? "right" : "";
+        command.v_arrow = profile_v_arrow == 1 ? "up" : profile_v_arrow == 2 ? "down" : "";
+        command.h_ms = command.h_arrow.empty() ? 0 : python_int(profile_h_ms_text);
+        command.v_ms = command.v_arrow.empty() ? 0 : python_int(profile_v_ms_text);
+        send(command, "이동 시간 저장", [this](const msg::CommandReply&) { log("이동 시간 표 저장"); });
+    } catch (const std::exception& error) {
+        popup("이동 시간 저장", error.what());
+    }
+}
+
+void UiModel::reset_camera_profiles(bool all) {
+    msg::ResetCameraProfiles command;
+    command.all = all;
+    command.me = kProfileDirections[profile_me];
+    command.target = kProfileDirections[profile_target];
+    command.order = profile_order;
+    send(command, "이동 시간 초기화", [](const msg::CommandReply&) {});
+}
+
+std::string UiModel::profile_stats_text() const {
+    const Json* item = find_profile(camera_profiles, kProfileDirections[profile_me], kProfileDirections[profile_target], profile_order);
+    if (!item) return "학습 기록 없음 · 이 배치는 미니맵 기준으로 첫 이동";
+    const int samples = item->value("samples", 0), success = item->value("success", 0), failure = item->value("failure", 0);
+    const int extra = item->value("extra_moves", 0);
+    char buffer[200];
+    const int used = success + failure;
+    std::snprintf(buffer, sizeof buffer, "학습 표본 %d회 · 검출 성공 %d회 · 실패 %d회 · 성공률 %s · 평균 추가 이동 %s", samples,
+                  success, failure, used ? (std::to_string(100.0 * success / used).substr(0, 5) + "%").c_str() : "-",
+                  used ? std::to_string(static_cast<double>(extra) / used).substr(0, 4).c_str() : "-");
+    return buffer;
 }
 
 /*

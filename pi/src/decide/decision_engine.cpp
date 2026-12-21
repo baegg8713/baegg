@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstdio>  // (언어/문법 설명) <cstdio>: std::snprintf(C 스타일 서식 문자열) 를 쓴다.
 
+#include "common/battle_color.hpp"
 #include "common/py_json.hpp"
 #include "common/sequence.hpp"
 #include "decide/errors.hpp"
@@ -374,6 +375,36 @@ DecisionEngine::DecisionEngine(bus::Bus& bus, std::shared_ptr<Random> random)
             return std::string();
         });
     });
+    bus_.subscribe<msg::SaveCameraProfile>([this](const msg::SaveCameraProfile& m) {
+        reply(m.request_id, [&] {
+            // 이동 시간 표 한 칸 저장: 방향·순번·화살표·시간을 검사한 뒤 표에 넣고 파일·화면을 맞춘다.
+            auto direction_ok = [](int value) { return value == 3 || value == 6 || value == 9 || value == 12; };
+            if (!direction_ok(m.me) || !direction_ok(m.target) || m.me == m.target)
+                throw DecisionError("아군·대상 방향은 서로 다른 3·6·9·12시여야 합니다.");
+            if (m.order < 0 || m.order > 2) throw DecisionError("공격 순번은 첫 번째~세 번째여야 합니다.");
+            if (m.h_ms < 0 || m.h_ms > kMaxPanMs || m.v_ms < 0 || m.v_ms > kMaxPanMs)
+                throw DecisionError("이동 시간은 0~" + std::to_string(kMaxPanMs) + "ms 사이여야 합니다.");
+            if ((m.h_ms > 0 && m.h_arrow != "left" && m.h_arrow != "right") || (m.v_ms > 0 && m.v_arrow != "up" && m.v_arrow != "down"))
+                throw DecisionError("가로는 left·right, 세로는 up·down 화살표를 고르세요.");
+            CameraProfile value;
+            value.h_arrow = m.h_arrow;
+            value.h_ms = m.h_ms;
+            value.v_arrow = m.v_arrow;
+            value.v_ms = m.v_ms;
+            camera_profiles_.put(ProfileKey{m.me, m.target, m.order}, value);
+            publish_camera_profiles(true);
+            return std::string();
+        });
+    });
+    bus_.subscribe<msg::ResetCameraProfiles>([this](const msg::ResetCameraProfiles& m) {
+        reply(m.request_id, [&] {
+            if (m.all) camera_profiles_.clear();
+            else camera_profiles_.erase(ProfileKey{m.me, m.target, m.order});
+            publish_camera_profiles(true);
+            log(m.all ? "이동 시간 표 전체 초기화" : "이동 시간 표 한 칸 초기화");
+            return std::string();
+        });
+    });
     bus_.subscribe<msg::SaveReconnectSettings>([this](const msg::SaveReconnectSettings& m) {
         reply(m.request_id, [&] {
             // 재접속 설정 저장: 검사 → 저장 → 바로 적용(다음 재접속 시각을 새 주기로) → 화면에 새 값.
@@ -461,6 +492,8 @@ std::optional<Observation> DecisionEngine::observation_of(const msg::FrameReadin
     observation.stamp = frame.requested_at;
     observation.center = frame.camera->center;
     for (const auto& [direction, points] : frame.camera->groups) observation.groups.push_back({direction, points});
+    observation.border_center = frame.camera->border_center;
+    observation.motion = frame.motion;
     return observation;
 }
 
@@ -957,6 +990,14 @@ void DecisionEngine::on_config_loaded(const msg::ConfigLoaded& config) {
                 }
             }
             publish_input_settings_view();
+            break;
+        }
+        case msg::ConfigName::CameraProfiles: {
+            // 파일이 없거나 깨졌으면 빈 표로 시작한다(첫 전투부터 다시 배운다). 칸 단위 오류는 from_json 이 건너뛴다.
+            camera_profiles_ = CameraProfiles{};
+            if (!config.error.empty()) log("이동 시간 표 읽기 실패 · 빈 표로 시작 · " + config.error);
+            else if (config.exists) camera_profiles_ = CameraProfiles::from_json(config.data);
+            publish_camera_profiles(false);
             break;
         }
         case msg::ConfigName::SequenceButtons:
@@ -1528,6 +1569,10 @@ void DecisionEngine::advance_video() {
     input.recording = rejection_recording_;
     input.record_until = rejection_record_until_;
     input.hp_center_offset = battle_view(battle_inputs_.data).hp_center_offset;
+    // 색상 식별 모드는 전투 계획이 만들어질 때 정한 모드를 따른다(계획 전이면 지금 설정). 판독 조건은 매번 설정에서 다시 읽는다.
+    const bool color_battle = battle_camera_ && battle_camera_->key == key ? battle_camera_->color_mode
+                                                                           : common::is_color_mode(battle_inputs_.data);
+    if (color_battle) input.color = color_detect_params(common::color_settings(battle_inputs_.data));
     if (auto policy = video_.update(input)) {  // (언어/문법 설명) if (auto policy = f()) — optional 을 받아 값이 있을 때만 블록 실행. 조건이 안 바뀌었으면 nullopt 가 와서 아무것도 안 보낸다.
         // 조건이 바뀌면 이전 조건의 판독 결과는 버린다(Python FrameInterpretation.configure).
         latest_.reset();
@@ -1544,7 +1589,7 @@ void DecisionEngine::advance_video() {
     const std::string detail = latest_ ? latest_->detail : std::string();
     if (battle_active && (!battle_camera_ || !(battle_camera_->key == key))) {
         keep_camera_rates();
-        battle_camera_ = std::make_unique<BattleCamera>(key, now, battle_inputs_, state.battle_entered_mono);  // (언어/문법 설명) std::make_unique<T>(...): unique_ptr 생성. 이전 BattleCamera 는 대입 때 자동으로 지워진다.
+        battle_camera_ = std::make_unique<BattleCamera>(key, now, battle_inputs_, state.battle_entered_mono, &camera_profiles_);  // (언어/문법 설명) std::make_unique<T>(...): unique_ptr 생성. 이전 BattleCamera 는 대입 때 자동으로 지워진다.
         battle_camera_->rates = camera_rates_;
         pattern_unread_since_.reset();
         pattern_unread_frame_ = 0;
@@ -1605,6 +1650,45 @@ void DecisionEngine::advance_video() {
     shown_ = display(state, current_pattern(), now, detail);
     battle_detail_ = shown_.reason.empty() ? shown_.text() : shown_.text() + " · " + shown_.reason;
     if (battle_active) update_battle_camera(key);
+}
+
+void DecisionEngine::apply_profile_samples(BattleCamera& plan) {
+    if (plan.profile_samples.empty()) return;
+    const double alpha = common::color_settings(battle_inputs_.data).learning_rate;
+    for (const auto& sample : plan.profile_samples) {
+        camera_profiles_.learn(sample, alpha);
+        const CameraProfile* entry = camera_profiles_.find(sample.key);
+        log("이동 시간 학습 · 아군 " + std::to_string(sample.key.me) + "시 → " + std::to_string(sample.key.target) + "시 " +
+            std::to_string(sample.key.order + 1) + "번째 · 가로 " + (entry->h_arrow.empty() ? "-" : entry->h_arrow) + " " +
+            std::to_string(entry->h_ms) + "ms · 세로 " + (entry->v_arrow.empty() ? "-" : entry->v_arrow) + " " +
+            std::to_string(entry->v_ms) + "ms");
+        trace_.record("camera_profile_learned",
+                      json{{"me", sample.key.me},
+                           {"target", sample.key.target},
+                           {"order", sample.key.order},
+                           {"sample_h_ms", sample.h_signed_ms ? json(*sample.h_signed_ms) : json()},
+                           {"sample_v_ms", sample.v_signed_ms ? json(*sample.v_signed_ms) : json()},
+                           {"used_profile", sample.used_profile},
+                           {"extra_moves", sample.extra_moves}});
+    }
+    plan.profile_samples.clear();
+    publish_camera_profiles(true);
+}
+
+void DecisionEngine::publish_camera_profiles(bool save) {
+    const json data = camera_profiles_.to_json();
+    if (save) bus_.publish(msg::SaveConfig{msg::ConfigName::CameraProfiles, data, 0});
+    bus_.publish(msg::CameraProfilesView{data});
+}
+
+void DecisionEngine::record_aim_overlay(const BattleCamera& plan, const msg::FrameReading* latest) {
+    overlay_recorded_ = plan.overlay_serial;
+    if (!trace_.active() || !latest || !latest->jpeg || !plan.last_overlay.is_object()) return;
+    json fields = plan.last_overlay;
+    fields["frame_id"] = latest->timing.frame_id;
+    fields["input_id"] = trace_.trace_input + 1;
+    // overlay 키가 있으면 저장 adapter 가 JPEG 에 기준점·조준선을 그려 aim_overlay_<번호>.jpg 로 남긴다.
+    bus_.publish(msg::TraceEvent{*trace_.trace_id(), "aim_overlay", json{{"overlay", fields}}, latest->jpeg});
 }
 
 void DecisionEngine::keep_camera_rates() {
@@ -1688,9 +1772,11 @@ void DecisionEngine::update_battle_camera(const BattleKey& key) {
     std::optional<Observation> observation;
     std::optional<RetreatView> retreat_view;
     std::optional<msg::BattleScene> scene;
+    std::optional<msg::ColorScene> color;
     if (latest && frame_key_matches(latest->key, key)) {
         observation = observation_of(*latest);
         scene = latest->scene;
+        color = latest->color;
         if (latest->retreat != msg::RetreatOverlay::Unknown) retreat_view = RetreatView{latest->requested_at, latest->retreat};
     }
     try {
@@ -1710,8 +1796,10 @@ void DecisionEngine::update_battle_camera(const BattleKey& key) {
             trace_.post_at = std::make_pair(completed_at, trace_.trace_input);  // (언어/문법 설명) std::make_pair: 두 값으로 pair 를 만든다(타입 추론).
         }
         const auto sequence =
-            plan->next_sequence(observation, now, mouse_ready, keys_ready, retreat_view, scene);
+            plan->next_sequence(observation, now, mouse_ready, keys_ready, retreat_view, scene, color);
         pending_battle_normal_ = plan->completed_targets;
+        apply_profile_samples(*plan);
+        if (plan->overlay_serial != overlay_recorded_) record_aim_overlay(*plan, latest);
         if (plan->feedback_serial != previous_feedback && latest && trace_.active()) {
             json fields = plan->last_feedback;
             fields["input_id"] = trace_.trace_input;

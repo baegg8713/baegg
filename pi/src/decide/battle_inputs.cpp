@@ -11,6 +11,7 @@
 #include <string>
 #include <tuple>
 
+#include "common/battle_color.hpp"
 #include "common/screen_geometry.hpp"
 #include "common/sequence.hpp"
 #include "decide/errors.hpp"
@@ -87,6 +88,12 @@ Json upgrade_battle_inputs(Json data) {
     if (!data.contains("viewport_scale_y")) data["viewport_scale_y"] = common::kDefaultViewportScaleY;
     if (!data.contains("view_margin_pct")) data["view_margin_pct"] = 15;
     if (!data.contains("ally_center_px")) data["ally_center_px"] = 0;
+    // 색상 식별 모드 이전 파일은 HP바 모드로 두고, 빠진 색상 칸은 기본값으로 채운다(있는 칸은 그대로).
+    if (!data.contains("battle_mode")) data["battle_mode"] = common::kBattleModeHp;
+    nlohmann::json color = common::default_color_json();
+    if (data.contains("color") && data["color"].is_object())
+        for (const auto& [key, value] : data["color"].items()) color[key] = value;
+    data["color"] = color;
     return data;
 }
 
@@ -116,6 +123,26 @@ BattleView battle_view(const Json& data) {
     view.ally_center_px = number("ally_center_px", 0);
     view.hp_center_offset = common::desktop_to_frame_y(number("hp_offset_px", common::kDefaultHpCenterOffsetPx));
     return view;
+}
+
+msg::ColorDetectParams color_detect_params(const common::ColorSettings& settings) {
+    msg::ColorDetectParams params;
+    params.h_min = settings.h_min;
+    params.h_max = settings.h_max;
+    params.s_min = settings.s_min;
+    params.s_max = settings.s_max;
+    params.v_min = settings.v_min;
+    params.v_max = settings.v_max;
+    params.open_px = settings.open_px;
+    params.close_px = settings.close_px;
+    params.min_area = settings.min_area;
+    params.group_gap_px = settings.group_gap_px;
+    params.density_px = settings.density_px;
+    params.phase_correlation = settings.phase_correlation;
+    params.min_response = settings.min_response;
+    params.border_match = settings.border_match;
+    params.border_min_score = settings.border_min_score;
+    return params;
 }
 
 Json goto_step(const msg::PointI& point) { return Json{{"goto", {{"x", point.x}, {"y", point.y}}}}; }
@@ -186,6 +213,11 @@ void validate_battle_inputs(const Json& data) {
         const auto& value = data.at(key);
         if (!value.is_number_integer() || value.get<long long>() < 0 || value.get<long long>() > high)
             throw DecisionError(std::string(label) + "은 0~" + std::to_string(high) + " 사이 정수여야 합니다.");
+    }
+    try {
+        common::validate_color_settings(data);
+    } catch (const std::invalid_argument& error) {
+        throw DecisionError(error.what());
     }
     const Json& targets = field(data, "targets");
     if (!targets.is_array() || targets.size() != 3)

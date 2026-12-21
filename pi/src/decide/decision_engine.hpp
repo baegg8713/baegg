@@ -266,6 +266,19 @@ private:
     // 이전 전투에서 배운 화살표 속도(미니맵 px/ms). 흰 사각형 크기가 고정이라 전투가 바뀌어도 같은 값이어서,
     // 새 전투의 첫 이동부터 거리만큼 한 번에 누르도록 넘겨준다.
     decltype(BattleCamera::rates) camera_rates_;
+    // camera_profiles_ 는 색상 식별 모드의 패턴별 이동 시간 표입니다(camera_profiles.json).
+    // 전투가 바뀌어도 같은 배치의 첫 이동을 한 번에 보내려고 엔진이 들고 있고, 계획은 포인터로 읽기만 한다.
+    CameraProfiles camera_profiles_;
+    // apply_profile_samples 는 계획이 남긴 이동 시간 표본을 표에 반영하고 저장·화면 갱신을 보냅니다.
+    // 판단 계층은 파일을 쓰지 않으므로 바뀔 때마다 SaveConfig 로 저장 adapter 에 맡긴다.
+    void apply_profile_samples(BattleCamera& plan);
+    // publish_camera_profiles 는 표를 저장하고(save 일 때) 화면에 새 값을 보냅니다.
+    // 학습·화면 수정·초기화가 같은 경로로 파일과 화면을 맞추게 한다.
+    void publish_camera_profiles(bool save);
+    // record_aim_overlay 는 계획이 남긴 조준 진단을 그 프레임 JPEG 와 함께 진단 폴더에 보냅니다(저장 adapter 가 그려 저장).
+    // 조준 실패 원인을 aim_overlay 한 장으로 가르려고 공격 직전 화면에 기준점·조준선을 남긴다(§17).
+    void record_aim_overlay(const BattleCamera& plan, const msg::FrameReading* latest);
+    std::uint64_t overlay_recorded_ = 0;
     // keep_camera_rates 는 지금 전투의 화살표 속도를 다음 전투용으로 보관합니다.
     // 전투 계획을 버리거나 바꾸기 직전에 불러, 배운 속도가 계획과 함께 사라지지 않게 한다.
     void keep_camera_rates();

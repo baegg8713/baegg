@@ -37,6 +37,7 @@ Inbox::Inbox(bus::Bus& bus) {
     subscribe_into<msg::BattleInputsView>(bus, push);
     subscribe_into<msg::InputSettingsView>(bus, push);
     subscribe_into<msg::ReconnectSettingsView>(bus, push);
+    subscribe_into<msg::CameraProfilesView>(bus, push);
     // 설정 중 시퀀스 버튼 목록과 휴대폰 배정만 쓴다. 나머지(보정·전투 입력 원본 등)는 판단 계층 것이라 복사하지 않는다.
     bus.subscribe<msg::ConfigLoaded>([push](const msg::ConfigLoaded& message) {
         if (message.name == msg::ConfigName::SequenceButtons || message.name == msg::ConfigName::MobileSlots)

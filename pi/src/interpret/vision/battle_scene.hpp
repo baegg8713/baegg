@@ -31,4 +31,8 @@ namespace pi::interpret::vision {
 // 몬스터 키는 전투마다 달라 바 크기로 추정하지 않고 사용자가 맞춘 값을 쓴다. 색 범위·크기는 실제 캡처에서 맞춘 값이다(OpenCV HSV: H 0~179).
 msg::BattleScene observe_battle_scene(const cv::Mat& frame, double center_offset);
 
+// center_banner 는 1280×720 프레임 중앙에 밝은 결과 배너가 덮였는지 돌려줍니다.
+// 체력바 판독과 색상 판독이 같은 기준으로 '조작할 수 없는 화면' 을 판단하게 하려고 공개한다.
+bool center_banner(const cv::Mat& frame);
+
 }  // namespace pi::interpret::vision

@@ -32,6 +32,8 @@
 #include <nlohmann/json.hpp>
 
 #include "decide/battle_inputs.hpp"
+#include "decide/camera_profile.hpp"
+#include "decide/camera_tracker.hpp"
 #include "decide/geometry.hpp"
 #include "messages/frame.hpp"
 #include "messages/hid.hpp"
@@ -117,6 +119,8 @@ struct Observation {
     double stamp = 0;
     std::optional<msg::PointF> center;
     std::vector<std::pair<int, std::vector<msg::PointF>>> groups;
+    std::optional<msg::PointF> border_center;   // 색상 식별 모드: 테두리 매칭 시야 중심(center 가 없을 때만)
+    std::optional<msg::CameraMotion> motion;    // 색상 식별 모드: 배경 이동량 누적
 };
 
 // RetreatView 는 퇴각 화면 판독 하나입니다(Python (프레임 시각, RETREAT_* 문구)).
@@ -218,7 +222,10 @@ public:
      * (언어/문법 설명) 생성자 인자 settings 는 const 참조로 받아 멤버 settings_ 참조에 묶는다. 복사하지 않으므로 원본 객체가 더 오래 살아야 한다.
      *   std::optional<double> entered_at = std::nullopt: "진입 시각을 모를 수도 있음"의 기본값.
      */
-    BattleCamera(BattleKey key, double now, const BattleInputs& settings, std::optional<double> entered_at = std::nullopt);
+    // profiles 는 색상 식별 모드의 패턴별 이동 시간 표(엔진 소유, 이 객체보다 오래 산다)다. 없으면 표를 쓰지 않는다.
+    // 전투 모드(HP바/색상)는 만들 때 설정에서 읽어 이 전투 동안 고정한다. 진행 중 모드를 바꾸면 기준점이 섞이기 때문이다.
+    BattleCamera(BattleKey key, double now, const BattleInputs& settings, std::optional<double> entered_at = std::nullopt,
+                 const CameraProfiles* profiles = nullptr);
 
     // set_pattern 은 확정된 배치로 공격 순서와 상대 부대 후보군을 정합니다.
     // 순서는 내 방향에서 시계 방향, 정반대 부대는 마지막이다. 시작 프레임 점을 이후 추적의 출발점으로 고정한다.
@@ -281,7 +288,8 @@ public:
     std::optional<nlohmann::json> next_sequence(const std::optional<Observation>& observation, double now,
                                                 bool mouse_ready = true, bool keys_ready = true,
                                                 const std::optional<RetreatView>& retreat_view = std::nullopt,
-                                                const std::optional<msg::BattleScene>& scene = std::nullopt);
+                                                const std::optional<msg::BattleScene>& scene = std::nullopt,
+                                                const std::optional<msg::ColorScene>& color = std::nullopt);
 
     // input_submitted 는 이 계획의 입력을 제출했음을 기록합니다(Python plan.future = Future).
     // 결과가 올 때까지 다음 입력을 정하지 않으려고 제출 id 를 기억한다.
@@ -359,6 +367,22 @@ public:
     bool center_seen = false;
     std::string detail = "전투 패턴 읽기";
 
+    // 색상 식별 모드 상태. color_mode 는 만들 때 정해 이 전투 동안 바뀌지 않는다.
+    bool color_mode = false;
+    CameraTracker tracker;               // 흰 사각형·테두리·이동량으로 정한 시야 중심
+    // ColorApproach 는 지금 대상 하나로 시점을 옮기는 동안의 기록입니다.
+    // 이동 시간 표 학습에 출발 위치·이동 횟수·표 사용 여부가 필요하고, 추가 이동 상한을 대상마다 세려고 둔다.
+    struct ColorApproach {
+        std::optional<msg::PointF> origin;  // 이 대상으로 옮기기 시작한 시야 중심(첫 대상은 배치 확정 프레임)
+        int moves = 0;                      // 이 대상에 보낸 시점 이동 수(첫 이동 포함)
+        bool profile_used = false;          // 첫 이동에 이동 시간 표를 썼는지
+        bool failed_input = false;          // 이 대상 진행 중 입력이 실패했는지(그러면 학습하지 않는다)
+    };
+    ColorApproach color_approach;
+    std::vector<ProfileSample> profile_samples;  // 엔진이 거둬 표에 반영하고 비운다
+    nlohmann::json last_overlay;                 // 공격 직전 조준 진단(오버레이 그리기용, null 이면 없음)
+    std::uint64_t overlay_serial = 0;            // last_overlay 가 바뀔 때마다 오른다
+
     // group 은 방향의 후보군(없으면 nullptr)입니다.
     // Python dict.get 처럼 없는 방향을 안전하게 찾으려고 둔다.
     CandidateGroup* group(int slot);  // (언어/문법 설명) 포인터 반환(CandidateGroup*): 없으면 nullptr. optional<T&> 는 표준에 없어서 포인터로 "없을 수 있는 참조"를 표현한다.
@@ -375,6 +399,23 @@ private:
     // opening_sequence 는 시작 시퀀스에 첫 대상 쪽 시점 이동을 이어 붙이고 시작 화살표를 측정 대기로 기록합니다.
     // 첫 대상이 정해지는 즉시 프레임 왕복 없이 이동을 시작하려는 것이다. 속도를 모르면 시작 화살표로 속도만 배운다.
     nlohmann::json opening_sequence(const nlohmann::json& start);
+    // fuse 는 색상 식별 모드에서 관측 하나의 단서로 시야 중심을 정합니다(tracker 갱신).
+    // 흰 사각형이 없는 프레임도 테두리·이동량으로 판단을 이어 가려고 둔다.
+    std::optional<CameraFix> fuse(const Observation& observation);
+    // color_attack 은 색상 식별 모드에서 지금 대상의 시점 이동·조준 공격을 정합니다(next_sequence 6) 이후).
+    // 대상 연관·조준 계산·이동 시간 표 사용과 학습이 HP바 모드와 달라 따로 둔다. HP바 모드 경로는 바꾸지 않는다.
+    std::optional<nlohmann::json> color_attack(const std::optional<msg::ColorScene>& color, const CameraFix& fix,
+                                               double captured_after, double now, bool mouse_ready, bool keys_ready,
+                                               int target_direction, const nlohmann::json& inputs);
+    // color_move 는 색상 식별 모드의 시점 이동 하나를 보냅니다(추가 이동 상한을 넘으면 퇴각).
+    // 대상이 끝내 보이지 않을 때 6초 정체를 기다리지 않고, 사용자가 정한 횟수에서 멈추게 한다.
+    std::optional<nlohmann::json> color_move(const std::vector<ApproachMove>& moves, const msg::PointF& center,
+                                             double stamp, int target_direction, const char* steering, double now,
+                                             bool mouse_ready, bool keys_ready);
+    // profile_for 는 지금 배치·대상·순번의 이동 시간 표 칸입니다(표가 없거나 배우지 않았으면 nullptr).
+    // 첫 이동을 표로 보낼지 미니맵 계산으로 보낼지 정하는 데 쓴다.
+    const CameraProfile* profile_for(int target_direction, std::size_t order) const;
+    const CameraProfiles* profiles_ = nullptr;
     const BattleInputs& settings_;  // (언어/문법 설명) 참조 멤버: 생성자에서 한 번 묶이면 다른 객체로 바꿀 수 없다. 이 때문에 BattleCamera 는 복사 대입이 불가능하다.
     std::optional<std::int64_t> input_id_;
     std::optional<msg::SequenceResult> input_result_;

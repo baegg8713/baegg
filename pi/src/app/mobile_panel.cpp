@@ -34,6 +34,7 @@
 #include <unistd.h>
 
 #include "app/mobile_notifier.hpp"
+#include "common/battle_color.hpp"
 #include "common/input_settings.hpp"
 #include "common/sequence.hpp"
 #include "common/sequence_buttons.hpp"
@@ -677,7 +678,7 @@ private:
 
     /*
      * (앱으로서 설명) 휴대폰 '설정' 화면이 보일 값. Pi 화면의 전투·보정·입력 설정·재접속 탭의 숫자·체크 값이다(시퀀스 내용은 Pi 에서 고친다).
-     *   battle: 전투 좌표·대상별 앞쪽 거리·속도 측정 화살표·퇴각 간격, priorities: 입력 종류별 우선순위(퇴각은 고정),
+     *   battle: 전투 좌표·대상별 앞쪽 거리·속도 측정 화살표·퇴각 간격·전투 모드·색상 식별 설정(colorFields 가 칸 목록), priorities: 입력 종류별 우선순위(퇴각은 고정),
      *   reconnect: 재접속 설정 전체, clickOffset: 우클릭 Y 보정, minSatiety: 자동 우클릭 최소 포만감.
      *   값을 아직 받지 못한 항목은 null 이다(휴대폰은 그 칸을 숨긴다).
      */
@@ -688,6 +689,9 @@ private:
             battle = Json::object();
             for (const char* key : kBattleNumbers)
                 if (battle_data_.contains(key)) battle[key] = battle_data_[key];
+            // 전투 모드와 색상 식별 설정(칸 목록은 아래 colorFields 로 함께 보내 휴대폰이 Pi 와 같은 칸을 그린다).
+            battle["battle_mode"] = common::is_color_mode(battle_data_) ? common::kBattleModeColor : common::kBattleModeHp;
+            battle["color"] = battle_data_.contains("color") ? battle_data_["color"] : common::default_color_json();
             battle["targets"] = Json::array();
             if (battle_data_.contains("targets"))
                 for (const auto& target : battle_data_["targets"])
@@ -704,7 +708,19 @@ private:
                                           {"value", values.value(info.key, info.default_priority)},
                                           {"fixed", info.kind == common::InputKind::Retreat}});
         }
+        Json color_fields = Json::array();
+        for (const auto& field : common::kColorFields)
+            color_fields.push_back(Json{{"key", field.key},
+                                        {"label", field.label},
+                                        {"unit", field.unit},
+                                        {"section", field.section},
+                                        {"kind", field.kind == common::ColorFieldKind::Toggle    ? "toggle"
+                                                 : field.kind == common::ColorFieldKind::Integer ? "integer"
+                                                                                                 : "number"},
+                                        {"min", field.minimum},
+                                        {"max", field.maximum}});
         return Json{{"battle", battle},
+                    {"colorFields", color_fields},
                     {"priorities", priorities},
                     {"priorityRange", {common::kMinInputPriority, common::kMaxInputPriority}},
                     {"reconnect", reconnect_data_.is_object() ? reconnect_data_ : Json()},
@@ -740,6 +756,13 @@ private:
         if (what == "battle") {
             for (const char* key : kBattleNumbers)
                 if (given.contains(key)) data[key] = given[key];
+            if (given.contains("battle_mode")) data["battle_mode"] = given["battle_mode"];
+            // 색상 식별 설정은 표에 있는 칸만 받는다(시퀀스 같은 다른 키를 휴대폰이 덮어쓰지 못하게).
+            if (given.contains("color") && given["color"].is_object()) {
+                if (!data.contains("color") || !data["color"].is_object()) data["color"] = common::default_color_json();
+                for (const auto& field : common::kColorFields)
+                    if (given["color"].contains(field.key)) data["color"][field.key] = given["color"][field.key];
+            }
             if (given.contains("targets") && given["targets"].is_array() && data["targets"].is_array()) {
                 for (std::size_t i = 0; i < given["targets"].size() && i < data["targets"].size(); ++i)
                     for (const char* key : {"lead_px", "pan_ms"})

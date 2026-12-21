@@ -7,6 +7,12 @@
 },
 {
   "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
+  "command": "/usr/bin/c++ -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -o CMakeFiles/pi_common.dir/src/common/battle_color.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/common/battle_color.cpp",
+  "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/common/battle_color.cpp",
+  "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/pi_common.dir/src/common/battle_color.cpp.o"
+},
+{
+  "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
   "command": "/usr/bin/c++ -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -o CMakeFiles/pi_common.dir/src/common/input_settings.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/common/input_settings.cpp",
   "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/common/input_settings.cpp",
   "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/pi_common.dir/src/common/input_settings.cpp.o"
@@ -85,6 +91,24 @@
 },
 {
   "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
+  "command": "/usr/bin/c++ -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/opencv4 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -o CMakeFiles/pi_interpret.dir/src/interpret/vision/border_match.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/interpret/vision/border_match.cpp",
+  "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/interpret/vision/border_match.cpp",
+  "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/pi_interpret.dir/src/interpret/vision/border_match.cpp.o"
+},
+{
+  "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
+  "command": "/usr/bin/c++ -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/opencv4 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -o CMakeFiles/pi_interpret.dir/src/interpret/vision/camera_motion.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/interpret/vision/camera_motion.cpp",
+  "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/interpret/vision/camera_motion.cpp",
+  "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/pi_interpret.dir/src/interpret/vision/camera_motion.cpp.o"
+},
+{
+  "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
+  "command": "/usr/bin/c++ -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/opencv4 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -o CMakeFiles/pi_interpret.dir/src/interpret/vision/color_detector.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/interpret/vision/color_detector.cpp",
+  "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/interpret/vision/color_detector.cpp",
+  "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/pi_interpret.dir/src/interpret/vision/color_detector.cpp.o"
+},
+{
+  "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
   "command": "/usr/bin/c++ -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/opencv4 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -o CMakeFiles/pi_interpret.dir/src/interpret/vision/frame_analysis.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/interpret/vision/frame_analysis.cpp",
   "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/interpret/vision/frame_analysis.cpp",
   "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/pi_interpret.dir/src/interpret/vision/frame_analysis.cpp.o"
@@ -130,6 +154,24 @@
   "command": "/usr/bin/c++ -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -o CMakeFiles/pi_decide.dir/src/decide/battle_inputs.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/decide/battle_inputs.cpp",
   "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/decide/battle_inputs.cpp",
   "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/pi_decide.dir/src/decide/battle_inputs.cpp.o"
+},
+{
+  "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
+  "command": "/usr/bin/c++ -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -o CMakeFiles/pi_decide.dir/src/decide/camera_profile.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/decide/camera_profile.cpp",
+  "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/decide/camera_profile.cpp",
+  "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/pi_decide.dir/src/decide/camera_profile.cpp.o"
+},
+{
+  "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
+  "command": "/usr/bin/c++ -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -o CMakeFiles/pi_decide.dir/src/decide/camera_tracker.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/decide/camera_tracker.cpp",
+  "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/decide/camera_tracker.cpp",
+  "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/pi_decide.dir/src/decide/camera_tracker.cpp.o"
+},
+{
+  "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
+  "command": "/usr/bin/c++ -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -o CMakeFiles/pi_decide.dir/src/decide/color_aim.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/decide/color_aim.cpp",
+  "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/decide/color_aim.cpp",
+  "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/pi_decide.dir/src/decide/color_aim.cpp.o"
 },
 {
   "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
@@ -238,6 +280,12 @@
   "command": "/usr/bin/c++ -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -pthread -o CMakeFiles/pi_adapter_hid.dir/src/adapters/hid/hid_worker.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/adapters/hid/hid_worker.cpp",
   "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/adapters/hid/hid_worker.cpp",
   "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/pi_adapter_hid.dir/src/adapters/hid/hid_worker.cpp.o"
+},
+{
+  "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
+  "command": "/usr/bin/c++ -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/opencv4 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -o CMakeFiles/pi_adapter_storage.dir/src/adapters/storage/aim_overlay.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/src/adapters/storage/aim_overlay.cpp",
+  "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/adapters/storage/aim_overlay.cpp",
+  "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/pi_adapter_storage.dir/src/adapters/storage/aim_overlay.cpp.o"
 },
 {
   "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
@@ -355,6 +403,12 @@
 },
 {
   "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
+  "command": "/usr/bin/c++ -DPI_SOURCE_DIR=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -DPI_TEST_DATA=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\\\" -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -o CMakeFiles/test_common.dir/tests/common/test_battle_color.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/common/test_battle_color.cpp",
+  "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/common/test_battle_color.cpp",
+  "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/test_common.dir/tests/common/test_battle_color.cpp.o"
+},
+{
+  "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
   "command": "/usr/bin/c++ -DPI_SOURCE_DIR=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -DPI_TEST_DATA=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\\\" -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -o CMakeFiles/test_common.dir/tests/common/test_input_settings.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/common/test_input_settings.cpp",
   "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/common/test_input_settings.cpp",
   "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/test_common.dir/tests/common/test_input_settings.cpp.o"
@@ -409,6 +463,12 @@
 },
 {
   "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
+  "command": "/usr/bin/c++ -DPI_SOURCE_DIR=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -DPI_TEST_DATA=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\\\" -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/opencv4 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -o CMakeFiles/test_interpret.dir/tests/interpret/vision/test_color_vision.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/interpret/vision/test_color_vision.cpp",
+  "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/interpret/vision/test_color_vision.cpp",
+  "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/test_interpret.dir/tests/interpret/vision/test_color_vision.cpp.o"
+},
+{
+  "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
   "command": "/usr/bin/c++ -DPI_SOURCE_DIR=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -DPI_TEST_DATA=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\\\" -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/opencv4 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -o CMakeFiles/test_interpret.dir/tests/interpret/vision/test_frame_interpreter.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/interpret/vision/test_frame_interpreter.cpp",
   "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/interpret/vision/test_frame_interpreter.cpp",
   "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/test_interpret.dir/tests/interpret/vision/test_frame_interpreter.cpp.o"
@@ -442,6 +502,12 @@
   "command": "/usr/bin/c++ -DPI_SOURCE_DIR=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -DPI_TEST_DATA=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\\\" -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -o CMakeFiles/test_decide.dir/tests/decide/test_battle_policy.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/decide/test_battle_policy.cpp",
   "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/decide/test_battle_policy.cpp",
   "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/test_decide.dir/tests/decide/test_battle_policy.cpp.o"
+},
+{
+  "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
+  "command": "/usr/bin/c++ -DPI_SOURCE_DIR=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -DPI_TEST_DATA=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\\\" -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -o CMakeFiles/test_decide.dir/tests/decide/test_color_battle.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/decide/test_color_battle.cpp",
+  "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/decide/test_color_battle.cpp",
+  "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/test_decide.dir/tests/decide/test_color_battle.cpp.o"
 },
 {
   "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
@@ -496,6 +562,12 @@
   "command": "/usr/bin/c++ -DPI_SOURCE_DIR=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -DPI_TEST_DATA=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\\\" -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/opencv4 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -pthread -o CMakeFiles/test_adapters.dir/tests/adapters/screen/test_screen_adapter.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/adapters/screen/test_screen_adapter.cpp",
   "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/adapters/screen/test_screen_adapter.cpp",
   "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/test_adapters.dir/tests/adapters/screen/test_screen_adapter.cpp.o"
+},
+{
+  "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",
+  "command": "/usr/bin/c++ -DPI_SOURCE_DIR=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi\\\" -DPI_TEST_DATA=\\\"/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/data\\\" -I/home/ai-baegyounggeun/bom_builder_refactor/pi/src -isystem /usr/include/dbus-1.0 -isystem /usr/lib/x86_64-linux-gnu/dbus-1.0/include -isystem /usr/include/libnl3 -isystem /usr/include/opencv4 -isystem /usr/include/glib-2.0 -isystem /usr/lib/x86_64-linux-gnu/glib-2.0/include -isystem /usr/include/libmount -isystem /usr/include/blkid -isystem /usr/include/sysprof-6 -O3 -DNDEBUG -std=c++20 -Wall -Wextra -Wno-unused-parameter -pthread -o CMakeFiles/test_adapters.dir/tests/adapters/storage/test_aim_overlay.cpp.o -c /home/ai-baegyounggeun/bom_builder_refactor/pi/tests/adapters/storage/test_aim_overlay.cpp",
+  "file": "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/adapters/storage/test_aim_overlay.cpp",
+  "output": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build/CMakeFiles/test_adapters.dir/tests/adapters/storage/test_aim_overlay.cpp.o"
 },
 {
   "directory": "/home/ai-baegyounggeun/bom_builder_refactor/pi/build",

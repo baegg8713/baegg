@@ -108,6 +108,23 @@ struct RunSequence { std::uint64_t request_id = 0; Json steps; };
 struct SetVideoMode { std::uint64_t request_id = 0; std::string mode = "자동"; int shot = 0; };
 // SaveBattleInputs 는 전투 입력 설정 저장입니다. 판단 계층이 검증한 뒤 저장 adapter 에 넘긴다.
 struct SaveBattleInputs { std::uint64_t request_id = 0; Json data; };
+// SaveCameraProfile 은 전투 탭에서 고친 패턴별 이동 시간 표 한 칸(내 방향·대상 방향·순번 0~2)의 저장입니다.
+// 학습 전에도 사용자가 맞춘 시간으로 첫 이동을 보내게 하려고, 판단 계층이 표에 반영하고 파일로 저장한다.
+struct SaveCameraProfile {
+    std::uint64_t request_id = 0;
+    int me = 0, target = 0, order = 0;
+    std::string h_arrow;   // 'left'·'right' 또는 빈 문자열(가로 이동 없음)
+    long long h_ms = 0;
+    std::string v_arrow;   // 'up'·'down' 또는 빈 문자열
+    long long v_ms = 0;
+};
+// ResetCameraProfiles 는 이동 시간 표 초기화입니다(all 이면 전체, 아니면 한 칸).
+// 사냥터가 바뀌어 배운 시간이 맞지 않을 때 다시 배우게 한다.
+struct ResetCameraProfiles {
+    std::uint64_t request_id = 0;
+    bool all = true;
+    int me = 0, target = 0, order = 0;
+};
 // SaveInputSettings 는 입력 설정(우선순위·편집 가능한 시퀀스) 저장입니다. 판단 계층이 검사한 뒤 저장하고 바로 적용한다.
 // satiety 가 null 이 아니면 포만감.json 도 그 시퀀스로 바꾼다(입력 설정 탭에서 함께 고치므로).
 struct SaveInputSettings { std::uint64_t request_id = 0; Json data; Json satiety; };
@@ -181,6 +198,12 @@ struct UiView {
 };
 
 // BattleInputsView 는 전투 입력 설정의 현재 값입니다(편집기 표시용). 로드·저장 때마다 온다.
+// CameraProfilesView 는 패턴별 이동 시간 표의 현재 값입니다(camera_profiles.json 과 같은 형식). 로드·학습·저장 때마다 온다.
+// 전투 탭이 학습된 시간과 성공률을 보여 주고 고칠 수 있게 한다.
+struct CameraProfilesView {
+    Json data;
+};
+
 struct BattleInputsView {
     Json data;
 };

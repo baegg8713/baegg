@@ -63,12 +63,13 @@ pi/
   src/
     bus/                 Bus(타입별 메시지 큐), Recorder(테스트용)
     messages/            계층 사이 계약(값 struct). clock, common, packet, state, frame, hid, storage, ui
-    common/              여러 계층이 쓰는 순수 함수·상수: sequence(시퀀스 검증·인코딩), input_settings(입력 우선순위·편집 시퀀스), reconnect_settings(재접속 설정), screen_geometry, game_types, py_json
+    common/              여러 계층이 쓰는 순수 함수·상수: sequence(시퀀스 검증·인코딩), input_settings(입력 우선순위·편집 시퀀스), reconnect_settings(재접속 설정), battle_color(전투 모드·색상 식별 설정 표), screen_geometry, game_types, py_json
     interpret/packet/    TCP 재조립·메시지 해석(MonitorDecoder, decode, PacketEvidence), PacketInterpreter, pcapng 읽기
-    interpret/vision/    미니맵·체력바·퇴각 창·초상화 판독(OpenCV), FrameInterpreter(판독 스레드)
+    interpret/vision/    미니맵·체력바·퇴각 창·초상화 판독, 색상 식별(색 묶음·테두리 매칭·배경 이동량)(OpenCV), FrameInterpreter(판독 스레드)
     state/               GameState(월드), CharacterState(내 캐릭터), StateModel(버스 연결)
     decide/              DecisionEngine(버스 연결), Hunter, BattleCamera, CornerCalibration, ScreenMapping,
-                         BattleInputs, InputArbiter, VideoPolicy, BattleTraceRecorder, targeting, geometry, status_view
+                         BattleInputs, InputArbiter, VideoPolicy, BattleTraceRecorder, targeting, geometry, status_view,
+                         CameraTracker·color_aim·CameraProfiles(색상 식별 모드)
     adapters/capture/    libpcap 캡처, 최근 패킷 저장
     adapters/screen/     노트북 화면 TCP 수신, 커서 확인
     adapters/hid/        HidAdapter, HidWorker(고정 CPU 실행), BlueZ GATT 전송, 모의 전송
@@ -178,7 +179,7 @@ include 규칙(`tools/check_layers.cmake`, ctest `architecture_layers`): 각 디
 
 | 메시지 | 보내는 곳 | 받는 곳 |
 |---|---|---|
-| `FramePolicy` | decide(조건이 바뀔 때만) | screen(요청 속도), interpret/vision(판독 종류) |
+| `FramePolicy` | decide(조건이 바뀔 때만) | screen(요청 속도), interpret/vision(판독 종류, 색상 식별 모드면 `color` 판독 조건) |
 | `RequestReasonFrame` | decide(거절 14) | screen |
 | `RequestReconnectFrame` | decide(재접속 로그인 화면 사진) | screen |
 | `FrameReceived` | screen | interpret/vision, storage(거절 사진·영상 기록), decide(재접속 사진), app(휴대폰 패널) |
@@ -204,8 +205,8 @@ include 규칙(`tools/check_layers.cmake`, ctest `architecture_layers`): 각 디
 |---|---|---|
 | `LogLine` | 모든 계층 | storage(`application.log`), ui(로그 창), app(UI 없는 빌드면 stdout) |
 | `ReloadConfigs` | app(`start()`) | storage |
-| `ConfigLoaded` | storage(시작 때, 포만감.json 이 바뀔 때, `SequenceButtons`·`MobileSlots` 를 저장했을 때) | decide(InputSettings·Reconnect 포함), ui·app(휴대폰 패널)(`SequenceButtons`·`MobileSlots` 만) |
-| `SaveConfig` | decide(Mapping·CornerRecords·BattleInputs·InputSettings·SatietySequence·Reconnect), ui(SequenceButtons·MobileSlots), app(휴대폰 패널, MobileSlots) | storage |
+| `ConfigLoaded` | storage(시작 때, 포만감.json 이 바뀔 때, `SequenceButtons`·`MobileSlots` 를 저장했을 때) | decide(InputSettings·Reconnect·CameraProfiles 포함), ui·app(휴대폰 패널)(`SequenceButtons`·`MobileSlots` 만) |
+| `SaveConfig` | decide(Mapping·CornerRecords·BattleInputs·InputSettings·SatietySequence·Reconnect·CameraProfiles), ui(SequenceButtons·MobileSlots), app(휴대폰 패널, MobileSlots) | storage |
 | `ConfigSaved` | storage(`request_id` 가 0 이 아닐 때) | ui, app(휴대폰 패널, MobileSlots) |
 | `ReadJsonFile`·`WriteJsonFile` | ui(시퀀스 편집기) | storage |
 | `JsonFileRead`·`JsonFileWritten` | storage | ui |
@@ -223,13 +224,14 @@ include 규칙(`tools/check_layers.cmake`, ctest `architecture_layers`): 각 디
 | `ListInterfaces`, `StartCapture`, `SaveRecentPackets` | ui | capture |
 | `StopCapture` | ui | capture, decide(보정 기록·입력 중단) |
 | `InterfacesListed` | capture | ui |
-| `StartHunting`, `StopInputs`, `TestRejection14`, `Corner*`, `SetClickOffset`, `ResetMapping`, `PreviewTarget`, `RunSequence`, `SaveBattleInputs`, `SaveInputSettings`, `SaveReconnectSettings` | ui | decide |
+| `StartHunting`, `StopInputs`, `TestRejection14`, `Corner*`, `SetClickOffset`, `ResetMapping`, `PreviewTarget`, `RunSequence`, `SaveBattleInputs`, `SaveCameraProfile`, `ResetCameraProfiles`, `SaveInputSettings`, `SaveReconnectSettings` | ui | decide |
 | `SetVideoMode` | (보내는 곳 없음. UI 의 영상 모드 선택을 없앴다) | decide |
 | `MobileCommand`, `MobileViewing` | app(휴대폰 패널) | decide |
 | `MobilePanelStatus` | app(휴대폰 패널 시작·휴대폰 접속, 꺼져 있으면 그 이유) | ui(휴대폰 탭) |
 | `CommandReply` | capture, decide | ui, app(휴대폰 패널, 자기 `request_id` 만) |
 | `UiView` | decide(10Hz) | ui |
 | `BattleInputsView` | decide(로드·저장 때) | ui |
+| `CameraProfilesView` | decide(이동 시간 표 로드·학습·저장 때) | ui |
 | `InputSettingsView` | decide(입력 설정·포만감.json 로드, 저장, 재접속 설정 때) | ui |
 | `ReconnectSettingsView` | decide(재접속 설정 로드·저장 때) | ui |
 | `RejectionAlarm` | decide(거절·전투 진입 지연 알림) | ui, app(휴대폰 패널) |
@@ -453,6 +455,7 @@ A·F·정체 복구 앞부분·본캐 사망 회복 앞부분·우클릭 형태�
 - 퇴각은 단계마다 화면(`RetreatOverlay`)으로 확인하고 한 번 재시도한다. 화면이 없으면 감시 퇴각일 때만 직전 HID 성공을 근거로 넘어간다. 실패하면 16초 시각에 한 번 더 퇴각한다.
 - 전투 입력은 `InputOwner::Battle`, 지터 없이 `manual` 칸으로 보낸다. 우선순위는 `Battle`(기본 5), 퇴각 단계는 `Retreat`(9 고정)다. 사망(UI 수동)이면 퇴각 외 입력을 끊는다.
 - Tab이 이미 켜져 있다고 가정해 첫 전투부터 패턴을 즉시 읽는다.
+- 전투 모드: `battle_inputs.json` 의 `battle_mode` 가 `color` 면 2번 색상 식별 모드다. `BattleCamera` 를 만들 때 정해 그 전투 동안 고정하고, 대상 연관·조준·시점 이동의 차이는 `color_attack` 한 곳에 있다(HP바 경로는 그대로). 판독·판단 방법은 [BATTLE_VISION.md §9](BATTLE_VISION.md#9-색상-식별-모드-전투-모드-2번).
 - 진단(`BattleTraceRecorder`): `logs/battle_diagnostics/<전투>/trace.jsonl` 에 `start`·`frame_rate`·`frame`·`candidates_locked`, 판단(`input`·`wait`·`busy`·`ble_wait`·`watchdog`·`error`·`retreat_unconfirmed`, 같은 판단이 되풀이되면 한 번만), `input_result`·`camera_feedback`·`camera_after_return`·`battle_end_packet`·`stop_inputs`·`end` 를 남긴다. 판독 알고리즘은 [BATTLE_VISION.md](BATTLE_VISION.md).
 
 ### 9.4 전투 거절 14 와 전투 불가 영상 기록
@@ -534,7 +537,8 @@ A·F·정체 복구 앞부분·본캐 사망 회복 앞부분·우클릭 형태�
 |---|---|---|
 | `~/.config/pi-packet/mapping.json` | `ScreenMapping` 필드 | decide → storage(원자적) |
 | `~/.config/pi-packet/corner_records.json` | 보정 기록 배열 | decide → storage(원자적) |
-| `~/.config/pi-packet/battle_inputs.json` | 전투 입력 설정 | decide → storage(원자적, 끝에 줄바꿈) |
+| `~/.config/pi-packet/battle_inputs.json` | 전투 입력 설정(`battle_mode`·`color` 포함, `common/battle_color.hpp`) | decide → storage(원자적, 끝에 줄바꿈) |
+| `~/.config/pi-packet/camera_profiles.json` | 색상 식별 모드의 패턴별 이동 시간 표(`decide/camera_profile.hpp`) | decide → storage(원자적) |
 | `~/.config/pi-packet/sequence_buttons.json` | `[{"name","steps"}]`(`common::parse_sequence_buttons`, 이름이 휴대폰 배정의 열쇠라 새 저장은 같은 이름을 막는다) | ui → storage(원자적) |
 | `~/.config/pi-packet/mobile_slots.json` | `{"slots": [이름×5]}`(`common::MobileSlots`, 빈 문자열 = 빈 칸). 없으면 버튼 목록 앞 5개 | ui(휴대폰 탭)·app(휴대폰 패널 `POST /slots`) → storage(원자적) |
 | `~/.config/pi-packet/mobile.json` | 휴대폰 패널 설정(`app::MobileConfig`: token·bind·port·panel_url·webpush_key·ntfy_topic) | `mobile/setup.py`(앱은 읽기만) |

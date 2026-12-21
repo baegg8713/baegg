@@ -64,8 +64,9 @@ struct ProcessReconnectFrame { std::int64_t id; Bytes jpeg; std::vector<std::str
 // ConfigName 은 저장 adapter 가 관리하는 설정 파일입니다.
 // Mapping=mapping.json, CornerRecords=corner_records.json, BattleInputs=battle_inputs.json,
 // SequenceButtons=sequence_buttons.json, SatietySequence=pi/포만감.json(입력 설정 탭에서 저장, 밖에서 바뀌어도 다시 읽음), InputSettings=input_settings.json, Reconnect=pi/reconnect.json(재접속 탭에서 저장),
-// MobileSlots=mobile_slots.json(휴대폰 패널 1~5번 버튼 배정, 휴대폰 탭과 휴대폰 패널이 저장).
-enum class ConfigName { Mapping, CornerRecords, BattleInputs, SequenceButtons, SatietySequence, InputSettings, Reconnect, MobileSlots };
+// MobileSlots=mobile_slots.json(휴대폰 패널 1~5번 버튼 배정, 휴대폰 탭과 휴대폰 패널이 저장),
+// CameraProfiles=camera_profiles.json(색상 식별 모드의 패턴별 이동 시간 표, 판단 계층이 학습·화면 수정 때 저장).
+enum class ConfigName { Mapping, CornerRecords, BattleInputs, SequenceButtons, SatietySequence, InputSettings, Reconnect, MobileSlots, CameraProfiles };
 
 // (앱으로서 설명) App::start 가 ReloadConfigs 를 보내면 StorageAdapter 가 각 파일을 읽어 ConfigLoaded 로 뿌리고,
 // (앱으로서 설명) DecisionEngine·UI 가 받아 자기 기본값을 저장된 값으로 바꾼다. 포만감.json 은 1초마다 바뀌었는지 감시해 다시 보낸다.

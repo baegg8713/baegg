@@ -143,6 +143,7 @@ endif()
 # sources at CMakeLists.txt:85 (file)
 file(GLOB_RECURSE NEW_GLOB LIST_DIRECTORIES false "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/adapters/storage/*.cpp")
 set(OLD_GLOB
+  "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/adapters/storage/aim_overlay.cpp"
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/adapters/storage/file_util.cpp"
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/adapters/storage/storage_adapter.cpp"
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/adapters/storage/trace_writer.cpp"
@@ -197,6 +198,7 @@ endif()
 # sources at CMakeLists.txt:85 (file)
 file(GLOB_RECURSE NEW_GLOB LIST_DIRECTORIES false "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/common/*.cpp")
 set(OLD_GLOB
+  "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/common/battle_color.cpp"
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/common/input_settings.cpp"
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/common/reconnect_settings.cpp"
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/common/sequence.cpp"
@@ -228,6 +230,9 @@ file(GLOB_RECURSE NEW_GLOB LIST_DIRECTORIES false "/home/ai-baegyounggeun/bom_bu
 set(OLD_GLOB
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/decide/battle_camera.cpp"
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/decide/battle_inputs.cpp"
+  "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/decide/camera_profile.cpp"
+  "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/decide/camera_tracker.cpp"
+  "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/decide/color_aim.cpp"
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/decide/corner_calibration.cpp"
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/decide/decision_engine.cpp"
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/decide/geometry.cpp"
@@ -273,6 +278,9 @@ set(OLD_GLOB
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/interpret/packet/pcapng.cpp"
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/interpret/packet/typed_event.cpp"
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/interpret/vision/battle_scene.cpp"
+  "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/interpret/vision/border_match.cpp"
+  "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/interpret/vision/camera_motion.cpp"
+  "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/interpret/vision/color_detector.cpp"
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/interpret/vision/frame_analysis.cpp"
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/interpret/vision/frame_interpreter.cpp"
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/src/interpret/vision/minimap.cpp"
@@ -390,6 +398,7 @@ set(OLD_GLOB
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/adapters/hid/test_hid_adapter.cpp"
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/adapters/hid/test_hid_worker.cpp"
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/adapters/screen/test_screen_adapter.cpp"
+  "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/adapters/storage/test_aim_overlay.cpp"
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/adapters/storage/test_storage_adapter.cpp"
   )
 if(NOT "${NEW_GLOB}" STREQUAL "${OLD_GLOB}")
@@ -471,6 +480,7 @@ endif()
 # sources at CMakeLists.txt:201 (file)
 file(GLOB_RECURSE NEW_GLOB LIST_DIRECTORIES false "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/common/*.cpp")
 set(OLD_GLOB
+  "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/common/test_battle_color.cpp"
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/common/test_input_settings.cpp"
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/common/test_reconnect_settings.cpp"
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/common/test_sequence.cpp"
@@ -502,6 +512,7 @@ file(GLOB_RECURSE NEW_GLOB LIST_DIRECTORIES false "/home/ai-baegyounggeun/bom_bu
 set(OLD_GLOB
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/decide/test_battle_camera.cpp"
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/decide/test_battle_policy.cpp"
+  "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/decide/test_color_battle.cpp"
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/decide/test_engine.cpp"
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/decide/test_geometry.cpp"
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/decide/test_golden.cpp"
@@ -537,6 +548,7 @@ set(OLD_GLOB
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/interpret/packet/test_legacy_packet_scenarios.cpp"
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/interpret/packet/test_packet_interpreter.cpp"
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/interpret/vision/test_battle_vision.cpp"
+  "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/interpret/vision/test_color_vision.cpp"
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/interpret/vision/test_frame_interpreter.cpp"
   "/home/ai-baegyounggeun/bom_builder_refactor/pi/tests/interpret/vision/test_vision_golden.cpp"
   )

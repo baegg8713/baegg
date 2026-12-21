@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <filesystem>
 
+#include "adapters/storage/aim_overlay.hpp"
 #include "adapters/storage/file_util.hpp"
 #include "common/py_json.hpp"
 
@@ -93,6 +94,8 @@ void TraceWriter::run() {
                 images = 0;
             }
             auto& entry = item.entry;
+            // 조준 진단(overlay)이 있으면 이 기록 스레드에서 이미지 위에 그린다(엔진 스레드에서 디코드·인코드하지 않게).
+            if (item.image && entry.contains("overlay")) item.image = draw_aim_overlay(item.image, entry["overlay"]);
             if (item.image && (!item.image_name.empty() || images < kTraceImageLimit)) {
                 ++images;
                 std::string name = item.image_name;

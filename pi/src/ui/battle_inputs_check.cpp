@@ -13,6 +13,7 @@
 #include <tuple>
 #include <utility>
 
+#include "common/battle_color.hpp"
 #include "common/sequence.hpp"
 
 namespace pi::ui {
@@ -105,6 +106,8 @@ void validate_battle_inputs(const Json& data) {
         if (!offset.is_number_integer() || offset < 0 || offset > 1080)
             throw std::invalid_argument("HP바 아래 거리는 0~1080 사이 정수여야 합니다.");
     }
+    // 전투 모드·색상 식별 설정은 판단 계층과 같은 공용 검사를 쓴다.
+    common::validate_color_settings(data);
     // 범위와 문구는 판단 계층 validate_battle_inputs 와 같다(저장 전에 UI 에서 먼저 알려 준다).
     for (const auto& [key, label] : {std::pair{"viewport_scale_x", "미니맵 가로 배율"}, std::pair{"viewport_scale_y", "미니맵 세로 배율"}}) {
         if (!data.contains(key)) continue;

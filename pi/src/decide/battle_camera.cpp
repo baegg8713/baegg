@@ -11,11 +11,14 @@
 
 #include <algorithm>  // (언어/문법 설명) <algorithm>: std::min/max/sort/stable_sort/find/find_if/clamp 등 범용 알고리즘.
 #include <cmath>  // (언어/문법 설명) <cmath>: std::fabs(실수 절댓값) 등 수학 함수.
+#include <cstdlib>
 #include <iterator>
 #include <tuple>
 
+#include "common/battle_color.hpp"
 #include "common/screen_geometry.hpp"
 #include "decide/battle_inputs.hpp"
+#include "decide/color_aim.hpp"
 #include "decide/errors.hpp"
 #include "decide/geometry.hpp"
 #include "decide/pyfmt.hpp"
@@ -78,6 +81,19 @@ bool has_command(const json& step, std::initializer_list<const char*> names) {
     for (const char* name : names)
         if (step.contains(name)) return true;
     return false;
+}
+
+// profile_moves 는 축별 부호 있는 시간(오른쪽·아래 +)을 화살표 누름 목록으로 바꿉니다(kMinPanMs 미만인 축은 뺀다).
+// 이동 시간 표 값과, 시작 시퀀스 화살표를 뺀 나머지를 같은 방식으로 입력으로 만들려고 둔다. rate 는 진단·측정용 학습 속도다.
+std::vector<ApproachMove> profile_moves(long long h_signed_ms, long long v_signed_ms, const RateTable& rates) {
+    std::vector<ApproachMove> moves;
+    for (const auto& [value, horizontal] : {std::pair{h_signed_ms, true}, std::pair{v_signed_ms, false}}) {
+        const long long hold = std::min(std::llabs(value), kMaxPanMs);
+        if (hold < kMinPanMs) continue;
+        const std::string arrow = horizontal ? (value > 0 ? "right" : "left") : (value > 0 ? "down" : "up");
+        moves.push_back(ApproachMove{arrow, hold, movement_rate(rates, arrow)});
+    }
+    return moves;
 }
 
 }  // namespace
@@ -196,8 +212,9 @@ std::vector<ApproachMove> plan_view_move(const msg::PointF& camera, const std::v
  * (언어/문법 설명) 매개변수 이름 key_ 는 멤버 key 와 구분하려는 것. ": key(key_), settings_(settings)" 가 멤버 초기화 목록이다.
  *   참조 멤버(settings_)는 반드시 초기화 목록에서 묶어야 한다(본문에서 대입 불가).
  */
-BattleCamera::BattleCamera(BattleKey key_, double now, const BattleInputs& settings, std::optional<double> entered_at)
-    : key(key_), settings_(settings) {
+BattleCamera::BattleCamera(BattleKey key_, double now, const BattleInputs& settings, std::optional<double> entered_at,
+                           const CameraProfiles* profiles)
+    : key(key_), color_mode(common::is_color_mode(settings.data)), profiles_(profiles), settings_(settings) {
     const double base = entered_at ? *entered_at : now;
     battle_deadline = base + kBattleLimitSeconds;
     last_progress = base;
@@ -230,6 +247,11 @@ void BattleCamera::set_pattern(int me, const std::vector<int>& slots, const std:
     tracked_at = observation->stamp;
     home_center = observation->center;
     center_seen = observation->center.has_value();
+    if (color_mode) {
+        // 첫 대상의 이동 시간 표는 배치 확정 프레임의 시야에서 잰다(시작 시퀀스 화살표까지 포함한 이동).
+        color_approach.origin = observation->center;
+        fuse(*observation);
+    }
     auto opening = [&](int slot) -> std::vector<msg::PointF> {  // (언어/문법 설명) -> std::vector<msg::PointF>: 람다의 반환 타입을 명시(return {} 가 빈 벡터임을 알게 하려고).
         for (const auto& [sector, points] : observation->groups)
             if (sector == slot) return points;
@@ -257,6 +279,7 @@ void BattleCamera::observe(const std::optional<Observation>& observation) {
     if (!observation) return;
     if (observation->stamp <= tracked_at) return;
     tracked_at = observation->stamp;
+    if (color_mode) fuse(*observation);
     center_seen = center_seen || observation->center.has_value();
     if (!home_center) home_center = observation->center;
     if (candidate_groups.empty()) return;
@@ -605,7 +628,8 @@ bool BattleCamera::deliver(std::int64_t id, const msg::SequenceResult& result) {
 std::optional<json> BattleCamera::next_sequence(const std::optional<Observation>& observation, double now,
                                                 bool mouse_ready, bool keys_ready,
                                                 const std::optional<RetreatView>& retreat_view,
-                                                const std::optional<msg::BattleScene>& scene) {
+                                                const std::optional<msg::BattleScene>& scene,
+                                                const std::optional<msg::ColorScene>& color) {
     const auto trigger = retreat_trigger(now);
     if (trigger) timeout_reason = trigger;
     // 1) 앞서 제출한 입력이 있으면 끝날 때까지 기다리고, 끝났으면 결과를 반영한다.
@@ -632,6 +656,7 @@ std::optional<json> BattleCamera::next_sequence(const std::optional<Observation>
         }
         bool fall_through = true;  // (개발지식을 위한 설명) Python 의 if/elif 흐름을 그대로 옮기려고 둔 플래그(항상 true). 구조를 원본과 맞춰 비교하기 쉽게 한다.
         if (!result.ok()) {
+            color_approach.failed_input = true;
             pending_movement.reset();
             detail = "BLE 입력 실패 · 새 미니맵 대기";
             const auto repeat = attack_pending ? remaining_attack_steps(result) : std::nullopt;
@@ -662,6 +687,7 @@ std::optional<json> BattleCamera::next_sequence(const std::optional<Observation>
                 last_aim = json();
                 hidden_since.reset();
                 blocked_arrows.clear();
+                color_approach = ColorApproach{};
                 last_progress = now;
                 detail = attack_returning ? "시점 복귀 입력 완료 · 새 프레임 대기" : "마지막 공격 대기 완료";
             } else {
@@ -706,16 +732,21 @@ std::optional<json> BattleCamera::next_sequence(const std::optional<Observation>
         detail = prefix + "프레임이 600ms 이상 지연됨";
         return std::nullopt;
     }
-    if (!observation->center) {
-        detail = prefix + "흰 테두리 전체 확인 대기";
+    // 색상 식별 모드는 흰 사각형이 없어도 테두리 매칭·배경 이동량으로 정한 시야 중심으로 진행한다.
+    std::optional<CameraFix> fix;
+    if (color_mode) fix = fuse(*observation);
+    else if (observation->center) fix = CameraFix{*observation->center, CameraSource::WhiteBox};
+    if (!fix) {
+        detail = prefix + (color_mode ? "시야 위치 확인 대기 · 흰 사각형·테두리·이동량 모두 없음" : "흰 테두리 전체 확인 대기");
         return std::nullopt;
     }
-    const msg::PointF center = *observation->center;
+    const msg::PointF center = fix->center;
+    const double settle = color_mode ? common::color_settings(settings_.data).settle_ms / 1000.0 : kCameraSettle;
     bool waiting_for_motion = false;
     if (pending_movement) {
         const double before_stamp = pending_movement->before_stamp;
-        // 입력 완료가 아직 반영되지 않았거나 입력 직후 kCameraSettle 안의 프레임이면 측정하지 않는다.
-        if (after <= before_stamp || captured_after <= after + kCameraSettle) {
+        // 입력 완료가 아직 반영되지 않았거나 입력 직후 안정화 시간 안의 프레임이면 측정하지 않는다.
+        if (after <= before_stamp || captured_after <= after + settle) {
             detail = prefix + "화살표 입력 후 시점 확인 대기";
             return std::nullopt;
         }
@@ -739,6 +770,13 @@ std::optional<json> BattleCamera::next_sequence(const std::optional<Observation>
     last_aim["candidate_points"] = points_json(target_group->candidates);
     last_aim["minimap_guide"] = point_json(guide);
     last_aim["live_group_points"] = points_json(target_group->points);
+    if (color_mode) {
+        if (color && color->center_overlay) {
+            detail = prefix + "화면 중앙 가림 · 조준 대기";
+            return std::nullopt;
+        }
+        return color_attack(color, *fix, captured_after, now, mouse_ready, keys_ready, target_direction, inputs);
+    }
     if (scene && scene->center_overlay) {
         detail = prefix + "화면 중앙 가림 · 조준 대기";
         return std::nullopt;
@@ -857,7 +895,32 @@ json BattleCamera::opening_sequence(const json& start) {
         (info.axis == 0 ? predicted.x : predicted.y) += info.sign * *rate * static_cast<double>(hold.hold_ms);
     }
     CandidateGroup* first = groups && !groups->empty() ? group(groups->front()) : nullptr;
-    if (predictable && first) {
+    const CameraProfile* profile = color_mode && first ? profile_for(groups->front(), 0) : nullptr;
+    if (profile) {
+        // 색상 식별 모드에서 이 배치를 배웠으면 표의 시간으로 첫 대상까지 한 번에 옮긴다.
+        // 표는 배치 확정 시야에서 잰 전체 이동이라, 시작 시퀀스 화살표가 이미 움직인 만큼은 축마다 뺀다.
+        long long opening_h = 0, opening_v = 0;
+        for (const auto& hold : holds) {
+            const Arrow& info = arrow_info(hold.arrow);
+            (info.axis == 0 ? opening_h : opening_v) += info.sign * hold.hold_ms;
+        }
+        const auto moves = profile_moves(CameraProfiles::signed_ms(profile->h_arrow, profile->h_ms) - opening_h,
+                                         CameraProfiles::signed_ms(profile->v_arrow, profile->v_ms) - opening_v, learned);
+        color_approach.profile_used = true;
+        color_approach.moves = 1;
+        if (!moves.empty()) {
+            sequence = join_steps(sequence, arrow_press(moves));
+            for (const auto& move : moves) {
+                auto same = std::find_if(holds.begin(), holds.end(), [&](const ApproachMove& m) { return m.arrow == move.arrow; });
+                if (same == holds.end()) holds.push_back(move);
+                else same->hold_ms += move.hold_ms;
+            }
+        }
+        last_aim = json{{"direction", groups->front()},
+                        {"center", point_json(*home_center)},
+                        {"steering", "이동 시간 표로 첫 대상 쪽 이동"}};
+        detail += " → 이동 시간 표로 첫 대상 쪽 이동";
+    } else if (predictable && first) {
         const long long probe_ms = settings_.data.at("targets").at(0).at("pan_ms").get<long long>();
         const auto moves =
             plan_view_move(predicted, first->candidates, learned, {}, view_input(probe_ms, battle_view(settings_.data).margin));
@@ -867,6 +930,7 @@ json BattleCamera::opening_sequence(const json& start) {
             if (move.rate) known.push_back(move);
         if (!known.empty()) {
             sequence = join_steps(sequence, arrow_press(known));
+            if (color_mode) color_approach.moves = 1;
             for (const auto& move : known) {
                 auto same = std::find_if(holds.begin(), holds.end(), [&](const ApproachMove& m) { return m.arrow == move.arrow; });
                 if (same == holds.end()) holds.push_back(ApproachMove{move.arrow, move.hold_ms, move.rate});
@@ -914,6 +978,213 @@ json BattleCamera::move_camera(const std::vector<ApproachMove>& moves, const msg
     last_aim["steering"] = steering;
     detail = std::to_string(target_direction) + "시 · " + steering + " " + text + " → 새 프레임 확인";
     return arrow_press(moves);
+}
+
+std::optional<CameraFix> BattleCamera::fuse(const Observation& observation) {
+    const BattleView view = battle_view(settings_.data);
+    return tracker.update(observation.stamp, observation.center, observation.border_center, observation.motion,
+                          {view.scale_x, view.scale_y});
+}
+
+const CameraProfile* BattleCamera::profile_for(int target_direction, std::size_t order) const {
+    if (!profiles_ || !direction) return nullptr;
+    const CameraProfile* profile = profiles_->find(ProfileKey{*direction, target_direction, static_cast<int>(order)});
+    return profile && profile->samples > 0 && (profile->h_ms > 0 || profile->v_ms > 0) ? profile : nullptr;
+}
+
+std::optional<json> BattleCamera::color_move(const std::vector<ApproachMove>& moves, const msg::PointF& center,
+                                             double stamp, int target_direction, const char* steering, double now,
+                                             bool mouse_ready, bool keys_ready) {
+    const int limit = common::color_settings(settings_.data).max_extra_moves;
+    // 첫 이동 뒤의 이동이 추가 이동이다. 상한(0 이면 제한 없음)에 닿았으면 정체 6초를 기다리지 않고 퇴각한다.
+    if (limit > 0 && color_approach.moves >= 1 + limit)
+        return finish(std::to_string(target_direction) + "시 · 색상 검출 실패 · 추가 이동 " + std::to_string(limit) +
+                          "회 초과 · Esc",
+                      now, mouse_ready, keys_ready);
+    color_approach.moves += 1;
+    return move_camera(moves, center, stamp, target_direction, steering);
+}
+
+/*
+ * (앱으로서 설명) 색상 식별 모드의 대상 하나 처리. 순서:
+ *   1) 색 묶음을 미니맵으로 되돌려 대상 부대 점과 맞춘다(visible_color_group).
+ *   2) 안 보이면: 이 대상의 첫 이동이고 이동 시간 표가 있으면 표 값으로, 아니면 미니맵 점 기준(plan_view_move)으로 옮긴다.
+ *   3) 보이는데 가장자리에서 잘렸으면 중앙 쪽으로 한 번 더 옮긴다(추가 이동 상한 안에서).
+ *   4) 노트북 px 하나로 조준점을 계산하고(solve_color_aim) 공격 시퀀스를 낸다. 조건이 맞으면 이동 시간 표본을 남긴다.
+ */
+std::optional<json> BattleCamera::color_attack(const std::optional<msg::ColorScene>& color, const CameraFix& fix,
+                                               double captured_after, double now, bool mouse_ready, bool keys_ready,
+                                               int target_direction, const json& inputs) {
+    const std::string prefix = std::to_string(target_direction) + "시 · ";
+    const common::ColorSettings options = common::color_settings(settings_.data);
+    const BattleView view = battle_view(settings_.data);
+    const msg::PointF scale{view.scale_x, view.scale_y};
+    const msg::PointF center = fix.center;
+    CandidateGroup* target_group = group(target_direction);
+    if (!color_approach.origin) color_approach.origin = center;
+    last_aim["mode"] = "color";
+    last_aim["camera_source"] = camera_source_name(fix.source);
+    if (tracker.predicted()) last_aim["camera_predicted"] = point_json(*tracker.predicted());
+    last_aim["color_clusters"] = color ? color->clusters.size() : 0;
+    last_aim["color_pixels"] = color ? color->pixels : 0;
+    last_aim["approach_moves"] = color_approach.moves;
+    std::vector<msg::PointF> excluded = allies;
+    for (const auto& [slot, other] : candidate_groups)
+        if (slot != target_direction) excluded.insert(excluded.end(), other.reference.begin(), other.reference.end());
+    const auto visual = visible_color_group(color, center, target_group->reference, excluded, scale, options.assoc_px);
+    const long long probe_ms = inputs.at("pan_ms").get<long long>();
+    if (!visual) {
+        if (!hidden_since) hidden_since = captured_after;
+        last_aim["projected_group_guide"] = point_json(project_target(center, target_group->guide, scale));
+        // 이 대상의 첫 이동이면 이동 시간 표를 먼저 쓴다(첫 대상은 시작 시퀀스에 이미 붙였다).
+        if (color_approach.moves == 0) {
+            if (const CameraProfile* profile = profile_for(target_direction, index)) {
+                const auto moves = profile_moves(CameraProfiles::signed_ms(profile->h_arrow, profile->h_ms),
+                                                 CameraProfiles::signed_ms(profile->v_arrow, profile->v_ms), movement_rates());
+                if (!moves.empty()) {
+                    color_approach.profile_used = true;
+                    return color_move(moves, center, captured_after, target_direction, "이동 시간 표로 이동", now,
+                                      mouse_ready, keys_ready);
+                }
+            }
+        }
+        const std::vector<msg::PointF>& points = target_group->points.empty() ? target_group->reference : target_group->points;
+        auto moves = plan_view_move(center, points, movement_rates(), blocked_arrows, view_input(probe_ms, view.margin));
+        if (!moves.empty())
+            return color_move(moves, center, captured_after, target_direction, "흰 사각형 안으로 이동", now, mouse_ready,
+                              keys_ready);
+        if (captured_after - *hidden_since >= 2.0 / kBattleFps) {
+            moves = plan_view_move(center, {target_group->guide}, movement_rates(), blocked_arrows, view_input(probe_ms, .45));
+            if (!moves.empty())
+                return color_move(moves, center, captured_after, target_direction, "색상 미검출 · 중앙으로 다시 이동", now,
+                                  mouse_ready, keys_ready);
+        }
+        detail = prefix + "후보군 화면 내 색상 확인 대기";
+        return std::nullopt;
+    }
+    hidden_since.reset();
+    const msg::ColorCluster& cluster = visual->cluster;
+    // 가장자리에서 잘린 부대는 밀도 중심이 안쪽으로 치우친다. 추가 이동이 남았으면 부대를 화면 안쪽으로 한 번 더 옮긴다.
+    const int limit = options.max_extra_moves;
+    if (cluster.edge && (limit == 0 || color_approach.moves < 1 + limit)) {
+        const auto moves =
+            plan_view_move(center, {visual->position}, movement_rates(), blocked_arrows, view_input(probe_ms, .45));
+        if (!moves.empty())
+            return color_move(moves, center, captured_after, target_direction, "가장자리 잘림 · 중앙으로 이동", now,
+                              mouse_ready, keys_ready);
+    }
+    // 아군 기준점은 지금 추적 중인 아군 점들의 평균을 지금 시야로 투영한 점이다(아군이 움직여도 따라간다).
+    const msg::PointF ally_minimap = mean_point(allies);
+    const json lead_json = inputs.at("lead_px");
+    ColorAimInput aim_input;
+    aim_input.monster_frame = cluster.center;
+    aim_input.ally_frame = project_target(center, ally_minimap, scale);
+    aim_input.map_center_frame = project_target(center, {common::kMinimapCenterX, common::kMinimapCenterY}, scale);
+    aim_input.skin_dx = options.skin_dx;
+    aim_input.skin_dy = options.skin_dy;
+    aim_input.ally_offset = options.ally_offset_px;
+    aim_input.lead = lead_json.get<double>();
+    const ColorAim aim = solve_color_aim(aim_input);
+    const msg::PointF monster_frame{aim.monster.x / 1.5, aim.monster.y / 1.5};
+    last_aim["target"] = point_json(visual->position);
+    last_aim["color_cluster"] = json{{"center", point_json(cluster.center)},
+                                     {"centroid", point_json(cluster.centroid)},
+                                     {"box", json::array({cluster.x, cluster.y, cluster.w, cluster.h})},
+                                     {"pixels", cluster.pixels},
+                                     {"edge", cluster.edge}};
+    last_aim["skin_center"] = point_json(aim.skin_center);
+    last_aim["monster_adjusted"] = point_json(aim.monster);
+    last_aim["ally_minimap"] = point_json(ally_minimap);
+    last_aim["ally_center"] = point_json(aim.ally_raw);
+    last_aim["ally_adjusted"] = point_json(aim.ally);
+    last_aim["desktop_aim"] = json::array({aim.aim.x, aim.aim.y});
+    last_aim["lead_px"] = lead_json;
+    last_aim["applied_lead_px"] = py_round(aim.applied_lead, 1);
+    last_aim["line_error_px"] = py_round(aim.line_error, 2);
+    last_aim["toward_ally"] = aim.toward_ally;
+    last_aim["screen_roi_age_ms"] = py_round((now - captured_after) * 1000, 1);
+    last_aim["association_error_minimap_px"] = py_round(visual->association_error, 2);
+    if (!in_playfield(monster_frame)) {
+        detail = prefix + "보정 조준점이 전투 화면 밖";
+        return std::nullopt;
+    }
+    if (now - captured_after > kAimFrameMaxAge) {
+        detail = prefix + "최신 전투 화면 대기";
+        return std::nullopt;
+    }
+    if (!mouse_ready) {
+        detail = prefix + "마우스 조준을 위한 BLE 마우스 연결 대기";
+        return std::nullopt;
+    }
+    // 이동 시간 표본: 출발 시야에서 '대상 부대 중심이 화면 중앙에 오는 시야' 까지의 이동을 학습 속도로 ms 로 바꾼다(§7-2).
+    //   부대가 잘리지 않았고, 시야 중심을 확인했으며(흰 사각형·테두리·이동량), 입력 실패가 없었을 때만 배운다.
+    //   첫 대상은 배치 확정 시야가 출발점이라, 그 시야가 없었으면(시작 화살표 이동을 뺄 수 없으니) 배우지 않는다.
+    if (options.profile_learning && !cluster.edge && fix.source != CameraSource::None && color_approach.origin &&
+        !color_approach.failed_input && direction && !(index == 0 && !home_center)) {
+        const msg::PointF displacement{visual->position.x - color_approach.origin->x, visual->position.y - color_approach.origin->y};
+        ProfileSample sample;
+        sample.key = ProfileKey{*direction, target_direction, static_cast<int>(index)};
+        const RateTable rates_now = movement_rates();
+        for (int axis = 0; axis < 2; ++axis) {
+            const double amount = axis == 0 ? displacement.x : displacement.y;
+            std::optional<long long> value;
+            if (std::fabs(amount) < kMinMovement) {
+                value = 0;
+            } else {
+                const char* arrow = axis == 0 ? (amount > 0 ? "right" : "left") : (amount > 0 ? "down" : "up");
+                if (const auto rate = movement_rate(rates_now, arrow); rate && *rate > 0)
+                    value = static_cast<long long>(std::llround(amount / *rate));
+            }
+            (axis == 0 ? sample.h_signed_ms : sample.v_signed_ms) = value;
+        }
+        sample.used_profile = color_approach.profile_used;
+        sample.extra_moves = std::max(0, color_approach.moves - 1);
+        if (sample.h_signed_ms || sample.v_signed_ms) {
+            profile_samples.push_back(sample);
+            last_aim["profile_sample"] = json{{"h_ms", sample.h_signed_ms ? json(*sample.h_signed_ms) : json()},
+                                              {"v_ms", sample.v_signed_ms ? json(*sample.v_signed_ms) : json()},
+                                              {"displacement", point_json(displacement)}};
+        }
+    }
+    if (options.save_overlay) {
+        last_overlay = json{{"direction", target_direction},
+                            {"index", index},
+                            {"camera_source", camera_source_name(fix.source)},
+                            {"clusters", json::array()},
+                            {"target_box", json::array({cluster.x, cluster.y, cluster.w, cluster.h})},
+                            {"skin_center", point_json(aim.skin_center)},
+                            {"monster", point_json(aim.monster)},
+                            {"ally_raw", point_json(aim.ally_raw)},
+                            {"ally", point_json(aim.ally)},
+                            {"aim", json::array({aim.aim.x, aim.aim.y})},
+                            {"lead_px", lead_json},
+                            {"applied_lead_px", py_round(aim.applied_lead, 1)},
+                            {"line_error_px", py_round(aim.line_error, 2)}};
+        if (color)
+            for (const auto& other : color->clusters)
+                last_overlay["clusters"].push_back(json::array({other.x, other.y, other.w, other.h}));
+        ++overlay_serial;
+    }
+    target = visual->position;
+    approach = msg::PointF{target->x - ally_minimap.x, target->y - ally_minimap.y};
+    pending_movement.reset();
+    attack_pending = true;
+    last_progress = now;
+    const json& return_steps = inputs.at("return");
+    const bool has_return = !(return_steps.is_null() || (return_steps.is_array() && return_steps.empty()) ||
+                              (return_steps.is_object() && return_steps.empty()));
+    attack_returning = has_return && index + 1 < groups->size();
+    json sequence = at_aim(inputs.at("attack"), aim.aim);
+    detail = std::to_string(index + 1) + "번째 · " + prefix + "색상 · 앞 " + py_number(lead_json) + "px (" +
+             std::to_string(aim.aim.x) + "," + std::to_string(aim.aim.y) + ") · 공격 시퀀스";
+    if (attack_returning) {
+        sequence = join_steps(sequence, return_steps);
+        detail += " → 시점 복귀";
+    }
+    attack_sequence = sequence;
+    attack_started = false;
+    attack_retries = 0;
+    return sequence;
 }
 
 }  // namespace pi::decide
